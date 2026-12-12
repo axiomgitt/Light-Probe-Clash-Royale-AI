@@ -303,6 +303,10 @@ static void load_build_id(void) {
 // Champ +0x68 : vitesse de lecture du combat en pour-mille (1000 = normal). Le client la
 // fait varier (ex. 934, 967) pour se resynchroniser avec le serveur : ce n'est pas une
 // constante. Exiger 1000 faisait croire la partie perdue (~3 s de coupure).
+// Le client simule souvent 1 ou 2 ticks d'avance sur le dernier tick confirme par le serveur (latence) :
+// exiger tick <= serveur faisait refuser la lecture 6 a 1100 ms plusieurs fois par match
+// ("battle manager revalidating"). Une memoire liberee donnerait des valeurs sans rapport.
+enum { kTickLead = 8 };
 static int rate_ok(uint32_t rate) { return rate >= 500u && rate <= 2000u; }
 
 static int manager_signature_valid(uintptr_t v) {
@@ -311,7 +315,7 @@ static int manager_signature_valid(uintptr_t v) {
   if (header == 0 || !readable(header, 8)) return 0;
   if (!in_libg(r64(header))) return 0;
   uint32_t tick = r32(v + 0x60), server = r32(v + 0x64);
-  if (tick == 0 || tick > server || server > 60000u) return 0;
+  if (tick == 0 || tick > server + kTickLead || server > 60000u) return 0;
   if (!rate_ok(r32(v + 0x68))) return 0;
   uintptr_t world = r64(v + 0xa8);
   if (!is_writable(world) || !readable(world, 0x100)) return 0;
@@ -327,7 +331,7 @@ static int manager_alive_code(uintptr_t v) {
   if (header == 0 || !in_libg(r64(header))) return 2;
   uint32_t tick = r32(v + 0x60), server = r32(v + 0x64);
   if (tick == 0) return 3;
-  if (tick > server) return 4;
+  if (tick > server + kTickLead) return 4;
   if (server > 60000u) return 5;
   if (!rate_ok(r32(v + 0x68))) return 6;
   uintptr_t world = r64(v + 0xa8);

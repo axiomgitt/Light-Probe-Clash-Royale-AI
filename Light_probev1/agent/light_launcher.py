@@ -418,6 +418,30 @@ def _result_files() -> list:
     return list(RUNS_DIR.glob("*/*/result.json")) + list(RUNS_DIR.glob("*/result.json"))
 
 
+def _reader_outdated(port: int) -> bool:
+    """True when the cr_reader running on MuMu is not the probe/out/cr_reader shipped with Light."""
+    try:
+        local = SONDE_DIR / "probe" / "out" / "cr_reader"
+        payload = _probe_cmd_json(port, "attest", timeout=1.5) or {}
+        running = (payload.get("attestation") or {}).get("probe_sha256")
+        return bool(running) and local.is_file() and running != hashlib.sha256(local.read_bytes()).hexdigest()
+    except Exception:
+        return False
+
+
+def _reader_older_than_game(serial: str) -> bool:
+    """True when cr_reader started before the running Clash Royale process (it then reads a dead process)."""
+    cmd = ("su 0 sh -c 'r=$(pidof cr_reader | cut -d\" \" -f1); g=$(pidof com.supercell.clashroyale | cut -d\" \" -f1); "
+           "[ -n \"$r\" ] && [ -n \"$g\" ] && stat -c %Y /proc/$r /proc/$g'")
+    try:
+        r = subprocess.run([str(ADB_EXE), "-s", serial, "shell", cmd], capture_output=True, text=True, timeout=6,
+                           creationflags=CREATE_NO_WINDOW)
+        t = [int(x) for x in r.stdout.split()]
+        return len(t) == 2 and t[0] < t[1]
+    except Exception:
+        return False
+
+
 def adb_connected(serial: str = DEFAULT_ADB_SERIAL) -> bool:
     if not ADB_EXE.is_file():
         return False
@@ -2371,6 +2395,14 @@ class LightLauncherApp(tk.Tk):
             capture_output=True, timeout=5, creationflags=CREATE_NO_WINDOW,
         )
         ok, info = probe_attest_ok(port=port, timeout=1.5, target_game=target)
+        if ok and _reader_older_than_game(serial):
+            # The game was restarted after cr_reader started: the reader still answers, but it reads the old
+            # (dead) game process, so no battle is ever seen ("waiting for a battle" forever).
+            self._log("Clash Royale was restarted after the reader started: restarting cr_reader...", "warn")
+            ok = False
+        elif ok and _reader_outdated(port):
+            self._log("A newer cr_reader comes with Light: restarting the reader on MuMu...", "warn")
+            ok = False
         if ok or not self._verify_attest_var.get():
             self._log(f"Probe attested read-only · port {port} ({info})", "ok")
             return True

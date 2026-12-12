@@ -1951,6 +1951,9 @@ class MatchAutomator:
     OK_BOX = (0.40, 0.785, 0.60, 0.815)
     # gros bouton jaune Combat (ecran du mode de jeu / defi / accueil)
     COMBAT_BOX = (0.38, 0.79, 0.62, 0.835)
+    # ecran de fin avec deux boutons : Rejouer jaune a gauche, OK bleu a droite (combat amical, Voie des trophees)
+    REPLAY_BOX = (0.25, 0.815, 0.44, 0.845)
+    RIGHT_OK_BOX = (0.56, 0.815, 0.75, 0.845)
 
     def _screen_kind(self) -> str:
         shot = self._screen()
@@ -1958,6 +1961,10 @@ class MatchAutomator:
             return "?"
         blue = self._fraction(shot, self.OK_BOX, lambda r, g, b: b > 200 and r < 140 and 120 < g < 215)
         yellow = self._fraction(shot, self.COMBAT_BOX, lambda r, g, b: r > 225 and 150 < g < 215 and b < 70)
+        replay = self._fraction(shot, self.REPLAY_BOX, lambda r, g, b: r > 225 and 150 < g < 215 and b < 70)
+        right_ok = self._fraction(shot, self.RIGHT_OK_BOX, lambda r, g, b: b > 200 and r < 140 and 120 < g < 215)
+        if replay >= 0.2 and right_ok >= 0.5:
+            return "result"
         if yellow >= 0.35:
             return "combat"
         if blue >= 0.35:
@@ -1979,6 +1986,8 @@ class MatchAutomator:
                 print(f"[AUTO-UI] OK button detected: tapping at ({okx}, {oky})", flush=True)
                 self.touch.raw_tap(okx, oky)
                 time.sleep(3.0)
+            elif kind == "result":
+                time.sleep(1.5)   # Rejouer deja touche : l'adversaire n'a pas encore accepte, ne rien toucher
             elif kind == "combat":
                 print(f"[AUTO-UI] Battle button detected: tapping at ({cx}, {cy})", flush=True)
                 self.touch.raw_tap(cx, cy)
@@ -3191,6 +3200,10 @@ def run(args: argparse.Namespace) -> dict:
     base_dir = args.artifact_dir or (HERE / "runs" / time.strftime("%Y-%m-%d_%Hh%Mm%Ss"))
     _tee_stdout(Path(base_dir) / "bridge.log")
     failures = 0
+    if args.auto_ui and not args.observe_only and total_matches > 1 and not automator._in_battle()             and automator._screen_kind() == "result":
+        # Light lance pendant que l'ecran de fin (Rejouer / OK) est affiche : rien ne demarrerait sinon.
+        print("[AUTO-UI] End screen at start: tapping Play Again", flush=True)
+        automator.start_next_match(last_won=None)
     try:
         for match_idx in range(total_matches):
             match_dir = base_dir if total_matches == 1 else (base_dir / f"match_{match_idx + 1:02d}")

@@ -14,6 +14,9 @@
 - **Barbarian King:** the AI never used his ability. It does now, at his real cost of 3 elixir. A deck with two champions works too.
 - **Stop after 3 losses:** it also counted losses from earlier sessions, so the AI could stop after its first loss. It now counts only the current session.
 - **Enemy hand:** a missed play no longer shifts the whole hand.
+- **Reader:** if Clash Royale was restarted after the reader started, Light now restarts the reader. Before, the AI stayed on "waiting for a battle" even during a match.
+- **Reader:** it stopped reading for 0.1 to 1 s several times per match ("battle manager revalidating"), because the game is often 1 or 2 ticks ahead of the server. It now accepts this small lead. Light restarts the reader on MuMu when a newer one comes with it.
+- **Autoplay:** if Light starts while the end screen (Play Again / OK) is showing, it now taps Play Again. Before, it waited forever.
 - **History:** crowns were sometimes reversed.
 - **Display errors** in compact mode are written to the log instead of failing silently.
 
