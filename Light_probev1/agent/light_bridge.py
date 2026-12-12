@@ -200,6 +200,7 @@ class Probe:
                                 )
                             obj["projectile"] = {k: v for k, v in proj.items() if k in proj_v2_keys}
                 snapshot = bind_rich_telemetry(raw, rich)
+                self.last_rich = rich     # the rich frame as read (Hog 2.6 / daybreak reads its targets and buffs)
                 return raw, snapshot
         except Exception as err:
             msg = f"{type(err).__name__}: {err}"
@@ -1131,10 +1132,28 @@ def _infer_kind(item: dict) -> str:
     return "projectile" if 4000000 <= native_id < 5000000 else "effect"
 
 
+def _is_real_tower(item: dict) -> bool:
+    """cr_reader classe tout personnage sans carte (cardId -1) avec des PV comme une tour. Les unites
+    creees sans carte (cochons maudits de la Mother Witch, etc.) etaient donc prises pour des tours puis
+    jetees (6 tours deja vues) : ni l'IA ni la vue ne les voyaient. Une vraie tour a un dataGlobalId 35xxxxxx ;
+    sans dataGlobalId, on verifie la position."""
+    gid = _native_data_global_id(item)
+    if gid is not None:
+        return gid // 1000000 == 35
+    x, y = int(item.get("x", 0) or 0), int(item.get("y", 0) or 0)
+    if abs(x - 9000) <= 600 and (y <= 4500 or y >= 27500):
+        return True
+    return (abs(x - 3500) <= 600 or abs(x - 14500) <= 600) and (5000 <= y <= 8000 or 24000 <= y <= 27000)
+
+
 def _fill_missing_kinds(raw: dict | None) -> None:
     for item in (raw or {}).get("objects") or ():
-        if isinstance(item, dict) and not item.get("kind"):
+        if not isinstance(item, dict):
+            continue
+        if not item.get("kind"):
             item["kind"] = _infer_kind(item)
+        if str(item.get("kind")).startswith("tower") and not _is_real_tower(item):
+            item["kind"] = "troop"
 
 
 def _tower_kind(item: dict) -> str | None:
@@ -1144,7 +1163,8 @@ def _tower_kind(item: dict) -> str | None:
     if kind == "tower-princess":
         return "princess_left" if int(item.get("x", 0)) < 9000 else "princess_right"
     # Fallback for Null's Royale live-observer probe (which omits "kind" on objects)
-    if int(item.get("cardId", 0)) == -1 and int(item.get("objectIndex", 0)) == -1 and item.get("maxHp"):
+    if (int(item.get("cardId", 0)) == -1 and int(item.get("objectIndex", 0)) == -1 and item.get("maxHp")
+            and _is_real_tower(item)):
         x = int(item.get("x", 0))
         y = int(item.get("y", 0))
         if abs(x - 9000) <= 600 and (y <= 4500 or y >= 27500):
@@ -1354,7 +1374,7 @@ def build_observation(
                 canonical_ids[r_obj.entity_key] = oid
             visible_keys = frozenset(canonical_ids)
             project_runtime_fn = _project_runtime
-            project_player_runtime_fn = _project_player_runtime
+            project_player_runtime_fn = _tolerant_player_runtime(_project_player_runtime)
         except Exception:
             rich_snapshot = None
 
@@ -2222,6 +2242,118 @@ def _screen_elixir(touch) -> float | None:
         return None
 
 
+# ---------------------------------------------------------------------------
+# Champion abilities of card forms Light's NR16.635 catalog does not know (e.g. the evolved Archer Queen):
+# the strict join needs the exact ability name, cooldown, charges and champion card id, so the
+# ability was silently dropped and the AI never used it. Tie it back to the champion card of the deck.
+# ---------------------------------------------------------------------------
+_ABILITY_LOGGED: set = set()
+# Real elixir cost of abilities the catalog does not have (it borrows another champion's spec).
+_REAL_ABILITY_COST = {"BarbarianKing_Ability": 3.0}
+
+
+def _norm_name(text) -> str:
+    return "".join(ch for ch in str(text or "").lower() if ch.isalnum())
+
+
+def _ability_spec_for(raw, ability_specs: dict, deck: set, taken: frozenset = frozenset()):
+    """The deck's ability spec this runtime ability belongs to, or None when it is ambiguous."""
+    spec = ability_specs.get(raw.action_data_name)
+    if spec is not None and spec.source_card_id in deck:
+        return spec
+    in_deck = [a for a in ability_specs.values() if a.source_card_id in deck]
+    if not in_deck:
+        return None
+    n = _norm_name(raw.action_data_name)
+    try:
+        import name_maps
+        card_of = lambda cid: _norm_name(name_maps.card_name(cid) or "")  # noqa: E731
+    except Exception:
+        card_of = lambda cid: ""  # noqa: E731
+    hits = [a for a in in_deck
+            if n and (n.startswith(_norm_name(a.ability_id)) or _norm_name(a.ability_id).startswith(n)
+                      or (card_of(a.source_card_id) and n.startswith(card_of(a.source_card_id))))]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        return None
+    # No name match (a card newer than the catalog, e.g. Barbarian King played as Skeleton King): a hero
+    # ability goes to the deck's only hero card, a champion ability to the deck's champion (one per deck).
+    hero = "hero" in n
+    pool = [a for a in in_deck if ("hero" in a.ability_id.lower()) == hero and a.ability_id not in taken]
+    return pool[0] if len(pool) == 1 else None
+
+
+def _tolerant_player_runtime(project):
+    from dataclasses import replace
+
+    from native_runner.rich_telemetry_adapter import normalized_ability_cooldown_ms
+
+    def run(player, *, ordinary_deck, card_specs, ability_specs, canonical_ids, rich_objects, visible_keys,
+            observed_tick):
+        raws = tuple(getattr(player, "ability_runtime", None) or ())
+        real_cost: dict = {}
+        if raws and ability_specs:
+            deck = {int(c) for c in ordinary_deck}
+            # 1st pass by name; a deck can hold two champions (challenges), e.g. ArcherQueen_EV1_Ability +
+            # BarbarianKing_Ability: once the Queen is matched by name, the King gets the remaining champion.
+            first = {}
+            for raw in raws:
+                sp = ability_specs.get(raw.action_data_name)
+                sp = sp if sp is not None and sp.source_card_id in deck else _ability_spec_for(raw, ability_specs, deck)
+                if sp is not None:
+                    first[id(raw)] = sp
+            taken = frozenset(sp.ability_id for sp in first.values())
+            new_raws, objects, real_cost = [], None, {}
+            for raw in raws:
+                spec = first.get(id(raw)) or _ability_spec_for(raw, ability_specs, deck, taken)
+                if spec is None:
+                    if raw.action_data_name not in _ABILITY_LOGGED:
+                        _ABILITY_LOGGED.add(raw.action_data_name)
+                        print(f"[ABILITY] unknown ability '{raw.action_data_name}' (gid {raw.action_data_global_id}, "
+                              f"cooldown {raw.configured_cooldown_ms} ms, charges {raw.max_charges}): not usable", flush=True)
+                    new_raws.append(raw)
+                    continue
+                cd = normalized_ability_cooldown_ms(spec)
+                charges = spec.charges if spec.charges is not None else 0
+                keys = raw.champion_entity_keys
+                obj = rich_objects.get(keys[0]) if len(keys) == 1 else None
+                fixed = (raw.action_data_name != spec.ability_id or raw.configured_cooldown_ms != cd
+                         or raw.max_charges != charges
+                         or (obj is not None and obj.card_id != spec.source_card_id))
+                if not fixed:
+                    new_raws.append(raw)
+                    continue
+                if raw.action_data_name not in _ABILITY_LOGGED:
+                    _ABILITY_LOGGED.add(raw.action_data_name)
+                    print(f"[ABILITY] '{raw.action_data_name}' (cooldown {raw.configured_cooldown_ms} ms, charges "
+                          f"{raw.max_charges}, champion card {getattr(obj, 'card_id', None)}) used as {spec.ability_id} "
+                          f"of card {spec.source_card_id}", flush=True)
+                if raw.action_data_name in _REAL_ABILITY_COST:
+                    real_cost[spec.ability_id] = _REAL_ABILITY_COST[raw.action_data_name]
+                new_raws.append(replace(raw, action_data_name=spec.ability_id, configured_cooldown_ms=cd,
+                                        max_charges=charges))
+                if obj is not None and obj.card_id != spec.source_card_id:
+                    objects = dict(rich_objects) if objects is None else objects
+                    objects[keys[0]] = replace(obj, card_id=spec.source_card_id)
+            player = replace(player, ability_runtime=tuple(new_raws))
+            if objects is not None:
+                rich_objects = objects
+        out = project(player, ordinary_deck=ordinary_deck, card_specs=card_specs, ability_specs=ability_specs,
+                      canonical_ids=canonical_ids, rich_objects=rich_objects, visible_keys=visible_keys,
+                      observed_tick=observed_tick)
+        if real_cost:
+            # the borrowed spec keeps the other champion's elixir cost: put back the real one
+            states = []
+            for st in out.ability_runtime_states:
+                cost = real_cost.get(st.ability_id)
+                states.append(replace(st, elixir_cost=cost) if cost is not None and st.elixir_cost != cost else st)
+            out = replace(out, ability_runtime_states=tuple(states))
+        return out
+
+    return run
+
+
 def _ability_buttons_visible(touch) -> tuple[bool, bool] | None:
     """(bouton gauche visible, bouton droit visible) d'apres le badge d'elixir rose de chaque bouton."""
     try:
@@ -2341,13 +2473,19 @@ NEW_CARD_NAMES = {26000108: "BarbarianKing"}
 _UNNAMED_SEEN: set = set()
 
 
-def _write_overlay(obs: Any, owner: int, unknown_card_map: dict | None = None) -> None:
+def _write_overlay(obs: Any, owner: int, unknown_card_map: dict | None = None, raw: dict | None = None) -> None:
     """Pour l'affichage des noms sur le terrain : unites visibles (nom, camp, position, PV).
     Lecture seule, ecrit seulement si l'interrupteur est active."""
     if not OVERLAY_FLAG.exists():
         return
     try:
         import name_maps
+        # Nom interne lu par la sonde dans les donnees du jeu (ex. une evolution sortie apres nos tables) :
+        # sert quand nos tables ne connaissent pas l'unite.
+        game_names = {}
+        for item in (raw or {}).get("objects") or ():
+            if isinstance(item, dict) and item.get("name"):
+                game_names[int(item.get("nativeObjectId", 0) or 0)] = str(item["name"])
         units = []
         for e in obs.entities:
             kind = str(e.entity_kind or "").lower()
@@ -2356,7 +2494,8 @@ def _write_overlay(obs: Any, owner: int, unknown_card_map: dict | None = None) -
             if e.hitpoints is not None and e.hitpoints <= 0:
                 continue
             x, y = e.position
-            name = name_maps.entity_unit_name(e) or name_maps.entity_card_name(e)  # None = cadre sans nom
+            name = (name_maps.entity_unit_name(e) or name_maps.entity_card_name(e)
+                    or game_names.get(int(e.entity_id)))  # None = cadre sans nom
             if not name:
                 key = (getattr(e, "native_data_global_id", None), e.card_id)
                 if key not in _UNNAMED_SEEN:
@@ -2422,6 +2561,42 @@ def _diag(out: Path, message: str) -> None:
         pass
 
 
+
+# Mode de partie : le lecteur CR liste les donnees du jeu pointees par la bataille (commande battle-info,
+# lecture seule). Le mode (Ladder, tournoi, ...) en fait partie ; on garde la liste brute dans result.json
+# pour affiner, et on retient le premier nom qui ressemble a un mode.
+_MODE_WORDS = ("ladder", "tournament", "challenge", "friendly", "pathof", "legend", "ranked", "trophy",
+               "kingspath", "kings_path", "kingpath", "draft", "2v2", "touchdown", "event", "clanwar", "riverrace",
+               "boat", "duel", "party", "classic", "grand", "training", "practice", "mode")
+
+
+def _read_battle_info(probe: "Probe") -> dict:
+    try:
+        info = probe.request("battle-info", tries=1)
+    except Exception as err:  # lecteur plus ancien ou Null's : pas de commande battle-info
+        return {"error": str(err)[:120]}
+    if not isinstance(info, dict) or not info.get("ok"):
+        return {"error": str((info or {}).get("error", "no answer"))[:120]}
+    try:
+        import name_maps
+        cards = set(name_maps._tables()["card_name"].values()) | set(name_maps._tables()["gid_name"].values())
+    except Exception:
+        cards = set()
+    refs = [r for r in info.get("refs") or () if isinstance(r, dict) and r.get("name")]
+    # L'arene du match est la donnee fiable (verifie sur 4 parties etiquetees : Arena_L2/L3 en Trophy Road,
+    # Arena_Legendary en Classic Challenge) ; les autres noms trouves au hasard ne disent rien du mode.
+    mode = arena_of_refs(refs)
+    return {"mode_name": mode, "refs": refs[:300]}
+
+
+def arena_of_refs(refs) -> str | None:
+    for r in refs or ():
+        if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
+                and str(r.get("name", "")).startswith("Arena_")):
+            return str(r["name"])
+    return None
+
+
 def run_single_match(
     args: argparse.Namespace,
     *,
@@ -2442,6 +2617,9 @@ def run_single_match(
     print("waiting for a battle...", flush=True)
     raw = wait_for_battle(probe, gate)
     _fill_missing_kinds(raw)
+    battle_info = _read_battle_info(probe)
+    if battle_info.get("mode_name"):
+        print(f"[MODE] {battle_info['mode_name']}", flush=True)
 
     unknown_card_map: dict[int, int] = {}
     _sanitize_raw_cards(raw, bundle, unknown_card_map)
@@ -2485,7 +2663,10 @@ def run_single_match(
     use_hybrid = bool(getattr(args, "hybrid", False))
     use_stochastic = bool(getattr(args, "stochastic", False))
     use_sample = use_hybrid or use_stochastic
-    if getattr(loaded, "is_sfnet", False):
+    if getattr(loaded, "is_daybreak", False):
+        from daybreak_adapter import DaybreakSession
+        session = DaybreakSession(loaded, owner=owner)   # samples as their play.py: temperature 0.25
+    elif getattr(loaded, "is_sfnet", False):
         from sfnet_adapter import SfNetSession
         session = SfNetSession(loaded, owner=owner)
     elif getattr(loaded, "is_golemsmash", False):
@@ -2566,6 +2747,7 @@ def run_single_match(
     def _observe_inner():
         nonlocal rich_frames, total_frames
         rich_clock["heavy"] = False
+        probe.last_rich = None
         if use_rich and (rich_every_s <= 0 or time.monotonic() - rich_clock["last"] >= rich_every_s):
             payload, snap = probe.observe_atomic()
             rich_clock["last"] = time.monotonic()  # compte a partir de la FIN de la lecture
@@ -2605,6 +2787,13 @@ def run_single_match(
     mode_tag = "observe only" if args.observe_only else ("async tap" if not getattr(args, "sync_confirm", False) else "sync confirm")
     print(f"AI side = {owner} ({mode_tag}, rich={'ON' if rich_frames else 'OFF'}; {owner_how})", flush=True)
     print(f"DECK_ACTIVE = {json.dumps(list(decks[owner]))}", flush=True)
+    live = None                               # affichage seulement (fenetre compacte), jamais donne au modele
+    try:
+        from live_view import LiveView, pretty
+        live = LiveView(owner, bundle.card_specs, _elixir_bar_ms)
+        live.enemy.start(first.tick, start_elixir)
+    except Exception as live_err:
+        _diag(out, f"[LIVE] view unavailable: {live_err}")
 
     decisions = plays = confirmed_plays = failed_plays = 0
     elixir_sum = 0.0
@@ -2613,6 +2802,7 @@ def run_single_match(
     first_decision_tick = 90
     ended = False
     end_streak = 0
+    crowns = (0, 0)
     last_winner: int | None = None
     sync_confirm = bool(getattr(args, "sync_confirm", False))
     # SF-Net choisit lui-meme ses ticks de decision : il faut lui montrer des trames plus souvent
@@ -2676,6 +2866,12 @@ def run_single_match(
             if wait_ms > 0:
                 time.sleep(wait_ms / 1000.0)
             me_now = next(p for p in first.players if p.owner == owner)
+            if live is not None:
+                try:
+                    live.update(first_raw)
+                except Exception as live_err:
+                    _diag(out, f"[LIVE] view stopped: {live_err}")
+                    live = None
             elixir_sum += float(me_now.elixir_exact or 0.0)
             eff_el = float(first.action_mask.reasons.get("effective_elixir", 0.0))
             now_mono = time.monotonic()
@@ -2692,6 +2888,8 @@ def run_single_match(
             try:
                 if hasattr(session, "raw"):
                     session.raw = first_raw   # GolemSmash : trame brute (main, deck, parametres de carte)
+                if hasattr(session, "rich"):
+                    session.rich = getattr(probe, "last_rich", None)
                 decision = session.decide(first, force_act=force_act)
             except Exception as decide_err:
                 msg = f"{type(decide_err).__name__}: {decide_err}"
@@ -2717,7 +2915,7 @@ def run_single_match(
                             cname = spec.name if spec is not None else f"Slot {int(s.get('slot', 0)) + 1}"
                         slots_out.append({
                             "slot": int(s.get("slot", 0)),
-                            "card": str(cname),
+                            "card": pretty(cname) if live is not None else str(cname),
                             "prob": round(float(s.get("prob", 0.0)), 3),
                             "playable": bool(s.get("playable", False)),
                         })
@@ -2727,6 +2925,12 @@ def run_single_match(
                         "elixir": round(float(me_now.elixir_exact or 0.0), 1),
                         "slots": slots_out,
                     }
+                    if live is not None:
+                        try:
+                            viz_out["live"] = live.snapshot(first_raw, first, timing["obs_ms"] + decision.inference_ms)
+                        except Exception as live_err:
+                            _diag(out, f"[LIVE] view stopped: {live_err}")
+                            live = None
                     print(f"AI_VIZ = {json.dumps(viz_out)}", flush=True)
                 except Exception:
                     pass
@@ -2834,7 +3038,7 @@ def run_single_match(
                 if not use_rich or detail != getattr(probe, "attempts", []):
                     detail += list(getattr(probe, "attempts", []) or [])
                 _diag(out, f"[SLOW] probe read {timing['obs_ms']:.0f} ms (tick {first.tick}): {' | '.join(detail)}")
-            _write_overlay(first, owner, unknown_card_map)
+            _write_overlay(first, owner, unknown_card_map, first_raw)
             if side_check["open"] and not args.observe_only                     and time.monotonic() - side_check.get("last_screen", 0.0) > 1.0:
                 side_check["last_screen"] = time.monotonic()
                 shown = _screen_elixir(touch)
@@ -2897,12 +3101,17 @@ def run_single_match(
         "checkpoint": Path(args.checkpoint).name,
         "checkpoint_sha256": loaded.checkpoint_sha256,
         "deck": list(decks[owner]),
+        "deck_forms": list(deck_forms[owner]),
+        "game": "nulls" if _is_nulls_probe(args) else "cr",
+        "mode": battle_info.get("mode_name"),
+        "battle_refs": battle_info.get("refs") or battle_info.get("error"),
         "decisions": decisions, "plays": plays,
         "confirmed_plays": confirmed_plays, "failed_plays": failed_plays,
         "avg_elixir": round(elixir_sum / max(1, decisions), 2),
         "rich_frames": rich_frames, "total_frames": total_frames,
         "opponent_cards_observed": list(opponent_tracker.observed),
         "final_tick": first.tick, "touches": len(touch.log),
+        "crowns": [int(crowns[owner]), int(crowns[1 - owner])],
         "attestation_digest": identity["attestation"].get("attestation_digest"),
     }
     (out / "result.json").write_text(json.dumps(result, indent=2), "utf-8")
@@ -2940,7 +3149,16 @@ def run(args: argparse.Namespace) -> dict:
         from sfnet_adapter import is_sfnet_checkpoint, load_sfnet
     except ImportError:
         is_sfnet_checkpoint, load_sfnet = (lambda _path: False), None
-    if is_sfnet_checkpoint(args.checkpoint):
+    try:
+        from daybreak_adapter import is_daybreak_checkpoint, load_daybreak
+    except ImportError:                          # Hog 2.6 adapter not installed: the other models still work
+        is_daybreak_checkpoint, load_daybreak = (lambda _path: False), None
+    if is_daybreak_checkpoint(args.checkpoint):
+        try:
+            loaded = load_daybreak(args.checkpoint, device=args.device)
+        except FileNotFoundError as error:       # third_party/daybreak is missing
+            raise BridgeError(str(error)) from error
+    elif is_sfnet_checkpoint(args.checkpoint):
         try:
             loaded = load_sfnet(args.checkpoint, device=args.device)
         except FileNotFoundError as error:       # third_party/sfnet is missing

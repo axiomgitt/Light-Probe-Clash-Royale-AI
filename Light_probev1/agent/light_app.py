@@ -91,10 +91,259 @@ if FROZEN:
     L.NULLS_FRIDA_PY = L.SONDE_DIR / "outils" / "frida_env" / "Scripts" / "python.exe"
     L.NULLS_INJECT_JS = AGENT_DIR / "nulls_inject.js"
 
+# ---------------------------------------------------------------------------
+# Match history: deck of each result (with evolutions / heroes) and game mode
+# ---------------------------------------------------------------------------
+_FORM_PREFIX = {1: "Evo ", 2: "Hero "}
+
+
+@functools.lru_cache(maxsize=None)
+def _card_label(card_id: int) -> str:
+    try:
+        import live_view
+        import name_maps
+        data = Path(L.SONDE_DIR) / "native_runner" / "data" / "competitive"  # exe : dossier du projet
+        if name_maps.DATA != data:
+            name_maps.DATA = data
+            name_maps._tables.cache_clear()
+        return live_view.pretty(name_maps.card_name(card_id) or card_id)
+    except Exception:
+        return str(card_id)
+
+
+def _deck_cards(ids, forms) -> list[dict]:
+    """[{id, name, form}] for a result's deck. Results older than the deck forms keep form 0."""
+    out = []
+    for i, cid in enumerate(ids or ()):
+        try:
+            cid = int(cid)
+        except (TypeError, ValueError):
+            continue
+        form = 0
+        if forms and i < len(forms):
+            try:
+                form = int(forms[i] or 0)
+            except (TypeError, ValueError):
+                form = 0
+        out.append({"id": cid, "form": form, "name": _FORM_PREFIX.get(form, "") + _card_label(cid)})
+    return out
+
+
+def _my_crowns(raw, owner):
+    """result.json "crowns" = [crowns[owner], crowns[1-owner]] with the game's crowns array seen from the
+    local player (index 0 = mine). So owner 0 stores [mine, theirs] and owner 1 stores [theirs, mine]
+    (checked against "won" on 163 results). Returns [mine, theirs]."""
+    try:
+        a, b = int(raw[0]), int(raw[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return [b, a] if owner == 1 else [a, b]
+
+
+_MODE_NAMES = {"ladder": "Trophy Road", "pathoflegend": "Path of Legends", "ranked": "Path of Legends",
+               "kingspath": "King's Path", "kings_path": "King's Path", "kingpath": "King's Path",
+               "tournament": "Tournament", "classic": "Classic Challenge", "grand": "Grand Challenge",
+               "friendly": "Friendly", "training": "Training", "2v2": "2v2", "clanwar": "Clan War",
+               "riverrace": "River Race", "boat": "Boat Battle", "duel": "Duel", "draft": "Draft",
+               "touchdown": "Touchdown", "party": "Party"}
+
+
+def _mode_label(d: dict) -> str:
+    """Game mode of a result. The bridge reads the match's arena (battle_refs, manager+0xa8 -> +0xd0):
+    Arena_L<n> = Trophy Road, Arena_Legendary = Classic Challenge (seen on labelled games).
+    Other arenas are shown as read until they are identified."""
+    import re
+    arena = None
+    for r in d.get("battle_refs") or ():
+        if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
+                and str(r.get("name", "")).startswith("Arena_")):
+            arena = str(r["name"]); break
+    if arena is None:
+        return "Unknown"
+    if re.fullmatch(r"Arena_L\d+", arena):
+        return "Trophy Road"
+    if arena == "Arena_Legendary":
+        return "Classic Challenge"
+    return arena.replace("_", " ")
+
+
+# ---------------------------------------------------------------------------
+# Deck copy: RoyaleAPI "Copy Deck" link -> the game's own copy-deck screen on MuMu
+# (the official clashroyale://copyDeck link, opened by ADB; the player confirms in the game)
+# ---------------------------------------------------------------------------
+ROYALEAPI_URL = "https://royaleapi.com/decks/popular"
+GAME_PACKAGES = {"cr": "com.supercell.clashroyale", "nr": "nullsroyale.rel.free"}
+COPIED_DECKS_PATH = lambda: L.RUNS_DIR / "copied_decks.json"  # noqa: E731
+
+
+CARD_KEYS_PATH = lambda: L.RUNS_DIR / "royaleapi_cards.json"  # noqa: E731
+_FORM_OF_SUFFIX = (("-ev1", 1), ("-ev2", 1), ("-hero", 2))
+
+
+def _split_key(key: str) -> tuple[str, int]:
+    for suf, form in _FORM_OF_SUFFIX:
+        if key.endswith(suf):
+            return key[: -len(suf)], form
+    return key, 0
+
+
+@functools.lru_cache(maxsize=1)
+def _slug_keys() -> dict:
+    """RoyaleAPI-style key -> card id, from the card names Light knows ("Mini P.E.K.K.A" -> mini-pekka)."""
+    import re
+    out = {}
+    try:
+        import name_maps
+        _card_label(26000000)  # points name_maps at the project data
+        for cid in name_maps._tables()["card_name"]:
+            try:
+                cid = int(cid)
+            except (TypeError, ValueError):
+                continue
+            if 26_000_000 <= cid < 29_000_000:
+                name = _card_label(cid)
+                out.setdefault(re.sub(r"[^a-z0-9]+", "-", name.lower().replace(".", "").replace("'", "")).strip("-"), cid)
+    except Exception:
+        pass
+    return out
+
+
+def _card_keys() -> dict:
+    keys = dict(_slug_keys())
+    try:
+        keys.update({k: int(v) for k, v in json.loads(CARD_KEYS_PATH().read_text(encoding="utf-8")).items()})
+    except Exception:
+        pass
+    return keys
+
+
+def _learn_card_keys(pairs) -> None:
+    """key -> id seen on RoyaleAPI pages (the copy link and the card images are in the same order)."""
+    try:
+        known = json.loads(CARD_KEYS_PATH().read_text(encoding="utf-8"))
+    except Exception:
+        known = {}
+    new = {k: v for k, v in pairs if known.get(k) != v}
+    if new:
+        known.update(new)
+        try:
+            CARD_KEYS_PATH().write_text(json.dumps(known, indent=0, sort_keys=True), encoding="utf-8")
+        except Exception:
+            pass
+
+
+def _deck_from_keys(s: str) -> tuple[list, list] | None:
+    """8 cards from a RoyaleAPI link or text: /decks/stats/a,b,c… or inc=a&inc=b… (evo -ev1, hero -hero)."""
+    import re
+    m = re.search(r"/decks/stats/([a-z0-9,-]+)", s)
+    toks = m.group(1).split(",") if m else re.findall(r"[?&]inc=([a-z0-9-]+)", s)
+    if not toks:
+        toks = [t for t in re.split(r"[\s,;|]+", s.strip().lower()) if t]
+    toks = [t for t in toks if t][:8]
+    if len(toks) != 8:
+        return None
+    keys, cards = _card_keys(), []
+    for t in toks:
+        base, form = _split_key(t)
+        cid = keys.get(base)
+        if cid is None:
+            return None
+        cards.append((form, cid))
+    # evolutions / heroes go to the first slots, as in RoyaleAPI's own copy links
+    cards.sort(key=lambda c: (0 if c[0] else 1))
+    return [c[1] for c in cards], [c[0] for c in cards]
+
+
+def _parse_deck_link(text) -> dict | None:
+    """8 card ids (+ tower troop) from a Copy Deck link or a RoyaleAPI deck link.
+    Only digits go into the link sent to ADB."""
+    import re
+    from urllib.parse import unquote
+    s = unquote(str(text or ""))
+    m = re.search(r"copyDeck\?deck=((?:\d{8};){7}\d{8})", s)
+    forms = [0] * 8
+    if m:
+        ids = [int(x) for x in m.group(1).split(";")]
+    else:
+        got = _deck_from_keys(s)
+        if not got:
+            return None
+        ids, forms = got
+    if len(set(ids)) != 8 or not all(26_000_000 <= i < 29_000_000 for i in ids):
+        return None
+    tt = re.search(r"[?&]tt=(\d{6,10})(?!\d)", s)
+    url = "clashroyale://copyDeck?deck=" + ";".join(map(str, ids)) + (f"&tt={tt.group(1)}" if tt else "") + "&l=Royals"
+    return {"ids": ids, "url": url,
+            "cards": [{"id": i, "form": f, "name": _FORM_PREFIX.get(f, "") + _card_label(i)} for i, f in zip(ids, forms)]}
+
+
+_RAPI_JS = r"""(()=>{if(window.__lightDeck)return;window.__lightDeck=1;
+function note(r){let e=document.getElementById('__light_note');if(!e){e=document.createElement('div');e.id='__light_note';
+ e.style.cssText='position:fixed;z-index:2147483647;left:50%;bottom:26px;transform:translateX(-50%);max-width:80vw;background:#12161d;color:#fff;font:600 14px Segoe UI,sans-serif;padding:12px 18px;border-radius:10px;border:1px solid #ffb020;box-shadow:0 8px 30px rgba(0,0,0,.55)';document.body.appendChild(e)}
+ e.style.borderColor=r&&r.ok?'#ffb020':'#ff5470';
+ e.textContent=r&&r.msg?'Light AI: '+r.msg:r&&r.ok?'Light AI: deck sent to MuMu ('+r.names+'). Tap "Copy to deck" in the game.':'Light AI: '+((r&&r.error)||'copy failed');
+ clearTimeout(e._t);e._t=setTimeout(()=>e.remove(),7000)}
+const ready=()=>window.pywebview&&window.pywebview.api;
+function send(h){if(!ready())return note({ok:false,error:'not ready yet, try again'});
+ note({ok:true,msg:'sending…'});window.pywebview.api.copy(String(h)).then(note,()=>note({ok:false}))}
+/* RoyaleAPI's own blue "Copy deck" button: copies the link to the clipboard (paste it in Light) */
+document.addEventListener('click',ev=>{const a=ev.target.closest&&ev.target.closest('a[href*="copyDeck"]');if(!a)return;
+ ev.preventDefault();ev.stopImmediatePropagation();clip(a.href)},true);
+const wo=window.open;window.open=function(u,...r){if(u&&String(u).includes('copyDeck')){clip(u);return null}return wo.call(window,u,...r)};
+/* every deck shown on the page -> Light's Deck copy page */
+function harvest(){const out=[];for(const s of document.querySelectorAll('.deck_segment')){const a=s.querySelector('a[href*="copyDeck"]');if(!a)continue;
+  const t=s.innerText.replace(/\s+/g,' ');const m=t.match(/Losses (\d+) ([\d.]+)% ([\d.]+)% ([\d.]+)% ([\d.]+)% ([\d,]+)/);
+  const nm=t.match(/^\s*[\d.]+% \d+ (.*?) Avg Elixir/),el=t.match(/Avg Elixir ([\d.]+)/);
+  out.push({link:a.href,name:nm?nm[1]:'',elixir:el?+el[1]:null,rating:m?+m[1]:null,usage:m?+m[2]:null,win:m?+m[3]:null,games:m?+m[6].replace(/,/g,''):null,
+    forms:[...s.querySelectorAll('img.deck_card')].map(i=>/Evolution/.test(i.alt)?1:/^Hero /.test(i.alt)?2:0),
+    keys:[...s.querySelectorAll('img.deck_card')].map(i=>(i.src.match(/\/([a-z0-9-]+)\.png/)||[])[1]||'')})}return out}
+function buttons(){for(const s of document.querySelectorAll('.deck_segment')){if(s.querySelector('.__light_bar'))continue;const a=s.querySelector('a[href*="copyDeck"]');if(!a)continue;
+  const bar=document.createElement('div');bar.className='__light_bar';bar.style.cssText='display:flex;justify-content:flex-end;gap:8px;margin:0 0 10px';
+  const mk=(txt,css,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=txt;b.style.cssText='padding:9px 16px;border-radius:8px;font:800 14px Segoe UI,sans-serif;cursor:pointer;'+css;
+    b.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();fn()});bar.appendChild(b)};
+  mk('📋 Copy link','border:1px solid #c9ced8;background:#fff;color:#22262e',()=>clip(a.href));
+  mk('▶ Copy to MuMu (Light AI)','border:0;background:linear-gradient(180deg,#ffc845,#ff9f1a);color:#1a1205;box-shadow:0 3px 0 #b86e00',()=>send(a.href));
+  s.insertBefore(bar,s.firstChild)}}
+function clip(h){const done=ok=>note(ok?{ok:true,msg:'deck link copied: paste it in Light (Deck copy) with Ctrl+V.'}:{ok:false,error:'could not copy the link'});
+  if(ready())window.pywebview.api.clip(String(h)).then(r=>done(r&&r.ok),()=>done(false));
+  else if(navigator.clipboard)navigator.clipboard.writeText(String(h)).then(()=>done(true),()=>done(false));else done(false)}
+let last='',tm=0;function push(){buttons();if(!ready())return;const d=harvest();if(!d.length)return;const k=d.map(x=>x.link).join('|');if(k===last)return;last=k;
+  const h=(document.querySelector('h1')||{}).innerText||document.title;window.pywebview.api.decks(location.href,String(h).trim(),d)}
+push();new MutationObserver(()=>{clearTimeout(tm);tm=setTimeout(push,800)}).observe(document.body,{childList:true,subtree:true});
+window.addEventListener('pywebviewready',push);setInterval(push,3000);
+})()"""
+
+
+class _DeckBridge:
+    """js_api of the RoyaleAPI window: copy(link) to MuMu, clip(link) to the clipboard, decks(...) to Light.
+    Every link is re-checked in Python."""
+
+    def __init__(self, api) -> None:
+        self._api = api
+
+    def copy(self, link: str) -> dict:
+        return self._api.copy_deck(link)
+
+    def decks(self, page: str, title: str, items: list) -> dict:
+        return self._api._set_rapi_decks(page, title, items)
+
+    def clip(self, link: str) -> dict:
+        """Put a deck's link in the Windows clipboard (no address bar / right-click in this window)."""
+        d = _parse_deck_link(link)
+        if not d:
+            return {"ok": False}
+        text = "https://link.clashroyale.com/en?" + d["url"]  # only digits and fixed words: safe for clip.exe
+        try:
+            r = subprocess.run(["clip"], input=text.encode("ascii"), timeout=5, creationflags=L.CREATE_NO_WINDOW)
+            return {"ok": r.returncode == 0, "link": text}
+        except Exception:
+            return {"ok": False}
+
+
 WORLD_KEYS = {"cr": L.GAME_CR, "nr": L.GAME_NULLS}
 KEY_OF = {v: k for k, v in WORLD_KEYS.items()}
 WORLD_MAP_PATH = lambda: L.RUNS_DIR / "worlds.json"  # noqa: E731
-BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET)
+BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET, L.BRIDGE_HOG26)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
 DEFAULT_CFG = {
@@ -103,8 +352,9 @@ DEFAULT_CFG = {
     "attest": True, "prep": True, "rich": True, "safe": True,
     "dev": "auto", "mode": "Hybrid", "auto": True, "matches": 10,
     "stop3": False, "top": False, "sound": True,
-    "overlay": False,
+    "overlay": False, "compact": False,
 }
+FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 640), (380, 680), (400, 760)
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +410,34 @@ def _window_geometry() -> dict:
         scale = 1.0
     return {"w": int((r.right - r.left) / scale), "h": int((r.bottom - r.top) / scale),
             "x": int(r.left / scale), "y": int(r.top / scale)}
+
+
+def _resize_window(window, size: tuple[int, int], min_size: tuple[int, int], pos: tuple[int, int] | None) -> None:
+    """Resize on the window's own thread (WinForms crashes otherwise). Sizes are logical pixels."""
+    from System import Action
+    from System.Drawing import Point, Size
+    from System.Windows.Forms import FormWindowState, Screen
+    form = window.native
+
+    def _do() -> None:
+        try:
+            k = (_user32.GetDpiForWindow(_find_own_hwnd()) or 96) / 96.0
+            form.WindowState = FormWindowState.Normal
+            area = Screen.FromControl(form).WorkingArea
+            w, h = min(int(size[0] * k), area.Width), min(int(size[1] * k), area.Height)
+            right = form.Right
+            form.MinimumSize = Size(min(int(min_size[0] * k), w), min(int(min_size[1] * k), h))
+            form.Size = Size(w, h)
+            x, y = (int(pos[0] * k), int(pos[1] * k)) if pos else (right - w, form.Top)
+            if not any(s.WorkingArea.Contains(Point(x + w // 2, y + 10)) for s in Screen.AllScreens):
+                x, y = area.Right - w, area.Top            # that screen is gone
+            elif pos is None:
+                x = max(area.Left, min(x, area.Right - w))
+                y = max(area.Top, min(y, area.Bottom - h))
+            form.Location = Point(x, y)
+        except Exception:
+            _crash_write("resize failed:\n" + traceback.format_exc())
+    form.BeginInvoke(Action(_do))
 
 
 class _OPENFILENAMEW(ctypes.Structure):
@@ -259,6 +537,12 @@ class Api:
         self._session_world = "cr"
         self._runs_before: set[str] = set()
         self._wins = self._losses = self._plays = self._streak = self._best = 0
+        self._crowns = [0, 0]
+        self._live: dict | None = None        # figures of the match being played (compact window)
+        self._ui_errors: set[str] = set()
+        self._in_match = False                # the bridge found a match (before its first decision)
+        self._stop_after = False
+        self._run_losses = 0                  # losses in a row since PLAY (the 3-loss brake counts only these)
         self._neural = {"active": False, "act": 0.0, "chosen": None, "elixir": 0.0,
                         "slots": [{"card": f"Slot {i + 1}", "prob": 0.0, "playable": False} for i in range(4)]}
         self._status = {"ai": False, "adb": False, "probe": False}
@@ -448,7 +732,10 @@ class Api:
             "elapsed": int(time.monotonic() - self._session_t0) if (running and self._session_t0) else 0,
             "status": self._status,
             "session": {"wins": self._wins, "losses": self._losses, "games": total, "plays": self._plays,
-                        "streak": self._streak, "best": self._best},
+                        "streak": self._streak, "best": self._best, "crowns": self._crowns},
+            "live": self._live,
+            "in_match": self._in_match,
+            "stop_after": self._stop_after,
             "neural": self._neural,
             "selected": sel["name"] if sel else None,
             "filtered": [m["name"] for m in self._filtered_models()],
@@ -485,7 +772,7 @@ class Api:
 
     @_safe(lambda: {"ok": False})
     def set_cfg(self, key: str, value) -> dict:
-        if key not in DEFAULT_CFG or key == "world":
+        if key not in DEFAULT_CFG or key in ("world", "compact"):
             return {"ok": False}
         want = type(DEFAULT_CFG[key])
         if value is None or (want is not str and isinstance(value, str)):
@@ -563,6 +850,15 @@ class Api:
             return {"ok": False}
 
     @_safe(lambda: {"ok": False})
+    def ui_error(self, text: str) -> dict:
+        """A display error in the window, shown once in the activity log so it can be reported."""
+        msg = str(text)[:300]
+        if msg not in self._ui_errors:
+            self._ui_errors.add(msg)
+            self._log(f"Display error: {msg}", "warn")
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False})
     def open_folder(self, which: str) -> None:
         d = L.MODELE_DIR if which == "models" else L.RUNS_DIR
         d.mkdir(parents=True, exist_ok=True)
@@ -570,6 +866,177 @@ class Api:
         return {"ok": True}
 
     @_safe(None)
+    # ------------------------------------------------------------------ deck copy
+    def parse_deck(self, text: str) -> dict:
+        d = _parse_deck_link(text)
+        return {"ok": True, "cards": d["cards"]} if d else {"ok": False, "error": "No deck in this link"}
+
+    def copy_deck(self, text: str) -> dict:
+        d = _parse_deck_link(text)
+        if not d:
+            return {"ok": False, "error": "No deck found: use a deck's Copy Deck link"}
+        if self._running():
+            return {"ok": False, "error": "Stop the AI first: copying a deck opens the game's deck screen"}
+        serial = str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL
+        if not L.adb_connected(serial):
+            return {"ok": False, "error": "MuMu not detected (ADB)"}
+        last = getattr(self, "_last_copy", (None, 0.0))
+        if last[0] == d["url"] and time.time() - last[1] < 5:
+            return {"ok": True, "names": "already sent", "cards": d["cards"]}
+        world = self._cfg["world"]
+        pkg = GAME_PACKAGES.get(world, GAME_PACKAGES["cr"])
+        try:
+            r = subprocess.run([str(L.ADB_EXE), "-s", serial, "shell",
+                                f"am start -a android.intent.action.VIEW -p {pkg} -d '{d['url']}'"],
+                               capture_output=True, text=True, timeout=15, creationflags=L.CREATE_NO_WINDOW)
+            out = (r.stdout + r.stderr).strip()
+            ok = r.returncode == 0 and "Error" not in out
+        except Exception as err:
+            ok, out = False, str(err)
+        self._last_copy = (d["url"], time.time()) if ok else (None, 0.0)
+        names = ", ".join(c["name"] for c in d["cards"][:4]) + "…"
+        if not ok:
+            why = "the game does not accept copy links" if "unable to resolve" in out.lower() else out[-160:]
+            self._log(f"Deck copy failed: {why}", "err")
+            return {"ok": False, "error": f"Not sent: {why}"}
+        try:
+            path = COPIED_DECKS_PATH()
+            items = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+            items = [x for x in items if x.get("ids") != d["ids"]]
+            items.insert(0, {"ids": d["ids"], "url": d["url"], "world": world, "t": time.strftime("%Y-%m-%d %H:%M")})
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(items[:40], indent=1), encoding="utf-8")
+        except Exception:
+            pass
+        self._log(f"Deck sent to MuMu: {', '.join(c['name'] for c in d['cards'])}", "ok")
+        if self._window is not None:
+            try:
+                self._window.evaluate_js("window.__deckCopied&&window.__deckCopied()")
+            except Exception:
+                pass
+        return {"ok": True, "names": names, "cards": d["cards"]}
+
+    def copied_decks(self) -> list:
+        try:
+            items = json.loads(COPIED_DECKS_PATH().read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        out = []
+        for x in items:
+            d = _parse_deck_link(x.get("url", ""))
+            if d:
+                out.append({"cards": d["cards"], "url": d["url"], "t": x.get("t", ""), "world": x.get("world", "cr")})
+        return out
+
+    def _set_rapi_decks(self, page, title, items) -> dict:
+        """Decks harvested from a RoyaleAPI page (data from the site: every field is checked)."""
+        def num(v):
+            try:
+                v = float(v)
+                return v if v == v and abs(v) < 1e9 else None
+            except (TypeError, ValueError):
+                return None
+        decks = []
+        for it in (items or [])[:60]:
+            if not isinstance(it, dict):
+                continue
+            d = _parse_deck_link(it.get("link"))
+            if not d:
+                continue
+            forms = it.get("forms") if isinstance(it.get("forms"), list) else []
+            ks = it.get("keys") if isinstance(it.get("keys"), list) else []
+            if len(ks) == 8 and all(isinstance(k, str) and len(k) < 40 for k in ks):
+                import re as _re
+                pairs = [(_split_key(k)[0], i) for k, i in zip(ks, d["ids"]) if _re.fullmatch(r"[a-z0-9-]+", k)]
+                if len(pairs) == 8:
+                    _learn_card_keys(pairs)
+            cards = []
+            for i, c in enumerate(d["cards"]):
+                f = forms[i] if i < len(forms) and forms[i] in (0, 1, 2) else 0
+                cards.append({"id": c["id"], "form": f, "name": _FORM_PREFIX.get(f, "") + c["name"]})
+            decks.append({"url": d["url"], "cards": cards, "name": str(it.get("name") or "")[:60],
+                          "elixir": num(it.get("elixir")), "win": num(it.get("win")), "usage": num(it.get("usage")),
+                          "games": num(it.get("games")), "rating": num(it.get("rating"))})
+        if not decks:
+            return {"ok": False}
+        page = str(page or "")
+        data = {"page": page if page.startswith("https://royaleapi.com/") else ROYALEAPI_URL,
+                "title": str(title or "")[:80], "t": time.strftime("%H:%M"), "decks": decks}
+        self._rapi_decks = data
+        try:
+            (L.RUNS_DIR / "royaleapi_decks.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+        except Exception:
+            pass
+        ev = getattr(self, "_rapi_loaded", None)
+        if ev is not None:
+            ev.set()
+        if self._window is not None:
+            try:
+                self._window.evaluate_js("window.__rapiDecks&&window.__rapiDecks()")
+            except Exception:
+                pass
+        return {"ok": True, "n": len(decks)}
+
+    def rapi_decks(self) -> dict:
+        data = getattr(self, "_rapi_decks", None)
+        if data is None:
+            try:
+                data = json.loads((L.RUNS_DIR / "royaleapi_decks.json").read_text(encoding="utf-8"))
+            except Exception:
+                data = {"decks": []}
+            self._rapi_decks = data
+        return data
+
+    def load_rapi_decks(self) -> dict:
+        """Load RoyaleAPI's popular decks in a hidden window, read them, close it (about 10-30 s)."""
+        import webview
+        self._rapi_loaded = threading.Event()
+        win = webview.create_window("RoyaleAPI (loading)", ROYALEAPI_URL, js_api=_DeckBridge(self), hidden=True,
+                                    width=1280, height=860)
+
+        def _inject():
+            try:
+                win.evaluate_js(_RAPI_JS)
+            except Exception:
+                pass
+
+        win.events.loaded += _inject
+        ok = self._rapi_loaded.wait(60)
+        self._rapi_loaded = None
+        try:
+            win.destroy()
+        except Exception:
+            pass
+        if not ok:
+            return {"ok": False, "error": "RoyaleAPI did not answer: try Open RoyaleAPI"}
+        return {"ok": True, "n": len(self.rapi_decks().get("decks", []))}
+
+    def open_royaleapi(self) -> dict:
+        import webview
+        win = getattr(self, "_rapi_win", None)
+        if win is not None:
+            try:
+                win.restore(); win.show()
+                return {"ok": True}
+            except Exception:
+                self._rapi_win = None
+        win = webview.create_window("RoyaleAPI — blue button: copy the link · orange button: send to MuMu", ROYALEAPI_URL,
+                                    js_api=_DeckBridge(self), width=1280, height=860, background_color="#0e1116")
+
+        def _inject():
+            try:
+                win.evaluate_js(_RAPI_JS)
+            except Exception:
+                pass
+
+        def _closed():
+            self._rapi_win = None
+
+        win.events.loaded += _inject
+        win.events.closed += _closed
+        self._rapi_win = win
+        return {"ok": True}
+
     def history(self) -> dict:
         """Matches of the current world (runs without a world tag are legacy Clash Royale runs)."""
         self._model_stats = self._compute_model_stats()
@@ -579,8 +1046,11 @@ class Api:
             wmap = {}
         world = self._cfg["world"]
         sha_to_name = {m["sha256"]: m["name"] for m in self._all_models if m.get("sha256")}
-        files = sorted(L.RUNS_DIR.rglob("result.json"), key=lambda p: p.stat().st_mtime, reverse=True) if L.RUNS_DIR.is_dir() else []
-        rows, cmp = [], {}
+        # results live at runs/<session>/[match_NN/]result.json: a shallow search avoids walking every frame folder
+        found = list(L.RUNS_DIR.glob("*/*/result.json")) + list(L.RUNS_DIR.glob("*/result.json")) if L.RUNS_DIR.is_dir() else []
+        files = sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+        rows, cmp, by_deck, by_mode = [], {}, {}, {}
+        deck_of: dict = {}
         for rp in files:
             try:
                 session = rp.relative_to(L.RUNS_DIR).parts[0]
@@ -594,16 +1064,28 @@ class Api:
                     if not sha and (rp.parent / "identity.json").is_file():
                         sha = json.loads((rp.parent / "identity.json").read_text("utf-8")).get("checkpoint_sha256")
                     mname = sha_to_name.get(sha, "older / unknown")
-                bridge = d.get("bridge") or (L.detect_checkpoint_bridge(L.MODELE_DIR / mname)
-                                             if (L.MODELE_DIR / mname).is_file() else L.BRIDGE_LIGHT_V4)
-                deck, _ = L.expected_deck_for_model(mname, bridge)
-                rows.append({"won": won, "model": mname, "deck": deck,
+                ck = (mname, d.get("bridge"))
+                if ck not in deck_of:  # opening each model file per match was most of the page's load time
+                    bridge = d.get("bridge") or (L.detect_checkpoint_bridge(L.MODELE_DIR / mname)
+                                                 if (L.MODELE_DIR / mname).is_file() else L.BRIDGE_LIGHT_V4)
+                    deck_of[ck] = L.expected_deck_for_model(mname, bridge)[0]
+                deck = deck_of[ck]
+                cards = _deck_cards(d.get("deck") or (), d.get("deck_forms"))
+                deck_key = "|".join(f"{c['id']}:{c['form']}" for c in sorted(cards, key=lambda c: c["id"]))
+                mode = _mode_label(d)
+                rows.append({"won": won, "model": mname, "deck": deck, "cards": cards, "deck_key": deck_key,
+                             "mode": mode, "crowns": _my_crowns(d.get("crowns"), d.get("owner")),
                              "plays": f"{d.get('confirmed_plays')}/{d.get('plays')}",
                              "elixir": d.get("avg_elixir"),
                              "played": dt.datetime.fromtimestamp(rp.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
                 if won is not None:
                     c = cmp.setdefault(mname, [0, 0])
                     c[0 if won else 1] += 1
+                    if deck_key:
+                        dk = by_deck.setdefault(deck_key, {"cards": cards, "w": 0, "l": 0})
+                        dk["w" if won else "l"] += 1
+                    md = by_mode.setdefault(mode, [0, 0])
+                    md[0 if won else 1] += 1
             except Exception:
                 pass
         w = sum(1 for r in rows if r["won"] is True)
@@ -616,7 +1098,10 @@ class Api:
             elif r["won"] is False:
                 cur = 0
         cmp_list = sorted(([n, a, b] for n, (a, b) in cmp.items()), key=lambda x: -(x[1] + x[2]))
-        return {"rows": rows[:500], "wins": w, "losses": lo, "best": best, "cmp": cmp_list}
+        decks = sorted(({"key": k, **v} for k, v in by_deck.items()), key=lambda x: -(x["w"] + x["l"]))
+        modes = sorted(([m, a, b] for m, (a, b) in by_mode.items()), key=lambda x: -(x[1] + x[2]))
+        return {"rows": rows[:5000], "wins": w, "losses": lo, "best": best, "cmp": cmp_list,
+                "decks": decks, "modes": modes}
 
     @_safe(lambda: {"ok": False})
     def test_adb(self) -> dict:
@@ -649,6 +1134,46 @@ class Api:
         return self.start_ai()
 
     @_safe(lambda: {"ok": False})
+    def stop_after_match(self, on: bool) -> dict:
+        self._stop_after = bool(on) and self._running() and self._live is not None
+        if self._stop_after:
+            self._log("The AI will stop after this match.", "system")
+        return {"ok": self._stop_after == bool(on)}
+
+    @_safe(lambda: {"ok": False})
+    def set_compact(self, on: bool) -> dict:
+        on = bool(on)
+        if on == self._cfg["compact"] or self._window is None:
+            return {"ok": True, "value": self._cfg["compact"]}
+        self._save_geometry()
+        self._cfg["compact"] = on
+        geo = self._geometry(on)
+        _resize_window(self._window, (geo["w"], geo["h"]), COMPACT_MIN if on else FULL_MIN,
+                       (geo["x"], geo["y"]) if "x" in geo else None)
+        self._save_prefs()
+        return {"ok": True, "value": on}
+
+    def _geometry(self, compact: bool) -> dict:
+        geo = self._prefs.get("compact_window" if compact else "app_window")
+        geo = dict(geo) if isinstance(geo, dict) else {}
+        low, size = (COMPACT_MIN, COMPACT_SIZE) if compact else (FULL_MIN, (1366, 768))
+        tall = size[1] if compact else low[1]          # the compact layout needs its full height
+        out = {"w": max(low[0], int(geo.get("w", size[0]))), "h": max(tall, int(geo.get("h", size[1])))}
+        if "x" in geo and "y" in geo and int(geo["x"]) > -5000 and int(geo["y"]) > -5000:
+            out.update(x=int(geo["x"]), y=int(geo["y"]))
+        return out
+
+    def _save_geometry(self) -> None:
+        try:
+            geo = _window_geometry()
+        except Exception:
+            return                            # minimised or maximised: keep the last good one
+        if geo["x"] > -5000 and geo["y"] > -5000 and (self._cfg["compact"] or (geo["w"] >= 800 and geo["h"] >= 500)):
+            key = "compact_window" if self._cfg["compact"] else "app_window"
+            self._prefs[key] = geo
+            self._save_prefs(**{key: geo})
+
+    @_safe(lambda: {"ok": False})
     def stop_ai(self) -> dict:
         proc = self._ai_proc
         if proc is not None and proc.poll() is None:
@@ -668,6 +1193,8 @@ class Api:
             self._log("Select or import a valid .pt model first.", "err")
             return {"ok": False}
         self._starting = True
+        self._stop_after, self._live, self._in_match = False, None, False
+        self._run_losses = 0
         self._session_t0 = time.monotonic()
         self._session_world = self._cfg["world"]
         self._runs_before = self._session_dirs()
@@ -722,15 +1249,19 @@ class Api:
         finally:
             self._starting = False
             self._ai_proc = None
+            self._stop_after, self._live, self._in_match = False, None, False
             self._tag_new_runs()
             self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
             self._status_seq = 1
 
     def _handle_line(self, line: str) -> None:
+        if line.startswith("AI side = "):
+            self._in_match = True
         if line.startswith("AI_VIZ = "):
             try:
                 p = json.loads(line.split("=", 1)[1].strip())
                 slots = p.get("slots")
+                self._live = p.get("live") if isinstance(p.get("live"), dict) else None
                 self._neural = {
                     "active": True,
                     "act": max(0.0, min(1.0, float(p.get("act_prob", 0.0)))),
@@ -756,15 +1287,25 @@ class Api:
                     self._streak = self._streak + 1 if self._streak >= 0 else 1
                     self._best = max(self._best, self._streak)
                     tag, status = "win", "✅ WIN"
+                    self._run_losses = 0
                 elif won is False:
                     self._losses += 1
                     self._streak = self._streak - 1 if self._streak <= 0 else -1
                     tag, status = "warn", "❌ LOSS"
+                    self._run_losses += 1
                 else:
                     tag, status = "info", "🏁 FINISHED"
+                self._live, self._in_match = None, False
+                self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
+                crowns = res.get("crowns")
+                if isinstance(crowns, list) and len(crowns) == 2:
+                    self._crowns = [self._crowns[0] + int(crowns[0]), self._crowns[1] + int(crowns[1])]
                 self._plays += int(res.get("confirmed_plays") or res.get("plays") or 0)
                 self._log(f"Match finished → {status} | plays {res.get('confirmed_plays')}/{res.get('plays')} | "
                           f"avg elixir {res.get('avg_elixir')}", tag)
+                if self._stop_after:
+                    self._stop_after = False
+                    self.stop_ai()
                 self._tag_new_runs()
                 self._model_stats = self._compute_model_stats()
                 if self._cfg["sound"] and L._HAS_WINSOUND:
@@ -772,7 +1313,7 @@ class Api:
                         L.winsound.MessageBeep(L.winsound.MB_OK)
                     except Exception:
                         pass
-                if self._cfg["stop3"] and self._streak <= -3:
+                if self._cfg["stop3"] and self._run_losses >= 3:
                     self._log("Safety brake: 3-loss streak reached — stopping AI.", "warn")
                     self.stop_ai()
                 return
@@ -836,14 +1377,8 @@ class Api:
             self._set_overlay(False)
         except Exception:
             pass
-        w = self._window
-        if w is not None:
-            try:
-                geo = _window_geometry()
-                if geo["w"] >= 800 and geo["h"] >= 500 and geo["x"] > -5000 and geo["y"] > -5000:
-                    self._save_prefs(app_window=geo)
-            except Exception:
-                pass
+        if self._window is not None:
+            self._save_geometry()
         proc = self._ai_proc
         if proc is not None and proc.poll() is None:
             try:
@@ -891,14 +1426,12 @@ def main() -> None:
         return
 
     api = Api()
-    geo = api._prefs.get("app_window") if isinstance(api._prefs.get("app_window"), dict) else {}
-    w, h = int(geo.get("w", 1366)), int(geo.get("h", 768))
-    kw = {}
-    if "x" in geo and "y" in geo and int(geo["x"]) > -5000 and int(geo["y"]) > -5000:
-        kw.update(x=int(geo["x"]), y=int(geo["y"]))
+    compact = bool(api._cfg["compact"])
+    geo = api._geometry(compact)
+    kw = {k: geo[k] for k in ("x", "y") if k in geo}
     window = webview.create_window(
         f"Light AI — {WORLD_KEYS[api._cfg['world']]}", url=str(UI_DIR / "index.html"), js_api=api,
-        width=max(1024, w), height=max(640, h), min_size=(1024, 640),
+        width=geo["w"], height=geo["h"], min_size=COMPACT_MIN if compact else FULL_MIN,
         background_color="#0e1116", text_select=False, **kw,
     )
     api._window = window
@@ -906,7 +1439,11 @@ def main() -> None:
     if api._cfg["top"]:
         window.events.shown += lambda: threading.Timer(0.5, lambda: _set_topmost(True)).start()
     icon = AGENT_DIR / "assets" / "light_logo.ico"
+    # not private: RoyaleAPI's cookie-consent answer is kept, so its dialog does not lock the page every time
+    webview_data = L.RUNS_DIR / "webview"
+    webview_data.mkdir(parents=True, exist_ok=True)
     webview.start(http_server=True, debug=bool(os.environ.get("LIGHT_UI_DEBUG")),
+                  private_mode=False, storage_path=str(webview_data),
                   icon=str(icon) if icon.is_file() else None)
 
 

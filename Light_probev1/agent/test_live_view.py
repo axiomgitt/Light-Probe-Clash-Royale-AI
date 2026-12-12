@@ -1,0 +1,139 @@
+"""Tests for agent/live_view.py (compact window figures)."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import live_view as V
+
+COSTS = {26000000: 3.0, 26000001: 3.0, 26000010: 1.0, 26000021: 4.0, 28000000: 4.0, 26000055: 7.0}
+ORDER = [26000000, 26000001, 26000010, 26000021, 28000000]
+
+
+def frame(tick, commands=(), objects=()):
+    return {"tick": tick, "commands": list(commands), "objects": list(objects)}
+
+
+def play(card, tap, number, side=1):
+    return {"kind": "play", "owner": side, "tapTick": tap, "cardId": card, "commandCardId": card, "playNumber": number}
+
+
+class LiveViewTest(unittest.TestCase):
+    def view(self, elixir=5.0):
+        v = V.EnemyView(1, COSTS, lambda ms: 28000)
+        v.start(100, elixir)
+        return v
+
+    def test_card_is_hidden_until_it_lands(self):
+        v = self.view()
+        v.update(frame(105, [play(26000000, 104, 1)]))
+        self.assertEqual(v.snapshot()["seen"], 0)
+        v.update(frame(124))
+        s = v.snapshot()
+        self.assertEqual((s["seen"], s["next"][0]["card"], s["hand"]), (1, "Knight", []))
+        self.assertAlmostEqual(v.elixir, 5.0 - 3.0 + 24 * 50 * 10 / 28000, places=6)
+
+    def test_back_in_hand_after_four_other_cards(self):
+        v = self.view(10.0)
+        for i, card in enumerate(ORDER):
+            v.update(frame(200 + 100 * i, [play(card, 199 + 100 * i, i + 1)]))
+            v.update(frame(220 + 100 * i))
+        s = v.snapshot()
+        self.assertEqual([c["card"] for c in s["hand"]], ["Knight"])
+        self.assertEqual([c["card"] for c in s["next"]], ["Archers", "Skeletons", "Hog Rider", "Fireball"])
+
+    def test_a_missed_play_does_not_shift_the_cycle(self):
+        v = self.view(10.0)
+        for i, card in enumerate(ORDER):
+            if i == 2:
+                continue                      # this play was never seen
+            v.update(frame(200 + 100 * i, [play(card, 199 + 100 * i, i + 1)]))
+            v.update(frame(220 + 100 * i))
+        s = v.snapshot()
+        self.assertEqual([c["card"] for c in s["hand"]], ["Knight"])
+        self.assertEqual(v.after[ORDER[0]], 4)
+
+    def test_a_play_is_counted_once(self):
+        v = self.view()
+        unit = {"owner": 1, "kind": "troop", "cardId": 26000000, "nativeObjectId": 5000010,
+                "secondaryIndex": 0, "landTick": 124}
+        v.update(frame(105, [play(26000000, 104, 1)]))
+        v.update(frame(124, objects=[unit]))
+        v.update(frame(125, objects=[unit]))
+        self.assertEqual((v.snapshot()["seen"], v.after[26000000]), (1, 0))
+
+    def test_hero_whose_number_shifted_is_counted_once(self):
+        v = self.view()
+        hero = {"owner": 1, "kind": "troop", "cardId": 203000000, "nativeObjectId": 5000011,
+                "secondaryIndex": 11, "landTick": 124}
+        v.update(frame(105, [play(26000000, 104, 13)]))
+        v.update(frame(126, objects=[hero]))
+        v.update(frame(127, objects=[hero]))
+        self.assertAlmostEqual(v.elixir, 5.0 - 3.0 + 27 * 50 * 10 / 28000, places=6)
+
+    def test_own_evolution_counted_from_plays(self):
+        from types import SimpleNamespace as N
+        specs = {27000000: N(elixir_cost=3, evolution=N(cycle_required=2)), 26000010: N(elixir_cost=1, evolution=None)}
+        v, seen = V.LiveView(1, specs, lambda ms: 28000), []
+        deck = [{"cardId": 27000000, "cardParameter": 0x30c02801}, {"cardId": 26000010, "cardParameter": 0x10402800}]
+        for i, param in enumerate((0x30c82880, 0x30c82900, 0x30c82981, 0x30c82880)):      # read in a real match
+            raw = dict(frame(100 * i + 5, [dict(play(27000000, 100 * i + 1, i + 1), cardParameter=param)]),
+                       players=[{"owner": 1, "deck": deck}])
+            v.update(raw)
+            v.update(raw)
+            seen.append(v.snapshot(raw, N(players=()), 1)["evo"])
+        self.assertEqual([e[0]["done"] for e in seen], [1, 2, 0, 1])
+        self.assertEqual((len(seen[0]), seen[0][0]["card"], seen[0][0]["need"]), (1, "Cannon", 2))
+
+    def test_towers_as_the_player_sees_them(self):
+        from types import SimpleNamespace as N
+        tower = lambda side, kind, x, hp: {"owner": side, "kind": "tower-" + kind, "x": x, "hp": hp, "maxHp": 2000}
+        objs = [tower(0, "king", 9000, 2000), tower(0, "princess", 3500, 500), tower(1, "king", 9000, 1000),
+                tower(1, "princess", 14500, 2000)]                     # enemy's left princess (x 3500) is down
+        self.assertEqual(V.LiveView(0, {}, lambda ms: 28000).towers(frame(1, objects=objs)),
+                         {"me": [0.25, 1.0, 0.0], "foe": [0.0, 0.5, 1.0]})
+        # the top player sees the arena turned: x 14500 is on their left
+        self.assertEqual(V.LiveView(1, {}, lambda ms: 28000).towers(frame(1, objects=objs)),
+                         {"me": [1.0, 0.5, 0.0], "foe": [0.0, 1.0, 0.25]})
+
+    def test_feed_has_both_sides_newest_first(self):
+        from types import SimpleNamespace as N
+        specs = {c: N(elixir_cost=k, evolution=None) for c, k in COSTS.items()}
+        v = V.LiveView(0, specs, lambda ms: 28000)
+        v.enemy.start(100, 5.0)
+        v.update(frame(100))
+        v.update(frame(105, [play(26000000, 104, 1, side=1), play(28000000, 110, 1, side=0)]))
+        v.update(frame(124))
+        v.update(frame(130))
+        feed = v.feed()
+        self.assertEqual([(f["card"], f["me"], f["cost"]) for f in feed], [("Fireball", True, 4), ("Knight", False, 3)])
+        self.assertEqual(feed[0]["at"], "2:54")
+
+    def test_own_cards_are_ignored(self):
+        v = self.view()
+        v.update(frame(105, [play(26000000, 104, 1, side=0)]))
+        v.update(frame(130))
+        self.assertEqual(v.snapshot()["seen"], 0)
+
+    def test_evolved_and_hero_ids(self):
+        self.assertEqual(V.base_card(13000000, COSTS), 26000000)
+        self.assertEqual(V.base_card(203000021, COSTS), 26000021)
+        self.assertIsNone(V.base_card(99, COSTS))
+
+    def test_clock(self):
+        self.assertEqual(V.clock(0), (180, False))
+        self.assertEqual(V.clock(3599), (1, False))
+        self.assertEqual(V.clock(3600), (120, True))
+        self.assertEqual(V.clock(9000), (0, True))
+
+    def test_names(self):
+        self.assertEqual(V.pretty("IceSpirits"), "Ice Spirit")
+        self.assertEqual(V.pretty("HogRider"), "Hog Rider")
+
+
+if __name__ == "__main__":
+    unittest.main()

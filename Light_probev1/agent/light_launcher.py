@@ -64,6 +64,7 @@ BRIDGE_CR_RL = "cr-rl-public (Net)"
 BRIDGE_BUTTERCUP = "Buttercup by B) (v3)"
 BRIDGE_GOLEMSMASH = "GolemSmash (ONNX)"
 BRIDGE_SFNET = "SF-Net (local)"
+BRIDGE_HOG26 = "Hog 2.6 (daybreak)"
 
 GAME_CR = "Clash Royale"
 GAME_NULLS = "Null's Royale"
@@ -171,6 +172,8 @@ def detect_checkpoint_bridge(path: Path) -> str:
                     blob = zf.read(name)
                     if b"sf-net-v1" in blob:
                         return BRIDGE_SFNET
+                    if b"tile_key" in blob and b"kernel_width" in blob and b"next_which" in blob:
+                        return BRIDGE_HOG26
                     if b"gate_window_ms" in blob and b"gate_actions" in blob:
                         return BRIDGE_BUTTERCUP
                     if b"noop_bias" in blob and b"unit_emb.weight" in blob:
@@ -191,6 +194,8 @@ def bridge_meta(bridge: str) -> tuple[str, str, str]:
         return "GolemSmash", "GolemSmashSession", ACCENT_AMBER
     if bridge == BRIDGE_SFNET:
         return "SF-Net", "SfNetSession", ACCENT_WARN
+    if bridge == BRIDGE_HOG26:
+        return "Hog 2.6", "DaybreakSession", ACCENT_VIOLET_TAG
     return "Light V4", "PolicySessionV4", ACCENT_CYAN
 
 
@@ -207,6 +212,8 @@ def expected_deck_for_model(name: str, bridge: str) -> tuple[str, set[int]]:
         return "Golem (any deck)", set()
     if bridge == BRIDGE_SFNET:
         return "Any deck", set()
+    if bridge == BRIDGE_HOG26:
+        return "Hog 2.6 (its own deck only)", {26000021, 26000014, 26000038, 27000000, 28000000, 28000011, 26000030, 26000010}
     return "General", set()
 
 
@@ -402,6 +409,13 @@ def probe_attest_ok(
     if att.get("mode") == "out-of-process" and att.get("hook_install_ok", True):
         return True, att["libg_build_id"][:12]
     return False, "wrong-target"
+
+
+def _result_files() -> list:
+    """runs/<session>/[match_NN/]result.json (a shallow search: rglob walked every frame folder)."""
+    if not RUNS_DIR.is_dir():
+        return []
+    return list(RUNS_DIR.glob("*/*/result.json")) + list(RUNS_DIR.glob("*/result.json"))
 
 
 def adb_connected(serial: str = DEFAULT_ADB_SERIAL) -> bool:
@@ -1132,7 +1146,7 @@ class LightLauncherApp(tk.Tk):
         tk.Label(cfg_card, text="Bridge", font=("Segoe UI", 8), bg=BG_SURFACE, fg=FG_SUB).pack(anchor="w", pady=(0, 3))
         self._combo_bridge = ttk.Combobox(
             cfg_card, textvariable=self._bridge_var,
-            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET),
+            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET, BRIDGE_HOG26),
             state="readonly", font=("Segoe UI", 9), style="Dark.TCombobox",
         )
         self._combo_bridge.pack(fill=tk.X, pady=(0, 8))
@@ -1264,6 +1278,7 @@ class LightLauncherApp(tk.Tk):
             (BRIDGE_BUTTERCUP, "Buttercup by B)", "ButtercupSession", "Evo Ebarbs / Ram"),
             (BRIDGE_GOLEMSMASH, "GolemSmash", "GolemSmashSession", "Golem (any deck)"),
             (BRIDGE_SFNET, "SF-Net", "SfNetSession", "Any deck"),
+            (BRIDGE_HOG26, "Hog 2.6", "DaybreakSession", "Hog 2.6 only"),
         ]
         for idx, (bfull, btitle, bcls, bdeck) in enumerate(bridge_defs):
             cnt = sum(1 for m in self._all_models if m["bridge"] == bfull)
@@ -1399,7 +1414,7 @@ class LightLauncherApp(tk.Tk):
         stats: dict[str, dict] = {}
         if not RUNS_DIR.is_dir():
             return stats
-        for rp in RUNS_DIR.rglob("result.json"):
+        for rp in _result_files():
             try:
                 d = json.loads(rp.read_text("utf-8"))
                 won = d.get("won")
@@ -1429,7 +1444,7 @@ class LightLauncherApp(tk.Tk):
 
         sha_to_name = {m["sha256"]: m["name"] for m in self._all_models if m.get("sha256")}
         results = (
-            sorted(RUNS_DIR.rglob("result.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            sorted(_result_files(), key=lambda p: p.stat().st_mtime, reverse=True)
             if RUNS_DIR.is_dir() else []
         )
 

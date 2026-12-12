@@ -2145,6 +2145,52 @@ static int rich_complete(const char *json) {
   return atoi(p + 10) == returned_of(json) && strstr(json, "\"truncated\":false") != NULL;
 }
 
+
+// battle-info (lecture seule) : noms des donnees du jeu (LogicData : vtable dans libg, nom a +0x28)
+// pointees par le gestionnaire de bataille, son monde et, un niveau plus bas, les objets qu'ils pointent.
+// Sert a trouver ou le jeu garde le mode de partie (Ladder, tournoi, ...) et l'arene.
+static int data_name_at(uintptr_t p, char *out, size_t cap) {
+  if (p < 0x10000 || (p & 7) || !readable(p, 0x48)) return 0;
+  if (!in_libg(r64(p))) return 0;
+  return card_name_json(p, out, cap);
+}
+
+static void battle_info_json(struct Buf *b) {
+  uintptr_t m = current_manager();
+  if (m == 0) { bput(b, "{\"ok\":false,\"error\":\"no battle manager\"}"); return; }
+  uintptr_t world = r64(m + 0xa8);
+  uintptr_t roots[2] = {m, world};
+  const char *root_names[2] = {"manager", "world"};
+  const int root_len[2] = {0x400, 0x400};
+  bput(b, "{\"ok\":true,\"tick\":%d,\"refs\":[", (int)r32(m + 0x60));
+  int n = 0;
+  char name[128];
+  for (int r = 0; r < 2 && n < 300; ++r) {
+    uintptr_t base = roots[r];
+    if (base == 0 || !readable(base, (size_t)root_len[r])) continue;
+    for (int off = 0; off < root_len[r] && n < 300; off += 8) {
+      uintptr_t p = r64(base + (uintptr_t)off);
+      if (p < 0x10000 || (p & 7)) continue;
+      if (data_name_at(p, name, sizeof(name))) {
+        bput(b, "%s{\"root\":\"%s\",\"off\":%d,\"sub\":-1,\"name\":%s,\"gid\":%u}", n ? "," : "",
+             root_names[r], off, name, r32(p + 0x44));
+        ++n;
+        continue;
+      }
+      if (!readable(p, 0x200)) continue;
+      for (int sub = 0; sub < 0x200 && n < 300; sub += 8) {
+        uintptr_t q = r64(p + (uintptr_t)sub);
+        if (data_name_at(q, name, sizeof(name))) {
+          bput(b, "%s{\"root\":\"%s\",\"off\":%d,\"sub\":%d,\"name\":%s,\"gid\":%u}", n ? "," : "",
+               root_names[r], off, sub, name, r32(q + 0x44));
+          ++n;
+        }
+      }
+    }
+  }
+  bput(b, "],\"count\":%d}", n);
+}
+
 static void handle(int fd, const char *command, char *response) {
   struct Buf b = {response, 0, RESPONSE_CAP, 0};
   response[0] = '\0';
@@ -2160,6 +2206,8 @@ static void handle(int fd, const char *command, char *response) {
     pscan_json(&b);
   } else if (strcmp(command, "deploy") == 0) {
     deploy_json(&b);
+  } else if (strcmp(command, "battle-info") == 0) {
+    battle_info_json(&b);
   } else if (strcmp(command, "compdiag") == 0) {
     compdiag_json(&b);
   } else if (strncmp(command, "dump ", 5) == 0) {

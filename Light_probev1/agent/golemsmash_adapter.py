@@ -21,6 +21,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -45,6 +46,10 @@ ELIXIR_SCALE = 10000
 PLAY_DELAY_TICKS = 20
 DECISION_TICKS = 5
 LEVEL = 11
+DEFAULT_LAG_TICKS = 2.6                   # ~130 ms Bayesian sweet spot for v1.3.2 fast_tap (measured +2.93t live end-to-end incl. intra-tick + fast_tap + Null's RTT); override via GOLEMSMASH_LAG_TICKS
+DEFAULT_LAG_TICKS_ADB = 3.5               # ~175 ms fallback when LIGHT_FAST_TAP=0 (measured +3.90t live ADB double-tap + Null's RTT)
+DEFAULT_SPELL_TILE_MODE = "sample"        # keep T=0.25 INNER default per 36-game A/B; override via GOLEMSMASH_SPELL_TILE_MODE
+DEFAULT_AUTO_HP_SCALE = True              # auto-rescale live HP/shield/tower HP to model's crforge.level; override via GOLEMSMASH_AUTO_HP_SCALE
 REGULATION_MS = 180_000
 OVERTIME_END_MS = 300_000
 
@@ -150,6 +155,15 @@ def _tables() -> dict:
             "no_attack": "attack_lock" in ev or "incapacitate" in ev,
         }
     t["hide_bar"].discard(None)
+    # Season 90 (17.456.261210) additions missing from pre-Season-90 bundled card_specs.json.gz
+    t["name"].setdefault(26000108, "BarbarianKing")
+    t["cost"].setdefault(26000108, 7.0)
+    t["hit_ms"].setdefault(26000108, 1500)
+    t["play_kind"].setdefault(26000108, PLAY_TROOP)
+    t["hide_bar"].add("BarbarianKing")
+    t["evo_form"].setdefault(26000072, "ArcherQueen_EV1")
+    t["evo_need"].setdefault(26000072, 1)
+    t["hide_bar"].add("ArcherQueen_EV1")
     _TABLES = t
     return t
 
@@ -164,6 +178,7 @@ class GolemSmashLoaded:
     deck_slots: list[int]
     checkpoint_sha256: str
     device: str = "cpu"
+    level: int = LEVEL
     is_golemsmash: bool = True
 
 
@@ -186,12 +201,13 @@ def load_golemsmash(path: str | Path = DEFAULT_MODEL, device: str = "cpu") -> Go
     sc = md["schema"]
     if (sc["version"], sc["seat_ints"], sc["actions"]) != (4, SEAT_INTS, N_ACTIONS):
         raise ValueError(f"unsupported crforge schema: {sc['version']} {sc['seat_ints']} {sc['actions']}")
+    lvl = int(meta.get("crforge.level") or LEVEL)
     return GolemSmashLoaded(
         sess=sess, metadata=md, names=list(md["vocabulary"]["names"]),
         buff_names=list(md["vocabulary"]["buff_names"]),
         deck=(meta.get("crforge.deck") or "").split(","),
         deck_slots=[int(x) for x in (meta.get("crforge.deck_slots") or "").split(",") if x != ""],
-        checkpoint_sha256=sha, device=device)
+        checkpoint_sha256=sha, device=device, level=lvl)
 
 
 def _xy(pos: Any) -> tuple[float, float]:
@@ -212,10 +228,30 @@ def _slot_flags(param: Any) -> int:
     return (v & 0x3) | (2 if v & 0x100000 else 0) | (1 if v & 0x80000 else 0)
 
 
+def _king_max_hp(level: int) -> int:
+    """Exact crforge KingTower max HP at `level` (LevelScaling.java: base 2400, +7% below cap 9, +10% at/after)."""
+    steps = max(0, int(level) - 1)
+    mult = 100
+    for step in range(steps):
+        pct = 100 + (10 if step >= 8 else 7)
+        mult = pct * mult // 100
+    return 2400 * mult // 100
+
+
+def _scale_hp(val: int, scale: float) -> int:
+    if val <= 0 or scale == 1.0:
+        return int(val)
+    return max(1, int(round(val * scale)))
+
+
 class GolemSmashSession:
     """Drop-in replacement for PolicySessionV4 (start_episode / decide / end_episode)."""
 
-    def __init__(self, loaded: GolemSmashLoaded, owner: int, temperature: float = 0.25, sample: bool = True) -> None:
+    decision_ticks = DECISION_TICKS  # 5 ticks (0.25 s): enables light_bridge's ReadPacer (exact 5-tick cadence, 20 ms combo gap, zero stale-frame sleep)
+
+    def __init__(self, loaded: GolemSmashLoaded, owner: int, temperature: float = 0.25, sample: bool = True,
+                 lag_ticks: float | None = None, spell_tile_mode: str | None = None,
+                 auto_hp_scale: bool | None = None) -> None:
         import name_maps
         from cr_ai.env import masks as M_cr
         from cr_ai.env import tables as T_cr
@@ -223,6 +259,22 @@ class GolemSmashSession:
         self.owner = int(owner)
         self.temperature = float(temperature)
         self.sample = bool(sample)
+        if lag_ticks is None:
+            default_lag = DEFAULT_LAG_TICKS_ADB if os.environ.get("LIGHT_FAST_TAP") == "0" else DEFAULT_LAG_TICKS
+            try:
+                lag_ticks = float(os.environ.get("GOLEMSMASH_LAG_TICKS", str(default_lag)))
+            except ValueError:
+                lag_ticks = default_lag
+        self.lag_ticks = max(0.0, float(lag_ticks))
+        mode = (spell_tile_mode if spell_tile_mode is not None
+                else os.environ.get("GOLEMSMASH_SPELL_TILE_MODE", DEFAULT_SPELL_TILE_MODE)).strip().lower()
+        self.spell_tile_mode = mode if mode in ("sample", "local_argmax", "argmax") else DEFAULT_SPELL_TILE_MODE
+        if auto_hp_scale is None:
+            raw_hs = os.environ.get("GOLEMSMASH_AUTO_HP_SCALE")
+            auto_hp_scale = DEFAULT_AUTO_HP_SCALE if raw_hs is None else (raw_hs.strip().lower() not in ("0", "false", "no", "off"))
+        self.auto_hp_scale = bool(auto_hp_scale)
+        self._target_king_hp = _king_max_hp(loaded.level)
+        self._hp_scale = 1.0
         self.rng = np.random.default_rng()
         self.vocab = {n: i for i, n in enumerate(loaded.names)}
         self.buff_vocab = {n: i for i, n in enumerate(loaded.buff_names)}
@@ -232,6 +284,7 @@ class GolemSmashSession:
         self.T = _tables()
         self._form_unit_card: dict[str, int] | None = None
         self.card_costs = self.T["cost"]
+        self._name_to_cid: dict[str, int] = {nm: cid for cid, nm in self.T["name"].items()}
         self.raw: dict | None = None          # raw reader frame, set by the bridge before decide()
         self.dump_path: Path | None = None    # set by the bridge: one line of what the model got per decision
         self._reset()
@@ -239,7 +292,7 @@ class GolemSmashSession:
     # ------------------------------------------------------------------ episode
     def _reset(self) -> None:
         self.seat_ids: dict[Any, int] = {}
-        self.prev_pos: dict[Any, tuple[int, int]] = {}
+        self.prev_pos: dict[Any, tuple[int, int, int]] = {}
         self.enemy_seen: list[int] = []
         self.enemy_seen_card: list[int] = []      # card ids, same order as enemy_seen
         self.enemy_evo: dict[int, dict] = {}      # card id -> {"progress", "need"} once marked evolution card
@@ -302,7 +355,7 @@ class GolemSmashSession:
                     v = self.T[key].get(c)
                     if v:
                         m.setdefault(v, c)
-                base = self.nm.card_unit(self.nm.card_name(c))
+                base = self.nm.card_unit(self._card_name(c))
                 if base:
                     m.setdefault("@" + base, c)
             self._form_unit_card = m
@@ -315,15 +368,79 @@ class GolemSmashSession:
                 base = base[: -len(suf)]
         return m.get("@" + base)
 
+    def _normalize_card_id(self, card_id: Any) -> int | None:
+        if card_id is None:
+            return None
+        try:
+            cid = int(card_id)
+        except (TypeError, ValueError):
+            return None
+        if cid in self.T["name"]:
+            return cid
+        # Form-encoded IDs emitted on live frames: 130000xx (Evolution), 2030000xx (Hero)
+        if cid // 1_000_000 in (13, 203):
+            low = cid % 1_000_000
+            for base_prefix in (26_000_000, 27_000_000, 28_000_000):
+                cand = base_prefix + low
+                if cand in self.T["name"]:
+                    return cand
+        return cid
+
+    def _real_card_id(self, ent: Any, ro: dict | None = None, unit: str | None = None) -> int | None:
+        """Recover real card ID when light_bridge._sanitize_raw_cards remapped a Season 90 card
+        (e.g. BarbarianKing 26000108 -> SkeletonKing 26000069) or live frames emit 130000xx/2030000xx form IDs."""
+        if isinstance(ro, dict):
+            for key in ("commandCardId", "deckCardId"):
+                raw_cid = self._normalize_card_id(ro.get(key))
+                if raw_cid is not None and raw_cid in self.card_costs:
+                    return raw_cid
+        cid = self._normalize_card_id(getattr(ent, "card_id", None))
+        if unit and unit in self._name_to_cid:
+            ucid = self._name_to_cid[unit]
+            if cid != ucid and (cid is None or not self.nm.is_card_own_object(self._card_name(cid), unit)):
+                return ucid
+        return cid
+
+    def _card_name(self, card_id: Any) -> str | None:
+        cid = self._normalize_card_id(card_id)
+        if cid is None:
+            return None
+        nm = self.nm.card_name(cid)
+        if nm:
+            return nm
+        return self.T["name"].get(cid)
+
+    def _entity_name(self, ent: Any, ro: dict | None = None, *, allow_card_fallback: bool = False) -> str | None:
+        name = self.nm.entity_unit_name(ent)
+        rn = (ro or {}).get("name")
+        if isinstance(rn, str) and rn in self.vocab and rn != name:
+            name = rn
+        elif name not in self.vocab and isinstance(rn, str) and rn:
+            self.unknown_names[rn] = self.unknown_names.get(rn, 0) + 1
+        if name is None and allow_card_fallback:
+            name = self._card_name(getattr(ent, "card_id", None))
+        return name
+
+    def _is_spell_card(self, card_id: Any) -> bool:
+        if card_id is None:
+            return False
+        try:
+            return self.T["play_kind"].get(int(card_id)) in (PLAY_AREA, PLAY_LAUNCHED, PLAY_THROWN)
+        except (TypeError, ValueError):
+            return False
+
     def _play_form(self, cid: int, unit: str | None) -> tuple[int, str]:
         """(form, cast name) of a play from the unit it put down: 1 evolved, 2 hero, 0 plain."""
         T = self.T
-        card = self.nm.card_name(cid)
+        card = self._card_name(cid) or ""
         if not unit:
             return 0, card
         evo = T["evo_form"].get(cid)
         if evo and (unit == evo or "_EV1" in unit):
             return 1, evo
+        if re.fullmatch(r"[A-Za-z]+_EV1(_\d+)?", unit):
+            cast = unit if unit in self.vocab else (f"{card}_EV1" if f"{card}_EV1" in self.vocab else unit)
+            return 1, cast
         hero = T["hero_carrier"].get(cid)
         if (hero and unit == hero) or unit.endswith("Hero") or unit.endswith("_hero"):
             if hero or T["hero_form"].get(cid):
@@ -334,7 +451,7 @@ class GolemSmashSession:
         return self.vocab.get(name, -1) if name else -1
 
     def _card_vid(self, card_id: Any) -> int:
-        return self._vid(self.nm.card_name(card_id)) if card_id is not None else -1
+        return self._vid(self._card_name(card_id)) if card_id is not None else -1
 
     def _frame(self, x: float, y: float) -> tuple[int, int]:
         if self.owner == 0:
@@ -404,6 +521,8 @@ class GolemSmashSession:
             rn = (raw_now.get(oid) or {}).get("name")
             if isinstance(rn, str) and rn in self.vocab and rn != unit:
                 unit = rn          # the reader's own name for the object (evolved and hero forms)
+            if unit is None:
+                unit = self._card_name(getattr(e, "card_id", None))
             if own is not None and int(own) == self.owner:
                 if unit in GOLEM_PIECE_GIFT:
                     self.own_golem_pieces.setdefault(oid, unit)
@@ -424,11 +543,11 @@ class GolemSmashSession:
             self.enemy_seen_eids.add(oid)
             if unit == COLLECTOR_UNIT:
                 self.collectors[oid] = tick
-            cid = getattr(e, "card_id", None)
+            cid = self._real_card_id(e, raw_now.get(oid), unit)
             kind = str(getattr(e, "entity_kind", "troop"))
             if kind == "tower":
                 continue
-            if cid is None or int(cid) not in self.card_costs or not self.nm.is_card_own_object(self.nm.card_name(cid), unit):
+            if cid is None or int(cid) not in self.card_costs or not self.nm.is_card_own_object(self._card_name(cid), unit):
                 alt = self._card_of_form_unit(unit) if kind in ("troop", "building") else None
                 if alt is not None:
                     cid = alt
@@ -436,7 +555,7 @@ class GolemSmashSession:
                     self.skipped_enemy[f"{cid}:{unit}"] = self.skipped_enemy.get(f"{cid}:{unit}", 0) + 1
                     continue
             cid = int(cid)
-            card = self.nm.card_name(cid)
+            card = self._card_name(cid)
             # only what the card itself puts down is a play: not a building's spawn, a death spawn,
             # nor a troop's own shot (those carry the card id too)
             if not self.nm.is_card_own_object(card, unit):
@@ -578,7 +697,7 @@ class GolemSmashSession:
             o[H["deck_slot"] + i] = flags
             ev = evo.get(int(d.get("deckSlot", i))) if d else None
             o[H["deck_evolution"] + i] = int(ev.get("progress", 0) or 0) if (ev and flags & 1) else 0
-            o[H["deck_level"] + i] = LEVEL
+            o[H["deck_level"] + i] = self.L.level
 
         for i in range(8):
             o[H["enemy_seen"] + i] = self.enemy_seen[i] if i < len(self.enemy_seen) else -1
@@ -593,13 +712,22 @@ class GolemSmashSession:
             x, _ = self._frame(*_xy(t.position))
             slot = 0 if t.tower_kind == "king" else (1 if x < 9000 else 2)
             tw[(side, slot)] = t
+        # Auto-rescale live HP/shield/tower HP to the model's training level (using King Tower max HP,
+        # which is identical across Princess / Cannoneer / Duchess / Chef tower troops).
+        hp_scale = 1.0
+        if self.auto_hp_scale:
+            ref_king = tw.get((0, 0)) or tw.get((1, 0))
+            live_king = int(getattr(ref_king, "max_hitpoints", 0) or 0) if ref_king is not None else 0
+            if live_king > 0 and abs(live_king - self._target_king_hp) > 20:
+                hp_scale = max(0.25, min(4.0, float(self._target_king_hp) / float(live_king)))
+        self._hp_scale = hp_scale
         for side in (0, 1):
             for slot in range(3):
                 t = tw.get((side, slot))
                 base = H["towers"] + side * 6 + slot * 2
                 if t is not None:
-                    o[base] = max(0, int(t.hitpoints))
-                    o[base + 1] = int(t.max_hitpoints)
+                    o[base] = _scale_hp(max(0, int(t.hitpoints)), hp_scale)
+                    o[base + 1] = _scale_hp(int(t.max_hitpoints), hp_scale)
 
         o[H["decision_ticks"]] = DECISION_TICKS
         o[H["play_delay_ticks"]] = PLAY_DELAY_TICKS
@@ -632,6 +760,7 @@ class GolemSmashSession:
                 o[b] = -1
 
         # champion / hero ability rows (written before the entity rows: they take seat ids first)
+        raw_objs = self._raw_objects()
         ents = {getattr(e, "entity_id", None): e for e in obs.entities}
         states = list(getattr(me, "ability_runtime_states", ()) or ())
         for k in range(2):
@@ -643,7 +772,8 @@ class GolemSmashSession:
             st = states[k]
             src = getattr(st, "source_entity", None)
             ent = ents.get(src)
-            o[b] = self._vid(self.nm.entity_unit_name(ent)) if ent is not None else -1
+            src_oid = int(src or 0) if src is not None else 0
+            o[b] = self._vid(self._entity_name(ent, raw_objs.get(src_oid), allow_card_fallback=True)) if ent is not None else -1
             o[b + 1] = self._sid(src) if ent is not None else -1
             ph = _val(getattr(st, "phase", ""))
             cost = getattr(st, "elixir_cost", None)
@@ -685,14 +815,13 @@ class GolemSmashSession:
                 o[b + 8] = -1
 
         # entities: towers and characters (oldest first), then areas and projectiles (newest first)
-        raw_objs = self._raw_objects()
         chars = [e for e in obs.entities if str(getattr(e, "entity_kind", "")) in ("troop", "building")]
         others = [e for e in obs.entities if str(getattr(e, "entity_kind", "")) in ("spell", "effect", "projectile")]
         chars.sort(key=lambda e: int(getattr(e, "entity_id", 0) or 0))
         others.sort(key=lambda e: -int(getattr(e, "entity_id", 0) or 0))
         rows = [(t, "tower") for t in obs.towers] + [(e, "char") for e in chars] + [(e, "other") for e in others]
         n = 0
-        new_pos: dict[Any, tuple[int, int]] = {}
+        new_pos: dict[Any, tuple[int, int, int]] = {}
         for ent, what in rows:
             if n >= MAX_ENT:
                 o[H["entity_overflow"]] += 1
@@ -759,16 +888,20 @@ class GolemSmashSession:
         r[E["id"]] = self._sid(key)
         r[E["side"]] = side
         r[E["x"]], r[E["y"]] = x, y
-        r[E["level"]] = LEVEL
+        r[E["level"]] = self.L.level
         r[E["ability_ticks"]] = -1
         r[E["target"]] = -1
         for k in ("buff_0", "buff_1", "buff_2"):
             r[E[k]] = -1
         prev = self.prev_pos.get(key)
         if prev is not None:
-            r[E["dx"]], r[E["dy"]] = x - prev[0], y - prev[1]
-        new_pos[key] = (x, y)
-        card_id = getattr(ent, "card_id", None)
+            dt = tick - prev[2]
+            if 1 <= dt <= 15:
+                scale = float(DECISION_TICKS) / float(dt)
+                r[E["dx"]] = int(round((x - prev[0]) * scale))
+                r[E["dy"]] = int(round((y - prev[1]) * scale))
+        new_pos[key] = (x, y, tick)
+        card_id = self._real_card_id(ent, ro, ro.get("name") if isinstance(ro, dict) else None)
 
         if what in ("tower", "char"):
             atk = getattr(ent, "attack_state", None)
@@ -800,8 +933,9 @@ class GolemSmashSession:
             king = ent.tower_kind == "king"
             r[E["row"]] = self._vid("KingTower" if king else "PrincessTower")
             hp, mhp = int(max(0, ent.hitpoints)), int(ent.max_hitpoints)
-            r[E["hp"]], r[E["max_hp"]] = hp, mhp
-            r[E["shield"]] = int(getattr(ent, "shield", 0) or 0)
+            hs = self._hp_scale
+            r[E["hp"]], r[E["max_hp"]] = _scale_hp(hp, hs), _scale_hp(mhp, hs)
+            r[E["shield"]] = _scale_hp(int(getattr(ent, "shield", 0) or 0), hs)
             flags = F_BUILDING | (F_KING if king else 0)
             if hp > 0:
                 flags |= F_ALIVE
@@ -818,14 +952,7 @@ class GolemSmashSession:
             return r
 
         kind = str(getattr(ent, "entity_kind", ""))
-        name = self.nm.entity_unit_name(ent)
-        if name not in self.vocab:
-            # the reader names each object from the game's data: use it when the id tables miss it
-            raw_name = ro.get("name")
-            if isinstance(raw_name, str) and raw_name in self.vocab:
-                name = raw_name
-            elif raw_name:
-                self.unknown_names[str(raw_name)] = self.unknown_names.get(str(raw_name), 0) + 1
+        name = self._entity_name(ent, ro, allow_card_fallback=(what == "char"))
         if what == "char":
             hp = getattr(ent, "hitpoints", None)
             mhp = getattr(ent, "max_hitpoints", None)
@@ -854,17 +981,21 @@ class GolemSmashSession:
             r[E["kind"]] = KIND_CHAR
             r[E["row"]] = self._vid(name)
             # health bar rule: always shown, except rows that hide it until their first damage
+            hs = self._hp_scale
+            hp_s = _scale_hp(hp_i, hs)
+            mhp_s = _scale_hp(mhp_i, hs)
+            sh_s = _scale_hp(sh_i, hs)
             if side == 1:
                 prev_sh = self.last_shield.get(oid)
                 if hp_i < mhp_i or (prev_sh is not None and sh_i != prev_sh):
                     self.damaged.add(oid)
                 self.last_shield[oid] = sh_i
                 shown = name not in T["hide_bar"] or oid in self.damaged
-                r[E["hp"]] = hp_i if shown else -1
-                r[E["shield"]] = sh_i if shown else -1
+                r[E["hp"]] = hp_s if shown else -1
+                r[E["shield"]] = sh_s if shown else -1
             else:
-                r[E["hp"]], r[E["shield"]] = hp_i, sh_i
-            r[E["max_hp"]] = mhp_i
+                r[E["hp"]], r[E["shield"]] = hp_s, sh_s
+            r[E["max_hp"]] = mhp_s
             flags = F_ALIVE
             if kind == "building":
                 flags |= F_BUILDING
@@ -907,6 +1038,16 @@ class GolemSmashSession:
                 r[E["state"]] = ST_MOVING
             else:
                 r[E["state"]] = ST_STANDING
+            # Compensate for measured live obs-to-touch-release lag (~175 ms / 3.5 ticks) on moving troops
+            # without touching raw new_pos[key] (so next frame's dx/dy stays exact) or stationary/attacking units.
+            if (self.lag_ticks > 0.0
+                    and (r[E["flags"]] & (F_BUILDING | F_NO_MOVE | F_UNDERGROUND)) == 0
+                    and r[E["state"]] in (ST_MOVING, ST_DASHING)
+                    and (r[E["dx"]] != 0 or r[E["dy"]] != 0)
+                    and abs(int(r[E["dx"]])) <= 1500 and abs(int(r[E["dy"]])) <= 1500):
+                lead = self.lag_ticks / float(DECISION_TICKS)
+                r[E["x"]] = max(0, min(18000, int(r[E["x"]]) + int(round(int(r[E["dx"]]) * lead))))
+                r[E["y"]] = max(0, min(32000, int(r[E["y"]]) + int(round(int(r[E["dy"]]) * lead))))
             return r
 
         # projectiles and area effects
@@ -923,7 +1064,7 @@ class GolemSmashSession:
             elif ps is not None and getattr(ps, "target_position", None) is not None:
                 dest = _xy(ps.target_position)
             launched_enemy = side == 1 and card_id and T["play_kind"].get(int(card_id)) == PLAY_LAUNCHED and \
-                self.nm.is_card_own_object(self.nm.card_name(card_id), name)
+                self.nm.is_card_own_object(self._card_name(card_id), name)
             if launched_enemy:
                 r[E["aim_x"]] = r[E["aim_y"]] = -1      # nothing marks where an enemy king spell lands
             elif dest is not None:
@@ -944,7 +1085,7 @@ class GolemSmashSession:
                 rad = zone.get("radius")
                 r[E["radius"]] = int(rad) if rad is not None else 0
             else:
-                rad = self.nm.effect_radius(name, self.nm.card_name(card_id), getattr(ent, "native_data_global_id", None))
+                rad = self.nm.effect_radius(name, self._card_name(card_id), getattr(ent, "native_data_global_id", None))
                 r[E["radius"]] = int(rad or 0)
             slots, _, _, bflags = self._buffs(ent)
             if bflags & F_CLONE:
@@ -997,12 +1138,16 @@ class GolemSmashSession:
             cost = costs[k] if k < len(costs) else None
             if cost is not None and cost > elixir + 1e-6:
                 continue
-            name = self.nm.card_name(cid)
+            name = self._card_name(cid)
             try:
                 cr_id = self._cr_card_id(name) if name else -1
             except Exception:
                 cr_id = -1
-            cls = int(self.card_cls[cr_id]) if cr_id is not None and 0 <= cr_id < len(self.card_cls) else 0
+            if cr_id is not None and 2 <= cr_id < len(self.card_cls) and int(self.card_cls[cr_id]) != 5:
+                cls = int(self.card_cls[cr_id])
+            else:
+                pk = self.T["play_kind"].get(int(cid), PLAY_TROOP)
+                cls = 1 if pk in (PLAY_AREA, PLAY_LAUNCHED, PLAY_THROWN) else (3 if pk == PLAY_TUNNEL else 0)
             tiles = self.place_flat[cls, 1, state]          # [576] row-major, row 0 = own back line
             m[1 + k * TILES: 1 + (k + 1) * TILES] = tiles.astype(bool)
         for k, _src in enumerate(list(getattr(obs.action_mask, "ability_sources", ()) or ())[:2]):
@@ -1010,7 +1155,8 @@ class GolemSmashSession:
         return m
 
     # ------------------------------------------------------------------ decision
-    def _sample(self, flp: np.ndarray, tlp: np.ndarray, m: np.ndarray) -> int:
+    def _sample(self, flp: np.ndarray, tlp: np.ndarray, m: np.ndarray,
+                hand_ids: list[Any] | None = None) -> int:
         inv_t = 1.0 / max(self.temperature, 1e-6)
         slot_open = [bool(m[1 + s * TILES: 1 + (s + 1) * TILES].any()) for s in range(HAND)]
         ab_open = [bool(m[FIRST_ABILITY + a]) for a in range(2)]
@@ -1036,6 +1182,29 @@ class GolemSmashSession:
             tp = np.where(tmask, np.exp(tl), 0.0)
             tp /= tp.sum()
             tile = int(self.rng.choice(TILES, p=tp)) if self.sample else int(np.argmax(tp))
+            cid = hand_ids[slot] if (hand_ids is not None and slot < len(hand_ids)) else None
+            if self.sample and self.spell_tile_mode != "sample" and self._is_spell_card(cid):
+                raw_tl = np.where(tmask, tlp[slot], -1e18)
+                if self.spell_tile_mode == "argmax":
+                    tile = int(np.argmax(raw_tl))
+                elif self.spell_tile_mode == "local_argmax":
+                    # Preserve strategic lane choice from the sampled tile while snapping 1-tile noise
+                    # to the highest-logit legal cell in the immediate 3x3 neighborhood.
+                    r0, c0 = divmod(tile, COLS)
+                    best_tile, best_val = tile, float(raw_tl[tile])
+                    for dr in (-1, 0, 1):
+                        rr = r0 + dr
+                        if not (0 <= rr < ROWS):
+                            continue
+                        for dc in (-1, 0, 1):
+                            cc = c0 + dc
+                            if not (0 <= cc < COLS):
+                                continue
+                            cand = rr * COLS + cc
+                            if tmask[cand] and float(raw_tl[cand]) > best_val:
+                                best_val = float(raw_tl[cand])
+                                best_tile = cand
+                    tile = best_tile
             return 1 + slot * TILES + tile
         return FIRST_ABILITY + (choice - 5)
 
@@ -1068,6 +1237,8 @@ class GolemSmashSession:
             rec = {"header": hdr, "entities": rows, "action": int(act), "p_wait": round(p_wait, 4),
                    "unknown_names": dict(self.unknown_names), "skipped_enemy": dict(self.skipped_enemy),
                    "evo_source": self.evo_source,
+                   "lag_ticks": self.lag_ticks, "spell_tile_mode": self.spell_tile_mode,
+                   "hp_scale": round(self._hp_scale, 4),
                    "open_slots": [int(m[1 + k * TILES: 1 + (k + 1) * TILES].sum()) for k in range(4)],
                    "open_abilities": [bool(m[FIRST_ABILITY]), bool(m[FIRST_ABILITY + 1])]}
             with open(self.dump_path, "a", encoding="utf-8") as fh:
@@ -1087,7 +1258,7 @@ class GolemSmashSession:
         flp, tlp = self.L.sess.run(["first_logp", "tile_logp"],
                                    {"observations": o[None, :], "masks": m[None, :]})[:2]
         flp, tlp = flp[0].astype(np.float64), tlp[0].astype(np.float64)
-        act = self._sample(flp, tlp, m)
+        act = self._sample(flp, tlp, m, hand_ids)
         actions = [ActionV1(owner=p, kind=ActionKind.WAIT)]
         chosen = None
         if 1 <= act < FIRST_ABILITY:
@@ -1113,7 +1284,7 @@ class GolemSmashSession:
         slot_p = np.exp(flp[1:5] - flp[1:5].max())
         slot_p = slot_p / slot_p.sum() if slot_p.sum() > 0 else slot_p
         viz = {"act_prob": 1.0 - p_wait, "chosen_slot": chosen,
-               "slots": [{"slot": k, "card": (self.nm.card_name(hand_ids[k]) or f"Slot {k + 1}"),
+               "slots": [{"slot": k, "card": (self._card_name(hand_ids[k]) or f"Slot {k + 1}"),
                           "prob": float(slot_p[k]) if m[1 + k * TILES: 1 + (k + 1) * TILES].any() else 0.0,
                           "playable": bool(m[1 + k * TILES: 1 + (k + 1) * TILES].any())} for k in range(4)]}
         ms = (time.monotonic() - t0) * 1000.0

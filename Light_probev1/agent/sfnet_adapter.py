@@ -569,10 +569,29 @@ class SfNetSession:
             return self._answer(t0, wait, None, None, obs)
         threat = self.EA.WS.threat(frame, self.owner, self.T.card_cast)
         with torch.inference_mode():
-            d = self.seat.query(tick, threat, self.next[1])
+            d = self._query(tick, threat)
         self.next = self.clock.next_tick(tick)
         del self.seat.rows[:-1]               # the author keeps every row for his tests; one is enough here
         return self._answer(t0, *self._act(d, tick, obs, wait), d, obs)
+
+    def _query(self, tick: int, threat: bool) -> dict:
+        """The author's query, plus how much the model likes each card (shown in the window, never used to play)."""
+        import torch
+        policy, peek, seen = self.seat.policy, self.seat.policy.peek, {}
+
+        def look(*args: Any, **kw: Any) -> dict:
+            seen["out"] = peek(*args, **kw)
+            return seen["out"]
+        policy.peek = look
+        try:
+            d = self.seat.query(tick, threat, self.next[1])
+        finally:
+            del policy.peek                   # back to the author's own method
+        try:
+            d["cards"] = torch.softmax(seen["out"]["slot"].float().reshape(-1), -1).tolist()
+        except (KeyError, RuntimeError):
+            pass
+        return d
 
     def _act(self, d: dict, tick: int, obs: Any, wait: list) -> tuple[list, int | None]:
         from native_runner.contracts import ActionKind, ActionV1, TargetKind
@@ -608,11 +627,11 @@ class SfNetSession:
         if d is not None:
             probs = [float(p) for p in d.get("probs") or (1.0, 0.0, 0.0)]
             allowed = tuple(getattr(obs.action_mask, "hand_slots", ()) or ())
-            slots = []
+            slots, liked = [], d.get("cards") or ()
             for h in sorted(self._player(self.owner).get("hand") or (), key=lambda h: _int(h.get("handIndex"))):
                 k = _int(h.get("handIndex"))
                 slots.append({"slot": k, "card": self.card_name(h.get("cardId")) or f"Slot {k + 1}",
-                              "prob": probs[1] if k == chosen else 0.0,
+                              "prob": liked[k] if k < len(liked) else probs[1] if k == chosen else 0.0,
                               "playable": bool(allowed[k]) if k < len(allowed) else False})
             viz = {"act_prob": probs[1] + probs[2], "ability_prob": probs[2], "chosen_slot": chosen, "slots": slots}
         return SimpleNamespace(inference_ms=(time.monotonic() - t0) * 1000.0,

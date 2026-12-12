@@ -170,10 +170,114 @@ tr.on td{background:var(--srf2)}
 .empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
 .cmp{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr) 70px minmax(0,150px);gap:5px 14px;align-items:center;font-size:12.5px;max-height:120px;overflow:auto}
 .cmp .bar{margin:0}
+/* ---------- match history ---------- */
+.htool{display:flex;align-items:center;gap:10px}
+.htabs{display:flex;gap:2px;flex:1}
+.htabs button{border:0;background:none;color:var(--mut);font-weight:700;font-size:13px;padding:7px 12px;border-radius:8px}
+.htabs button:hover{color:var(--ink)}.htabs button[aria-pressed=true]{color:var(--ink);background:var(--srf2);box-shadow:inset 0 -2px 0 var(--acc)}
+.hsel{background:#0f1319;border:1px solid var(--line2);border-radius:8px;color:var(--ink);font-size:12px;font-weight:650;padding:6px 8px;max-width:230px}
+.hchip{display:none;align-items:center;gap:6px;font-size:12px;color:var(--ink);background:var(--acc-soft);border-radius:999px;padding:3px 4px 3px 11px}
+.hchip.on{display:inline-flex}.hchip button{border:0;background:none;color:var(--mut);font-weight:800;padding:0 6px;font-size:13px}.hchip button:hover{color:var(--ink)}
+.hkpi{display:flex;gap:44px;align-items:flex-start;padding:12px 20px}
+.hkpi div small{display:block;font-size:11px;color:var(--mut);margin-bottom:2px}
+.hkpi div b{font-family:"Lilita One","Segoe UI Black",sans-serif;font-weight:400;font-size:24px;line-height:1}
+.hkpi .grow{width:180px}.hkpi .bar{margin-top:7px}
+.hlist{display:flex;flex-direction:column}
+.hitem{display:grid;grid-template-columns:minmax(0,1fr) 200px 70px;gap:16px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.hitem:hover{background:#141921}.hitem *{pointer-events:none}.hitem.nolink{cursor:default}
+.hitem .t{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hitem .t small{display:block;font-weight:500;font-size:11.5px;color:var(--sub);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hitem .bar{margin:0}.hitem .p{text-align:right;font-weight:800}
+.hitem .wl{font-size:11px;color:var(--sub);margin-top:4px}
+.hcards{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.hcard{font-size:11px;font-weight:600;color:var(--sec);background:#1b212b;border-radius:5px;padding:2px 7px}
+.hcard.e{color:#dcc4ff;background:rgba(150,80,255,.16)}.hcard.h{color:#ffe1a0;background:rgba(255,190,60,.12)}
+.hres{font-weight:800;font-size:12px}.hres.v{color:var(--ok)}.hres.d{color:var(--bad)}.hres.n{color:var(--mut)}
+.hdeckname{cursor:pointer;color:var(--sec)}.hdeckname:hover{color:var(--acc)}
+#h-table tr:hover td{background:#141921}
+#h-table td.hmod{max-width:200px;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1320px){#h-table th:nth-child(6),#h-table td:nth-child(6){display:none}.hitem{grid-template-columns:minmax(0,1fr) 140px 60px}}
+#pg-history>.fill{min-height:150px}
+/* ---------- deck copy (css) ---------- */
+.dpaste{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}.dpaste input{margin:0;padding:8px 11px;font-size:13px}
+.dprev{grid-column:1/-1}.dprev:empty{display:none}.dprev.bad{font-size:12px;color:var(--bad)}
+.ditem{display:grid;grid-template-columns:minmax(0,1fr) 70px auto;gap:16px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--line)}.ditem:hover{background:#141921}
+.ditem .p{text-align:right;font-weight:800;font-size:15px}.ditem .p small{display:block;font-size:10.5px;font-weight:600;color:var(--mut)}
+.dfoot{text-align:center;font-size:12px}
+.ditem .t{font-weight:700;font-size:13px}.ditem .t small{font-weight:500;color:var(--mut);margin-left:8px;font-size:11.5px}
+#pg-decks>.fill{min-height:120px}
+#h-table td.hmod{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .sgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
 .sgrid .col{gap:12px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(20px);background:#1e2430;border:1px solid var(--line2);border-radius:9px;padding:8px 16px;font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:9}
 .toast.on{opacity:1;transform:translateX(-50%)}
+/* compact window (Claude Design mockup "Light AI Compact v2"): same look as the launcher, 400x720 */
+.cw{display:none}
+.compact .app{display:none}
+.compact .cw{height:100vh;display:flex;flex-direction:column;background:#0e1116;overflow:hidden;--cost:#e3a6ff;--red:#ff6b81}
+.cw small{font:500 11px Inter,sans-serif;color:var(--mut)}
+.cw h2{font-size:14px;font-weight:700;letter-spacing:-.25px;margin:0;line-height:18px}
+.cw .xacc{color:var(--acc)}.cw .xgood{color:var(--ok)}.cw .xen{color:#ff8a9a}
+.cw .xmono{font:600 11px "JetBrains Mono",Consolas,monospace}
+.xdot{width:7px;height:7px;border-radius:50%;display:inline-block;background:currentColor;flex:none}
+.xbt{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.xh{display:flex;align-items:center;gap:4px;height:48px;padding:0 5px 0 15px;background:#0a0c10;flex:none}
+.xlogo{display:flex;align-items:center;gap:4px;font:23px "Lilita One","Segoe UI Black",sans-serif;letter-spacing:-.6px;margin-right:auto}.xlogo b{font-weight:400;color:var(--brand)}
+.xlogo img{width:26px;height:26px;border-radius:50%;border:2px solid var(--acc);object-fit:cover;margin-right:4px}
+.xhead{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px;margin-right:4px}
+.ico{width:40px;height:40px;border:0;border-radius:9px;background:none;color:var(--mut);display:grid;place-items:center;flex:none}
+.ico:hover{background:var(--srf)}.ico[aria-pressed=true]{color:var(--acc);background:var(--acc-soft)}
+.ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.xhero{margin:0 12px;position:relative;isolation:isolate;border-radius:14px;height:134px;flex:none;overflow:hidden;padding:15px 16px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;background:#0a0c10;border:1px solid var(--line2)}
+.xhero .xbg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 30%;z-index:-2;transform:scaleX(-1)}
+:root[data-world=nr] .xhero .xbg{transform:none}
+.xhero:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#07090cfa 0%,#07090cee 26%,#07090cc9 46%,#07090c22 78%)}
+.xpill,.xbadges span{background:rgba(10,12,16,.75);border:1px solid var(--line2);border-radius:7px;padding:4px 8px;font-size:11px;font-weight:600;color:var(--sec);white-space:nowrap}
+.xpill{color:var(--acc);letter-spacing:.8px;font-size:10px;font-weight:800;display:flex;align-items:center;gap:6px}.xpill.live{color:var(--ok)}
+.xtitle{font:36px/1 "Lilita One","Segoe UI Black",sans-serif;letter-spacing:-.5px;text-shadow:0 3px 4px #07090c;display:flex;align-items:center;gap:9px;white-space:nowrap}
+.xtitle.score{font-size:38px}.xtitle svg{width:24px;height:22px;fill:currentColor}.xtitle .xen svg{color:var(--red)}.xtitle .dash{color:var(--mut);font-size:19px}
+.xbadges{display:flex;gap:7px;align-items:center}
+.xbadges .clock{font:700 17px "JetBrains Mono",Consolas,monospace;color:var(--ink);padding:3px 9px}.xbadges .clock.ot{color:var(--red)}
+.xstack{padding:10px 12px 0;display:grid;gap:10px;flex:1;min-height:0;align-content:start}
+.xstack[hidden]{display:none}
+.xpanel{background:var(--srf);border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0}
+.xgames{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.xgame{display:flex;align-items:center;gap:7px;border:1px solid var(--line2);background:#11151c;border-radius:10px;padding:7px 9px;font-weight:700;color:var(--mut);height:54px}
+.xgame img{width:36px;height:36px;border-radius:9px;filter:grayscale(1);opacity:.68}
+.xgame[aria-pressed=true]{color:var(--acc);background:var(--acc-soft);border-color:var(--acc);box-shadow:0 0 9px -3px var(--glow)}.xgame[aria-pressed=true] img{filter:none;opacity:1}
+.xsetup{display:flex;flex-direction:column;gap:10px}
+.xfield{position:relative}.xfield>svg{position:absolute;right:10px;top:14px;pointer-events:none;color:var(--mut);width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+.xfield select{appearance:none;-webkit-appearance:none;display:block;width:100%;min-height:44px;padding:0 30px 0 11px;background:#11151c;border:1px solid var(--line2);border-radius:9px;font-weight:650;font-size:12px;text-overflow:ellipsis;color:var(--ink)}
+.xdeck{font-size:11px;color:var(--sec);display:flex;align-items:center;gap:5px}.xdeck i{font-style:normal;color:var(--ok)}.xdeck.bad i{color:var(--warn)}
+.xhealth{display:flex;align-items:center;justify-content:space-between;gap:7px;color:var(--sec);font-weight:600;padding:7px 10px}
+.xhealth>span{display:flex;align-items:center;gap:6px}.xhealth .xdot{color:var(--ok)}.xhealth .off .xdot{color:var(--bad)}.xhealth .wait .xdot{color:var(--warn)}.xhealth select{font-size:11px}
+.xkpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.xkpi{background:var(--srf);border:1px solid var(--line);border-radius:14px;height:98px;padding:11px;display:grid;align-content:space-between;min-width:0}
+.xkpi strong{font:22px/1 "Lilita One","Segoe UI Black",sans-serif;font-weight:400}.xkpi .pct{font:800 21px "JetBrains Mono",Consolas,monospace;letter-spacing:-1px}
+.xbar{background:#323b4c;height:4px;border-radius:5px;overflow:hidden}.xbar i{display:block;height:100%;width:0;background:var(--acc);border-radius:5px;transition:width .4s}.xkpi .xg i{background:var(--ok)}
+.xprimary{height:50px;border:0;border-radius:12px;background:linear-gradient(var(--btn1),var(--btn2));box-shadow:0 5px 0 var(--btnb);color:var(--btn-ink);font:23px "Lilita One","Segoe UI Black",sans-serif;letter-spacing:.6px;position:relative;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:3px}
+.xprimary svg{width:18px;height:18px;fill:currentColor}.xprimary:active{box-shadow:none;transform:translateY(5px)}
+.xprimary kbd{position:absolute;right:15px;border:1px solid currentColor;border-radius:5px;padding:2px 5px;font:600 11px "JetBrains Mono",Consolas,monospace}
+.xprimary.stop,.running #c-go{background:linear-gradient(#ff6b81,#d6284a);box-shadow:0 5px 0 #7a1024;color:var(--ink);text-shadow:0 2px 2px #7a1024}
+.cw aside{text-align:center;font-size:11px;color:#8d97a9;margin-top:4px}
+.xfour{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
+.xcell{background:#11151c;border:1px solid var(--line2);border-radius:9px;padding:8px 6px;font-size:11px;font-weight:650;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+.xfour.idle .xcell{opacity:.45;filter:grayscale(1);background:#11151c;border-color:var(--line2);box-shadow:none}.xfour.idle .xcell strong{color:var(--mut)}.xfour.idle .xbar i{background:var(--mut)}
+.xcell.sel{background:var(--acc-soft);border-color:var(--acc);box-shadow:0 0 10px -3px var(--glow)}.xcell.off{opacity:.45}
+.xcell strong{display:block;font:700 15px "JetBrains Mono",Consolas,monospace;margin:5px 0 7px;color:var(--acc)}
+.xevos{display:flex;gap:3px;position:absolute;right:6px;bottom:24px}.xevos i{height:5px;width:5px;border-radius:100%;border:1px solid var(--cost)}.xevos i.f{background:#e06bff}
+.xelix{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.xelix h2 span{font-weight:500;color:var(--sec);font-size:12px}.xelix b{color:var(--cost);font:16px "Lilita One","Segoe UI Black",sans-serif}
+.xseg{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;margin-top:8px}.xseg span{height:10px;background:#11151c;border-radius:2px;overflow:hidden}
+.xseg i{display:block;height:100%;width:0;background:linear-gradient(90deg,#a92bea,#e06bff)}.xseg.en i{background:linear-gradient(90deg,#6b3f88,#a36bc4)}
+.xhand .xcell{padding:6px 5px;background:var(--srf2)}.xcost{display:block;margin-bottom:2px;color:var(--cost);font:16px "Lilita One","Segoe UI Black",sans-serif}
+.xhand .unk{display:grid;place-items:center;border-style:dashed;font-size:18px;color:var(--mut);background:none}
+.xnext{color:var(--sec);font-size:11px;margin-top:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.xnext span{color:var(--mut);margin-right:6px}
+.xswitch{display:flex;align-items:center;justify-content:space-between;min-height:44px;cursor:pointer;font-weight:650;padding:0 3px}
+.xswitch input{appearance:none;-webkit-appearance:none;width:40px;height:22px;background:#323b4c;border-radius:20px;margin:0;cursor:pointer}.xswitch input:checked{background:var(--acc)}
+.xswitch input:before{content:"";display:block;background:var(--ink);width:16px;height:16px;margin:3px;border-radius:50%;transition:transform .15s}.xswitch input:checked:before{transform:translateX(18px);background:#0a0c10}
+.xswitch input:disabled{opacity:.4;cursor:not-allowed}
+.xfoot{display:flex;align-items:center;justify-content:space-between;gap:10px}.xfoot .xpanel{flex:1;padding:8px 11px;line-height:18px}.xfoot .xprimary{width:37%;font-size:21px;padding-right:27px;margin:0}.xfoot kbd{right:9px}
 @media(max-width:1180px){.g3,.sgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.card-go{width:250px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -193,6 +297,7 @@ tr.on td{background:var(--srf2)}
     <button class="nav" data-p="play"><svg viewBox="0 0 24 24"><path d="M7 4l12 8-12 8V4z"/></svg>Play</button>
     <button class="nav" data-p="models"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg>Models &amp; Bridges</button>
     <button class="nav" data-p="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Match history</button>
+    <button class="nav" data-p="decks"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="11" height="15" rx="2"/><path d="M9 21h9a2 2 0 0 0 2-2V8"/></svg>Deck copy</button>
     <button class="nav" data-p="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Setup &amp; settings</button>
     <div class="sep"></div>
     <div class="cap">SYSTEM STATUS</div>
@@ -204,7 +309,7 @@ tr.on td{background:var(--srf2)}
   <main class="main">
     <div class="top">
       <div class="crumb">Light AI &nbsp;/&nbsp; <span class="w" id="cw">Clash Royale</span> &nbsp;/&nbsp; <span class="p" id="cp">Play</span></div>
-      <div class="chips"><button class="chip" data-p="settings" id="cfgchip">auto · Hybrid</button><span class="chip ok" id="topst">● Ready</span><button class="chip go" id="topgo">▶ Start AI</button></div>
+      <div class="chips"><button class="chip" id="compact" title="Small window next to MuMu (Ctrl+M)">Compact</button><button class="chip" data-p="settings" id="cfgchip">auto · Hybrid</button><span class="chip ok" id="topst">● Ready</span><button class="chip go" id="topgo">▶ Start AI</button></div>
     </div>
     <div class="view">
       <!-- PLAY -->
@@ -257,10 +362,25 @@ tr.on td{background:var(--srf2)}
       <!-- HISTORY -->
       <section class="page" id="pg-history">
         <div class="ph"><div><h1>Match history</h1><p>Every match played on <b style="color:var(--acc)" id="h-world">Clash Royale</b> from this machine.</p></div>
-          <div style="display:flex;gap:8px;align-items:center"><div class="seg" id="hfilter"><button data-f="all" aria-pressed="true">All</button><button data-f="w" aria-pressed="false">Wins</button><button data-f="l" aria-pressed="false">Losses</button></div><button class="btn" id="h-open">Open runs</button><button class="btn" id="h-refresh">↻</button></div></div>
-        <div class="g4"><div class="box kpi"><small>Record</small><div class="v" id="h-rec">—</div></div><div class="box kpi"><small>Win rate</small><div class="v" id="h-wr" style="color:var(--acc)">—</div></div><div class="box kpi"><small>Total games</small><div class="v" id="h-tot">0</div></div><div class="box kpi"><small>Best streak</small><div class="v" id="h-best">—</div></div></div>
-        <div class="box" id="h-cmpbox"><div class="cap" style="padding:0 0 8px">MODEL COMPARISON</div><div class="cmp" id="h-cmp"></div></div>
+          <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="h-open">Open runs</button><button class="btn" id="h-refresh" title="Refresh">↻</button></div></div>
+        <div class="box hkpi"><div><small>Record</small><b id="h-rec">—</b></div><div class="grow"><small>Win rate</small><b id="h-wr" style="color:var(--acc)">—</b><div class="bar"><i id="h-wrbar" style="width:0%"></i></div></div>
+          <div><small>Games</small><b id="h-tot">0</b></div><div><small>Best streak</small><b id="h-best">—</b></div></div>
+        <div class="htool"><div class="htabs" id="h-tabs"><button data-hview="matches" aria-pressed="true">Matches</button><button data-hview="decks" aria-pressed="false">Decks</button><button data-hview="models" aria-pressed="false">Models</button></div>
+          <span class="hchip" id="h-active"><span id="h-active-t">Deck</span><button id="h-clear" title="Show every deck">✕</button></span>
+          <select class="hsel" id="h-mode" title="Game mode"></select>
+          <div class="seg" id="hfilter"><button data-f="all" aria-pressed="true">All</button><button data-f="w" aria-pressed="false">Wins</button><button data-f="l" aria-pressed="false">Losses</button></div></div>
         <div class="box fill" style="padding:0" id="h-table"></div>
+      </section>
+      <!-- DECK COPY -->
+      <section class="page" id="pg-decks">
+        <div class="ph"><div><h1>Deck copy</h1><p>The decks of the moment on RoyaleAPI, sent to the game on MuMu in one click.</p></div>
+          <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="d-rapi">Open RoyaleAPI</button><button class="btn acc" id="d-load">↻ Load popular decks</button></div></div>
+        <div class="htool"><div class="htabs" id="d-tabs"><button data-dview="rapi" aria-pressed="true">RoyaleAPI <span class="note" id="d-n1"></span></button><button data-dview="mine" aria-pressed="false">Recently copied <span class="note" id="d-n2"></span></button></div>
+          <span class="note" id="d-src"></span></div>
+        <div class="box dpaste" id="d-pastebox"><input type="text" id="d-link" placeholder="Paste a deck link from RoyaleAPI (or the game’s Copy Deck link) — Ctrl+V" spellcheck="false" autocomplete="off"><button class="btn" id="d-send" disabled>Copy to MuMu</button>
+          <div id="d-prev" class="dprev"></div></div>
+        <div class="box fill" style="padding:0" id="d-list"></div>
+        <div class="note dfoot">After <b>Copy to MuMu</b>, tap <b>Copy to deck</b> at the bottom of the game screen to confirm.</div>
       </section>
       <!-- SETTINGS -->
       <section class="page" id="pg-settings">
@@ -296,13 +416,41 @@ tr.on td{background:var(--srf2)}
     </div>
   </main>
 </div>
+<div class="cw" id="cw-root">
+  <svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs><symbol id="x-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="x-crown" viewBox="0 0 24 24"><path d="M2 5l5 4 5-7 5 7 5-4-2 12H4Zm2 14h16v3H4Z"/></symbol></defs></svg>
+  <header class="xh"><div class="xlogo"><img src="assets/light_logo.jpg" alt="">Light <b>AI</b></div><span class="xhead" id="c-head"></span>
+    <button class="ico" id="c-pin" data-sw="top" aria-pressed="false" title="Keep on top of MuMu" aria-label="Keep on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 4H6l4-4-1-7zM12 14v7"/></svg></button>
+    <button class="ico" id="c-full" title="Full window (Ctrl+M)" aria-label="Full window"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></header>
+  <section class="xhero"><img class="xbg" id="c-bg" src="assets/bg_cr.jpg" alt=""><div class="xpill" id="c-state"></div><div class="xtitle" id="c-title"></div><div class="xbadges" id="c-badges"></div></section>
+  <div class="xstack" id="c-ready">
+    <section class="xpanel xsetup">
+      <div class="xbt"><h2>Game</h2><small>Ctrl+1 / Ctrl+2</small></div>
+      <div class="xgames"><button class="xgame" id="c-g-cr" aria-pressed="true"><img src="assets/world_cr.png" alt="">Clash Royale</button><button class="xgame" id="c-g-nr" aria-pressed="false"><img src="assets/world_nulls.png" alt="">Null's Royale</button></div>
+      <h2><label for="c-model">AI model</label></h2>
+      <div class="xfield"><select id="c-model"></select><svg><use href="#x-down"/></svg></div>
+      <div class="xdeck" id="c-deck"></div></section>
+    <section class="xpanel xhealth"><span id="c-adb"><i class="xdot"></i>MuMu</span><span id="c-probe"><i class="xdot"></i><span id="c-probe-n">Probe CR</span></span><div class="xfield"><select id="c-matches" aria-label="Matches to play"></select><svg><use href="#x-down"/></svg></div></section>
+    <div class="xkpis"><div class="xkpi"><small>Session</small><strong id="c-wl">0W · 0L</strong><small id="c-games">0 played</small><div class="xbar"><i id="c-progress"></i></div></div>
+      <div class="xkpi"><small>Win rate</small><strong class="pct xacc" id="c-rate">—</strong><small>This session</small><div class="xbar"><i id="c-winbar"></i></div></div>
+      <div class="xkpi"><small>Streak</small><strong class="xgood" id="c-streak">—</strong><small id="c-best">Best 0W</small><div class="xbar xg"><i id="c-stbar"></i></div></div></div>
+    <button class="xprimary" id="c-go"><svg viewBox="0 0 24 24"><path d="M5 4Q5 1 8 3L21 11Q23 12 21 13L8 21Q5 23 5 20Z"/></svg><span id="c-go-t">PLAY</span><kbd>F5</kbd></button>
+    <aside>Ctrl+M · Full window</aside></div>
+  <div class="xstack" id="c-match" hidden>
+    <section class="xpanel"><div class="xbt"><h2>Neural decision</h2><span class="xmono xacc" id="c-act"></span></div><div class="xfour" id="c-cards"></div></section>
+    <section class="xpanel xelix"><div><div class="xbt"><h2 class="xacc">You <span>elixir</span></h2><b id="c-ex0">0.0</b></div><div class="xseg" id="c-exb0"></div></div>
+      <div><div class="xbt"><h2 class="xen">Enemy <span>elixir (est.)</span></h2><b id="c-ex1">0.0</b></div><div class="xseg en" id="c-exb1"></div></div></section>
+    <section class="xpanel xhand"><div class="xbt"><h2>Enemy hand</h2><small id="c-seen"></small></div><div class="xfour" id="c-ehand"></div><div class="xnext" id="c-enext"></div></section>
+    <label class="xswitch">Stop after this match<input type="checkbox" id="c-after" role="switch"></label>
+    <footer class="xfoot"><div class="xpanel"><div class="xbt"><b id="c-rec"></b><b class="xmono xacc" id="c-pct"></b></div><div class="xbt"><small id="c-run"></small><span class="xmono" id="c-ms"></span></div></div><button class="xprimary stop" id="c-stop">STOP<kbd>F5</kbd></button></footer>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
 (()=>{
 const W={cr:{name:"Clash Royale",probe:"Probe CR",sub:"Local friendly battle · ADB taps only",logo:"assets/world_cr.png"},
          nr:{name:"Null's Royale",probe:"Probe Nulls",sub:"Private test server · Null's probe",logo:"assets/world_nulls.png"}};
-const S={page:"play",world:"cr",cfg:{},models:[],filtered:[],selected:null,running:false,starting:false,lastLog:0,logCount:0,hist:null,hfilter:"all",timer:null};
+const S={page:"play",world:"cr",cfg:{},models:[],filtered:[],selected:null,running:false,starting:false,lastLog:0,logCount:0,hist:null,hfilter:"all",hmode:"all",hdeck:"all",hview:"matches",timer:null};
 const $=id=>document.getElementById(id);
 const root=document.documentElement;
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -326,7 +474,7 @@ function renderModelSelect(){const sel=$("sel-model"),key=S.filtered.join("|");
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,modelLabel)}
   if(S.selected&&sel.value!==S.selected)sel.value=S.selected}
 function applyCfg(){const c=S.cfg;
-  document.querySelectorAll("[data-sw]").forEach(b=>b.setAttribute("aria-checked",!!c[b.dataset.sw]));
+  document.querySelectorAll("[data-sw]").forEach(b=>b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[b.dataset.sw]));
   document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num]});
   document.querySelectorAll("[data-txt]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.txt]});
   document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v)));
@@ -342,12 +490,12 @@ function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
   if(S.page==="history")loadHistory()}
 function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="pg-"+p));
   document.querySelectorAll(".nav").forEach(b=>b.dataset.p===p?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
-  setText("cp",{play:"Play",models:"Models & Bridges",history:"Match history",settings:"Setup & settings"}[p]);
+  setText("cp",{play:"Play",models:"Models & Bridges",history:"Match history",decks:"Deck copy",settings:"Setup & settings"}[p]);if(p==="decks")loadDecks();
   if(p==="models")renderModels();if(p==="history")loadHistory();if(p==="play"){const o=$("logl");o.scrollTop=o.scrollHeight}}
 
 /* ---------- models page ---------- */
 function renderModels(){const sel=S.selected,w=W[S.world];
-  const br=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"]];
+  const br=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"],["Hog 2.6","DaybreakSession"]];
   const cur=S.models.find(m=>m.name===sel);
   $("bridges").innerHTML=br.map(([t,c])=>{const ms=S.models.filter(m=>m.tag===t),on=cur&&cur.tag===t;return `<div class="box bc ${on?"on":""}"><h3>${t}<span class="tag">${on?"Active":"Available"}</span></h3><div class="m mono">${c}</div><div class="note">${ms.length} model(s)${ms[0]?" · default deck "+esc(ms[0].deck):""}</div></div>`}).join("");
   $("mtable").innerHTML=S.models.length?S.models.map(m=>{const on=m.name===sel;return `<tr class="${on?"on":""}"><td class="mono">${esc(m.name)}</td><td>${esc(m.tag)}</td><td>${esc(m.deck)}</td><td class="r mono">${m.mb} MB</td><td>${esc(m.record)}</td><td class="r">${on?`<span class="res use">In use · ${w.name}</span>`:`<button class="btn" data-use="${esc(m.name)}">Use model</button>`}</td></tr>`}).join(""):`<tr><td colspan="6"><div class="empty"><b>No model yet</b>Import a .pt or .onnx file to get started.</div></td></tr>`}
@@ -355,16 +503,125 @@ function renderModels(){const sel=S.selected,w=W[S.world];
 /* ---------- history page ---------- */
 async function loadHistory(){if(!api)return;$("h-table").innerHTML=`<div class="empty">Loading…</div>`;const h=await call("history");
   if(!h){$("h-table").innerHTML=`<div class="empty"><b>History unavailable</b>Could not read the runs folder.</div>`;return}S.hist=h;try{renderHistory()}catch(e){console.error(e)}}
-function renderHistory(){const h=S.hist;if(!h)return;const w=W[S.world],tot=h.wins+h.losses,wr=tot?Math.round(h.wins*100/tot):null;
-  setText("h-rec",`${h.wins}W ${h.losses}L`);setText("h-wr",wr===null?"—":wr+"%");setText("h-tot",String(tot));setText("h-best",h.best?h.best+"W":"—");
-  $("h-cmpbox").style.display=h.cmp.length?"":"none";
-  $("h-cmp").innerHTML=h.cmp.map(([n,a,b])=>{const p=Math.round(a*100/Math.max(1,a+b));return `<span class="mono">${esc(n)}</span><div class="bar"><i style="width:${p}%"></i></div><b style="color:${p>=50?"var(--ok)":"var(--bad)"}">${p}% WR</b><span class="note">${a}W ${b}L (${a+b} games)</span>`}).join("");
-  const rows=h.rows.filter(r=>S.hfilter==="all"||(S.hfilter==="w"?r.won===true:r.won===false));
-  $("h-table").innerHTML=rows.length?`<table><thead><tr><th>Result</th><th>Deck</th><th>Model</th><th class="r">Plays</th><th class="r">Avg elixir</th><th>Played</th></tr></thead><tbody>${rows.map(r=>`<tr><td><span class="res ${r.won===true?"v":r.won===false?"d":"n"}">${r.won===true?"✓ Victory":r.won===false?"✕ Defeat":"■ Ended"}</span></td><td>${esc(r.deck)}</td><td class="mono">${esc(r.model)}</td><td class="r mono">${esc(r.plays)}</td><td class="r mono">${r.elixir??"—"}</td><td class="note">${esc(r.played)}</td></tr>`).join("")}</tbody></table>`:`<div class="empty"><b>No matches on ${w.name} yet</b>Start a session from Play: results show up here, split by world.</div>`}
+const FORMC=c=>c.form===1?"e":c.form===2?"h":"";
+const hCards=cards=>`<div class="hcards">${(cards||[]).map(c=>`<span class="hcard ${FORMC(c)}">${esc(c.name)}</span>`).join("")}</div>`;
+const pctOf=(a,b)=>Math.round(a*100/Math.max(1,a+b));
+const pctCol=p=>p>=50?"var(--ok)":"var(--bad)";
+// nom court d'un deck : ses deux cartes les plus "marquantes" (win condition en premier si elle y est)
+const WINCON=/Hog|Giant|Golem|Ram|Balloon|Miner|Graveyard|Lava|P\.E\.K\.K\.A|X-Bow|Mortar|Goblin Barrel|Royal|Drill|Sparky|Recruits/,NOTWIN=/^(Ice Golem|Giant Snowball|Mini P\.E\.K\.K\.A|Royal Delivery|Elixir Golem)$/;
+const isWin=x=>WINCON.test(x)&&!NOTWIN.test(x);
+function deckName(cards){if(!cards||!cards.length)return "";const n=cards.map(c=>c.name.replace(/^(Evo|Hero) /,""));
+  const main=n.filter(isWin),rest=n.filter(x=>!isWin(x));return [...main,...rest].slice(0,2).join(" · ")}
+function hItem(title,sub,a,b,attr){const p=pctOf(a,b);return `<div class="hitem ${attr?"":"nolink"}" ${attr||""}><div class="t">${title}${sub?`<small>${sub}</small>`:""}</div>
+  <div><div class="bar"><i style="width:${p}%"></i></div><div class="wl">${a}W ${b}L · ${a+b} games</div></div><div class="p" style="color:${pctCol(p)}">${p}%</div></div>`}
+function renderHistory(){const h=S.hist;if(!h)return;const w=W[S.world];h.modes=h.modes||[];h.decks=h.decks||[];S.hview=S.hview||"matches";
+  if(S.hmode!=="all"&&!h.modes.some(m=>m[0]===S.hmode))S.hmode="all";
+  if(S.hdeck!=="all"&&!h.decks.some(d=>d.key===S.hdeck))S.hdeck="all";
+  const ms=$("h-mode"),mk=h.modes.map(m=>m.join(",")).join("|");
+  if(ms.dataset.k!==mk){ms.dataset.k=mk;const n=h.modes.reduce((t,m)=>t+m[1]+m[2],0);
+    ms.innerHTML=`<option value="all">All modes (${n})</option>`+h.modes.map(([m,a,b])=>`<option value="${esc(m)}">${esc(m)} · ${pctOf(a,b)}% (${a+b})</option>`).join("")}
+  ms.value=S.hmode;
+  $("h-tabs").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.hview===S.hview));
+  const sel=h.rows.filter(r=>(S.hmode==="all"||r.mode===S.hmode)&&(S.hdeck==="all"||r.deck_key===S.hdeck));
+  let sw=sel.filter(r=>r.won===true).length,sl=sel.filter(r=>r.won===false).length,best=0,cur=0;
+  for(const r of [...sel].reverse()){if(r.won===true){cur++;best=Math.max(best,cur)}else if(r.won===false)cur=0}
+  if(S.hmode==="all"&&S.hdeck==="all"){sw=h.wins;sl=h.losses;best=h.best}  // toutes les parties
+  const tot=sw+sl,wr=tot?Math.round(sw*100/tot):null;
+  setText("h-rec",`${sw}W ${sl}L`);setText("h-wr",wr===null?"—":wr+"%");$("h-wrbar").style.width=(wr||0)+"%";setText("h-tot",String(tot));setText("h-best",best?best+"W":"—");
+  const dk=h.decks.find(d=>d.key===S.hdeck);$("h-active").classList.toggle("on",!!dk);if(dk)setText("h-active-t",deckName(dk.cards));
+  $("hfilter").style.display=S.hview==="matches"?"":"none";
+  const box=$("h-table");
+  if(S.hview==="decks"){box.innerHTML=h.decks.length?`<div class="hlist">${h.decks.map(d=>hItem(esc(deckName(d.cards)),"",d.w,d.l,`data-hdeck="${esc(d.key)}" data-go="matches"`).replace("</div>\n",hCards(d.cards)+"</div>\n")).join("")}</div>`
+      :`<div class="empty"><b>No deck yet</b>Decks are saved with each new result.</div>`;return}
+  if(S.hview==="models"){box.innerHTML=h.cmp.length?`<div class="hlist">${h.cmp.map(([n,a,b])=>hItem(`<span class="mono">${esc(n)}</span>`,"",a,b,"")).join("")}</div>`:`<div class="empty"><b>No model results yet</b></div>`;return}
+  const rows=sel.filter(r=>S.hfilter==="all"||(S.hfilter==="w"?r.won===true:r.won===false));
+  box.innerHTML=rows.length?`<table><thead><tr><th>Result</th><th>Score</th><th>Mode</th><th>Deck</th><th>Model</th><th class="r">Elixir</th><th>Played</th></tr></thead><tbody>${rows.map(r=>{
+    const sc=Array.isArray(r.crowns)?`${r.crowns[0]} – ${r.crowns[1]}`:"—";
+    const dn=r.cards&&r.cards.length?`<span class="hdeckname" data-hdeck="${esc(r.deck_key)}" title="${esc(r.cards.map(c=>c.name).join(" · "))}">${esc(deckName(r.cards))}</span>`:`<span class="note">${esc(r.deck)}</span>`;
+    return `<tr><td><span class="hres ${r.won===true?"v":r.won===false?"d":"n"}">${r.won===true?"Victory":r.won===false?"Defeat":"Ended"}</span></td><td class="mono">${sc}</td><td class="note">${esc(r.mode&&r.mode!=="Unknown"?r.mode:"—")}</td><td>${dn}</td><td class="mono hmod" title="${esc(r.model)}">${esc(r.model.replace(/\.(pt|onnx)$/,""))}</td><td class="r mono">${r.elixir??"—"}</td><td class="note">${esc(r.played)}</td></tr>`}).join("")}</tbody></table>`
+    :`<div class="empty"><b>${h.rows.length?"No match with these filters":"No matches on "+w.name+" yet"}</b>${h.rows.length?"Try another mode, deck or result filter.":"Start a session from Play: results show up here, split by world."}</div>`}
+
+/* ---------- deck copy ---------- */
+const fmtN=n=>n==null?"—":n>=1000?(n/1000).toFixed(n>=10000?0:1)+"k":String(Math.round(n));
+async function loadDecks(){S.dview=S.dview||"rapi";
+  const [r,l]=await Promise.all([call("rapi_decks"),call("copied_decks")]);const rd=(r&&r.decks)||[],mine=Array.isArray(l)?l:[];
+  $("d-tabs").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.dview===S.dview));
+  setText("d-n1",rd.length?String(rd.length):"");setText("d-n2",mine.length?String(mine.length):"");
+  setText("d-src",S.dview==="rapi"&&rd.length?`${r.title||"RoyaleAPI"} · read at ${r.t||"?"}`:"");
+  const box=$("d-list"),btn=u=>`<button class="btn" data-recopy="${esc(u)}">Copy to MuMu</button>`;
+  if(S.dview==="rapi"){box.innerHTML=rd.length?rd.map(d=>{const sub=[d.elixir!=null?`${d.elixir} elixir`:"",d.games!=null?`${fmtN(d.games)} games`:"",d.usage!=null?`${d.usage}% usage`:""].filter(Boolean).join(" · ");
+      return `<div class="ditem"><div><div class="t">${esc(d.name||deckName(d.cards))}<small>${esc(sub)}</small></div>${hCards(d.cards)}</div>
+        <div class="p" style="color:${d.win==null?"var(--mut)":pctCol(d.win)}">${d.win==null?"—":Math.round(d.win)+"%"}<small>win rate</small></div>${btn(d.url)}</div>`}).join("")
+    :`<div class="empty"><b>No RoyaleAPI decks yet</b>Click <i>Load popular decks</i>, or browse RoyaleAPI: every deck list you open shows up here.</div>`;return}
+  box.innerHTML=mine.length?mine.map(d=>`<div class="ditem"><div><div class="t">${esc(deckName(d.cards))}<small>${esc(d.t)}${d.world==="nr"?" · Null's":""}</small></div>${hCards(d.cards)}</div><div></div>${btn(d.url)}</div>`).join("")
+    :`<div class="empty"><b>No deck copied yet</b>Decks you send to MuMu show up here.</div>`}
+window.__deckCopied=()=>{if(S.page==="decks")loadDecks()};
+document.addEventListener("paste",e=>{if(S.page!=="decks"||e.target.closest("input,textarea"))return;const t=(e.clipboardData||window.clipboardData).getData("text");if(!t)return;e.preventDefault();const i=$("d-link");i.value=t.trim();i.focus();i.dispatchEvent(new Event("input",{bubbles:true}))});
+window.__rapiDecks=()=>{if(S.page==="decks"){S.dview="rapi";loadDecks()}else toast("RoyaleAPI decks updated")};
+let dT=0;document.addEventListener("input",e=>{if(e.target.id!=="d-link")return;clearTimeout(dT);dT=setTimeout(async()=>{const v=e.target.value.trim(),pv=$("d-prev");
+  if(!v){pv.innerHTML="";pv.className="dprev";$("d-send").disabled=true;return}
+  const r=await call("parse_deck",v);const ok=!!(r&&r.ok);$("d-send").disabled=!ok;pv.className="dprev"+(ok?"":" bad");
+  pv.innerHTML=ok?hCards(r.cards):"No deck found in this text: copy the link of a deck page on RoyaleAPI."},250)});
+
+/* ---------- compact window ---------- */
+function setHtml(id,h){const e=$(id);if(e._h!==h){e._h=h;e.innerHTML=h}}
+const segs=id=>{$(id).innerHTML="<span><i></i></span>".repeat(10)};
+function setSegs(id,v){[...$(id).children].forEach((s,i)=>{s.firstChild.style.width=Math.max(0,Math.min(1,v-i))*100+"%"})}
+const BG={cr:"assets/bg_cr.jpg",nr:"assets/bg_nulls.jpg"},CROWN='<svg><use href="#x-crown"/></svg>',XDOT='<i class="xdot"></i>';
+function applyCompact(on){document.body.classList.toggle("compact",!!on)}
+async function setCompact(on){once(async()=>{const r=await call("set_compact",on);if(r&&r.ok){S.cfg.compact=r.value;applyCompact(r.value)}loop()})}
+function compactModels(){const sel=$("c-model"),key=S.filtered.join("|")+"#"+S.models.length;
+  if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model for this bridge</option>`}return}
+  if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,n=>{const m=S.models.find(x=>x.name===n);return m?`${m.tag} · ${m.name}`:n})}
+  if(S.selected&&sel.value!==S.selected&&document.activeElement!==sel)sel.value=S.selected}
+function compactMatches(){const sel=$("c-matches"),cur=+S.cfg.matches||10,vals=[...new Set([1,3,5,10,20,50,cur])].sort((a,b)=>a-b),key=vals.join(",");
+  if(sel.dataset.k!==key){sel.dataset.k=key;sel.innerHTML=vals.map(n=>`<option value="${n}">${n} match${n===1?"":"es"}</option>`).join("")}
+  if(document.activeElement!==sel)sel.value=String(cur)}
+function renderCompact(r){try{renderCompactIn(r)}catch(e){uiError("compact: "+(e&&e.stack||e))}}
+function uiError(t){console.error(t);call("ui_error",String(t).slice(0,300))}
+const NOLIVE={left:0,overtime:false,crowns:[0,0],ms:0,evo:[],enemy:{elixir:0,seen:0,hand:[],next:[]},towers:{me:[1,1,1],foe:[1,1,1]}};
+function renderCompactIn(r){const w=W[S.world],ss=r.session,n=r.neural,v=r.live||(r.running&&(n.active||r.in_match)?NOLIVE:null),on=r.running&&!!v;
+  if($("c-bg").getAttribute("src")!==BG[S.world])$("c-bg").src=BG[S.world];
+  ["cr","nr"].forEach(k=>{const b=$("c-g-"+k);b.setAttribute("aria-pressed",k===S.world);b.disabled=r.running&&k!==S.world});
+  $("c-model").disabled=r.running;$("c-matches").disabled=r.running;compactModels();compactMatches();
+  setText("c-probe-n",w.probe);$("c-adb").className=r.status.adb?"":"off";$("c-probe").className=r.status.probe?"":"wait";
+  const dk=$("c-deck");dk.className="xdeck"+(r.deck.kind==="bad"?" bad":"");setHtml("c-deck",`<i>${r.deck.kind==="bad"?"⚠":"✓"}</i>${esc(r.deck.text.replace(/^[✓⚠]\s*/,""))}`);
+  const model=r.hero?r.hero.model.replace(/\.(pt|onnx|pth)$/,""):"no model";
+  setHtml("c-head",r.running?esc(w.name+" · "+model):`<span class="xgood" style="display:flex;align-items:center;gap:6px">${XDOT} Ready</span>`);
+  $("c-ready").hidden=on;$("c-match").hidden=!on;
+  const total=ss.games,wr=total?Math.round(ss.wins*100/total):null,lim=Math.max(1,+S.cfg.matches||10),stk=ss.streak>0?ss.streak+"W":ss.streak<0?-ss.streak+"L":"—";
+  const st=$("c-state");st.classList.toggle("live",on);
+  if(on){const cr=v.crowns||[0,0],tw=v.towers||{me:[1,1,1],foe:[1,1,1]},up=a=>a.filter(x=>x>0).length;
+    setHtml("c-state",`${XDOT} LIVE · MATCH ${Math.min(total+1,lim)} / ${lim}`);$("c-title").className="xtitle score";
+    setHtml("c-title",`<span class="xacc">${CROWN} ${cr[0]}</span><span class="dash">–</span><span class="xen">${cr[1]} ${CROWN}</span>`);
+    setHtml("c-badges",!r.live?`<span>${esc(model)}</span>`:`<span class="clock${v.overtime?" ot":""}" title="${v.overtime?"Overtime":"Time left"}">${Math.floor(v.left/60)}:${String(v.left%60).padStart(2,"0")}</span><span>Towers &nbsp;<b class="xacc">${up(tw.me)}</b> · <b class="xen">${up(tw.foe)}</b></span>`);
+    const act=Math.round(n.act*100),go=n.chosen!==null&&n.chosen!==undefined;setText("c-act",`ACT ${act}% · WAIT ${100-act}%`);$("c-cards").classList.toggle("idle",!go);
+    setHtml("c-cards",n.slots.map((s,i)=>{const p=Math.round((+s.prob||0)*100),ev=(v.evo||[]).find(e=>e.card===s.card);
+      return `<div class="xcell${go&&n.chosen===i?" sel":""}${s.playable?"":" off"}" title="${esc(s.card)}">${esc(s.card)}<strong>${p}%</strong>`+
+        (ev?`<span class="xevos" title="Evolution ${ev.done>=ev.need?"ready":ev.done+" of "+ev.need}">${Array.from({length:ev.need},(_,k)=>`<i class="${k<ev.done?"f":""}"></i>`).join("")}</span>`:"")+
+        `<div class="xbar"><i style="width:${p}%"></i></div></div>`}).join(""));
+    const ex0=Math.max(0,+n.elixir||0),e=v.enemy;setText("c-ex0",ex0.toFixed(1));setText("c-ex1",e.elixir.toFixed(1));setSegs("c-exb0",ex0);setSegs("c-exb1",e.elixir);
+    setText("c-seen",!r.live?"Match starting…":e.hand.length?`Estimated · ${e.seen}/8 seen`:`${e.seen}/8 seen · known after 5 plays`);
+    setHtml("c-ehand",Array.from({length:4},(_,i)=>{const c=e.hand[i];return c?`<div class="xcell" title="${esc(c.card)} · ${+c.cost||"?"} elixir"><span class="xcost">${+c.cost||"?"}</span>${esc(c.card)}</div>`:`<div class="xcell unk">?</div>`}).join(""));
+    setHtml("c-enext",`<span>Next</span>${e.next.length?e.next.map(c=>esc(c.card)).join(" · "):"—"}`);
+    const a=$("c-after");a.disabled=!r.live;if(document.activeElement!==a)a.checked=!!r.stop_after;
+    setText("c-rec",`${ss.wins}W · ${ss.losses}L`);setText("c-pct",wr===null?"—":wr+"%");
+    setHtml("c-run",`Streak <b class="${ss.streak>0?"xgood":ss.streak<0?"xen":""}">${stk}</b> · ${fmtT(r.elapsed)}`);setText("c-ms",r.live?v.ms+" ms":"")}
+  else{st.className="xpill";setText("c-state",(r.running?(r.starting?"STARTING · ":"WAITING · "):"IDLE · ")+w.name.toUpperCase());$("c-title").className="xtitle";
+    setText("c-title",r.running?(r.starting?"Preparing…":"Waiting for match"):"Ready to play");
+    setHtml("c-badges",r.running?`<span>${esc(model)}</span><span>${fmtT(r.elapsed)}</span>`:`<span>${esc(w.name==="Clash Royale"?"Local friendly battle":"Private test server")}</span><span>Read-only</span>`)}
+  setText("c-wl",`${ss.wins}W · ${ss.losses}L`);setText("c-games",`${total} played`);$("c-progress").style.width=Math.min(100,total*100/lim)+"%";
+  setText("c-rate",wr===null?"—":wr+"%");$("c-winbar").style.width=(wr||0)+"%";
+  setText("c-streak",stk);$("c-streak").className=ss.streak>0?"xgood":ss.streak<0?"xen":"";setText("c-best",`Best ${ss.best}W`);
+  $("c-stbar").style.width=(ss.streak>0&&ss.best?Math.min(100,ss.streak*100/ss.best):0)+"%";
+  setText("c-go-t",r.running?"STOP":"PLAY")}
 
 /* ---------- live updates ---------- */
 function applyPoll(r){
   if(r.world!==S.world){S.world=r.world;applyWorld(true)}
+  try{applyFull(r)}catch(e){uiError("full: "+(e&&e.stack||e))}
+  renderCompact(r)}
+function applyFull(r){
   const wasRun=S.running;S.running=r.running;S.starting=r.starting;
   document.body.classList.toggle("running",r.running);document.body.classList.toggle("starting",r.starting);
   ["cr","nr"].forEach(k=>$("w-"+k).disabled=r.running&&k!==S.world);
@@ -397,7 +654,7 @@ function applyPoll(r){
   const fk=r.filtered.join("|");if(fk!==S.filtered.join("|")||r.selected!==S.selected){S.filtered=r.filtered;S.selected=r.selected;if(S.page==="models")renderModels()}
   renderModelSelect();
   // neural
-  const n=r.neural;$("n-badge").textContent=n.active?"Live":(r.running?"Waiting for match":"Idle");$("n-badge").classList.toggle("on",n.active);
+  const n=r.neural;$("n-badge").textContent=n.active?"Live":(r.running?(r.in_match?"Match found":"Waiting for match"):"Idle");$("n-badge").classList.toggle("on",n.active);
   setText("n-act",`ACT ${Math.round(n.act*100)}% · WAIT ${100-Math.round(n.act*100)}%`);
   n.slots.forEach((s,i)=>{const p=Math.round((+s.prob||0)*100);setText("sl"+i+"n",String(s.card||("Slot "+(i+1))));setText("sl"+i+"p",p+"%");$("sl"+i+"b").style.width=p+"%";
     const e=$("sl"+i);e.classList.toggle("chosen",n.chosen===i);e.classList.toggle("dim",!s.playable)});
@@ -412,7 +669,7 @@ function applyPoll(r){
 }
 async function loop(){clearTimeout(S.timer);
   if(S.polling){S.again=true;return}S.polling=true;
-  try{if(api&&!document.hidden){const r=await api.poll(S.lastLog);if(r&&r.status)applyPoll(r)}}catch(e){console.error(e)}
+  try{if(api&&!document.hidden){const r=await api.poll(S.lastLog);if(r&&r.status)applyPoll(r)}}catch(e){uiError("poll: "+(e&&e.stack||e))}
   S.polling=false;
   if(S.again){S.again=false;return loop()}
   S.timer=setTimeout(loop,S.running?250:900)}
@@ -427,10 +684,16 @@ async function setCfg(k,v){const r=await call("set_cfg",k,v);
   if(r&&r.ok)S.cfg[k]=r.value;else if(r&&"value" in r){S.cfg[k]=r.value;toast("Invalid value — kept "+r.value)}
   applyCfg();loop()}
 document.addEventListener("click",e=>{onClick(e).catch(err=>console.error(err))});
-async function onClick(e){const t=e.target.closest("button");if(!t||t.disabled)return;
+async function onClick(e){const hx=e.target.closest("[data-hdeck]");
+  if(hx){S.hdeck=hx.dataset.hdeck;S.hview="matches";return renderHistory()}
+  const hv=e.target.closest("[data-hview]");if(hv){S.hview=hv.dataset.hview;return renderHistory()}
+  if(e.target.closest("#h-clear")){S.hdeck="all";return renderHistory()}
+  const t=e.target.closest("button");if(!t||t.disabled)return;
   if(t.id==="w-cr"||t.id==="w-nr")return setWorld(t.id.slice(2));
   if(t.dataset.p)return showPage(t.dataset.p);
-  if(t.id==="go"||t.id==="topgo")return toggle();
+  if(t.id==="go"||t.id==="topgo"||t.id==="c-go"||t.id==="c-stop")return toggle();
+  if(t.id==="c-g-cr"||t.id==="c-g-nr")return setWorld(t.id.slice(4));
+  if(t.id==="compact"||t.id==="c-full")return setCompact(t.id==="compact");
   if(t.id==="prep"||t.id==="prep2"){await call("prepare_probe");return loop()}
   if(t.id==="testadb"){t.disabled=true;const r=await call("test_adb");t.disabled=false;if(r)toast(r.ok?"MuMu connected":"MuMu not detected");return loop()}
   if(t.id==="clr"){$("logl").innerHTML="";S.logCount=0;return setText("logn","0")}
@@ -443,15 +706,25 @@ async function onClick(e){const t=e.target.closest("button");if(!t||t.disabled)r
   if(t.id==="m-open")return call("open_folder","models");
   if(t.id==="h-open")return call("open_folder","runs");
   if(t.id==="h-refresh")return loadHistory();
+  if(t.id==="d-rapi"){t.disabled=true;await call("open_royaleapi");t.disabled=false;return}
+  if(t.dataset.dview){S.dview=t.dataset.dview;return loadDecks()}
+  if(t.id==="d-load"){t.disabled=true;const o=t.textContent;t.textContent="Loading… (10-30 s)";const r=await call("load_rapi_decks");t.disabled=false;t.textContent=o;
+    if(r)toast(r.ok?r.n+" decks loaded":r.error);S.dview="rapi";return loadDecks()}
+  if(t.id==="d-send"||t.dataset.recopy){const link=t.dataset.recopy||$("d-link").value;t.disabled=true;const r=await call("copy_deck",link);t.disabled=false;
+    if(r){toast(r.ok?"Deck sent: confirm the copy in the game":r.error);if(r.ok&&!t.dataset.recopy){$("d-link").value="";$("d-prev").innerHTML="";$("d-send").disabled=true}}return loadDecks()}
   if(t.id==="m-import"){t.disabled=true;const r=await call("import_model");t.disabled=false;if(r&&r.ok){const m=await call("models");if(Array.isArray(m))S.models=m;renderModels();await loop()}return}}
 document.addEventListener("change",async e=>{const t=e.target;
-  if(t.id==="sel-model"){if(S.filtered.includes(t.value))await call("select_model",t.value);return loop()}
+  if(t.id==="h-mode"){S.hmode=t.value;return renderHistory()}
+  if(t.id==="sel-model"||t.id==="c-model"){if(S.filtered.includes(t.value))await call("select_model",t.value);return loop()}
+  if(t.id==="c-matches")return setCfg("matches",parseInt(t.value,10));
+  if(t.id==="c-after"){await call("stop_after_match",t.checked);return loop()}
   if(t.id==="sel-bridge")return setCfg("bridge",t.value);
   if(t.id==="sel-deck")return setCfg("deck",t.value);
   if(t.dataset.num){const v=parseInt(t.value,10);if(!Number.isFinite(v)){applyCfg();return toast("Enter a number")}return setCfg(t.dataset.num,v)}
   if(t.dataset.txt)return setCfg(t.dataset.txt,t.value.trim())});
 document.addEventListener("keydown",e=>{if(e.key==="F5"){e.preventDefault();toggle()}
   else if(e.ctrlKey&&(e.key==="1"||e.key==="2")){e.preventDefault();setWorld(e.key==="1"?"cr":"nr")}
+  else if(e.ctrlKey&&e.key.toLowerCase()==="m"){e.preventDefault();setCompact(!S.cfg.compact)}
   else if(e.ctrlKey&&["r","p","f","g","u"].includes(e.key.toLowerCase())){e.preventDefault()}});
 document.addEventListener("contextmenu",e=>{if(!e.target.closest("input,ol"))e.preventDefault()});
 
@@ -461,8 +734,8 @@ async function boot(){if(api)return;api=window.pywebview.api;let r=null;
   if(!(r&&r.cfg)){toast("Backend not responding — restart Light AI");return}
   S.cfg=r.cfg;S.models=r.models||[];S.world=r.world;
   fillSelect($("sel-bridge"),r.bridges,r.cfg.bridge);fillSelect($("sel-deck"),r.decks,r.cfg.deck);
-  applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop()}
-slotsInit();showPage("play");
+  applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop()}
+slotsInit();segs("c-exb0");segs("c-exb1");showPage("play");
 if(window.pywebview&&window.pywebview.api)boot();else window.addEventListener("pywebviewready",boot);
 })();
 </script>
