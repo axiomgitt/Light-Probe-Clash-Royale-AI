@@ -155,6 +155,14 @@ select:focus,input:focus{border-color:var(--acc)}
 .bc .tag{font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:5px;background:#232a36;color:var(--mut)}
 .bc.on .tag{background:var(--acc-soft);color:var(--acc)}
 .bc .m{font-size:11px;color:var(--sub);margin:0 0 4px}
+.bc .dls{margin-top:8px}
+.bm{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:7px 0 2px;border-top:1px solid var(--line);margin-top:6px}
+.bm .bmn{flex:1 1 120px;min-width:0}.bm .bmn b{font-size:12.5px;color:var(--ink);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bm .bmn .note{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bm .ac{display:flex;align-items:center;gap:6px;margin-left:auto;flex:none}
+.bm .res{position:static;white-space:nowrap}.bm .btn{padding:5px 12px;font-size:12px;white-space:nowrap}
+.bm .prog{flex-basis:100%;display:flex;align-items:center;gap:8px;margin:2px 0 4px}.bm .prog .bar{flex:1;margin:0}
+.dlerr{flex-basis:100%;color:var(--bad);font-size:11px;white-space:normal}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{position:sticky;top:0;background:var(--srf);z-index:1;text-align:left;font-size:11px;color:var(--mut);font-weight:700;padding:8px 12px;border-bottom:1px solid var(--line)}
 td{padding:7px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -211,6 +219,12 @@ tr.on td{background:var(--srf2)}
 .sgrid .col{gap:12px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(20px);background:#1e2430;border:1px solid var(--line2);border-radius:9px;padding:8px 16px;font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:9}
 .toast.on{opacity:1;transform:translateX(-50%)}
+.dlg{position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;justify-content:center;z-index:20}
+.dlg[hidden]{display:none}
+.dlgb{width:min(420px,calc(100vw - 40px));background:var(--srf);border:1px solid var(--line2);border-radius:14px;padding:18px 20px 16px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.dlgb h3{font-size:16px;margin:0 0 8px}.dlgt{font-size:12.5px;color:var(--sec);line-height:1.5}.dlgt p{margin:0 0 6px}.dlgt b{color:var(--ink)}
+.dlga{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.btn.dng{background:var(--bad);border:0;color:#fff}
 /* compact window (Claude Design mockup "Light AI Compact v2"): same look as the launcher, 400x720 */
 .cw{display:none}
 .compact .app{display:none}
@@ -354,10 +368,10 @@ tr.on td{background:var(--srf2)}
       </section>
       <!-- MODELS -->
       <section class="page" id="pg-models">
-        <div class="ph"><div><h1>Models &amp; Bridges</h1><p>Bridges connect Light AI to the game. Models are the trained policies (.pt or .onnx) a bridge runs.</p></div>
+        <div class="ph"><div><h1>Models &amp; Bridges</h1></div>
           <div style="display:flex;gap:8px"><button class="btn" id="m-refresh">↻ Refresh</button><button class="btn" id="m-open">Open folder</button><button class="btn acc" id="m-import">+ Import model</button></div></div>
         <div class="g3" id="bridges"></div>
-        <div class="box fill" style="padding:0"><table><thead><tr><th>Model</th><th>Bridge</th><th>Trained deck</th><th class="r">Size</th><th>Record</th><th class="r"></th></tr></thead><tbody id="mtable"></tbody></table></div>
+        <div class="box fill" style="padding:0"><table><thead><tr><th>Model</th><th>Bridge</th><th>Trained deck</th><th class="r">Size</th><th>Record</th></tr></thead><tbody id="mtable"></tbody></table></div>
       </section>
       <!-- HISTORY -->
       <section class="page" id="pg-history">
@@ -445,6 +459,9 @@ tr.on td{background:var(--srf2)}
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="dlg" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-t" hidden><div class="dlgb">
+  <h3 id="dlg-t"></h3><div id="dlg-b" class="dlgt"></div>
+  <div class="dlga"><button class="btn" id="dlg-no">Cancel</button><button class="btn acc" id="dlg-ok"></button></div></div></div>
 
 <script>
 (()=>{
@@ -491,14 +508,48 @@ function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
 function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="pg-"+p));
   document.querySelectorAll(".nav").forEach(b=>b.dataset.p===p?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
   setText("cp",{play:"Play",models:"Models & Bridges",history:"Match history",decks:"Deck copy",settings:"Setup & settings"}[p]);if(p==="decks")loadDecks();
-  if(p==="models")renderModels();if(p==="history")loadHistory();if(p==="play"){const o=$("logl");o.scrollTop=o.scrollHeight}}
+  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play"){const o=$("logl");o.scrollTop=o.scrollHeight}}
+
+/* ---------- confirm dialog (in the app, not a Windows dialog) ---------- */
+function askConfirm(title,html,ok,danger){return new Promise(res=>{const d=$("dlg"),okb=$("dlg-ok"),no=$("dlg-no");
+  $("dlg-t").textContent=title;$("dlg-b").innerHTML=html;okb.textContent=ok;okb.className="btn "+(danger?"dng":"acc");d.hidden=false;okb.focus();
+  const done=v=>{d.hidden=true;okb.onclick=no.onclick=d.onclick=null;document.removeEventListener("keydown",key,true);res(v)};
+  const key=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();done(false)}else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();done(true)}else if(e.key!=="Tab"){e.stopPropagation();if(e.key==="F5")e.preventDefault()}};
+  okb.onclick=()=>done(true);no.onclick=()=>done(false);d.onclick=e=>{if(e.target===d)done(false)};document.addEventListener("keydown",key,true)})}
+function confirmInstall(e){return askConfirm(`Install ${e.label}?`,
+  `<p>This downloads <b>${Math.round(e.mb)} MB</b> from ${esc(e.source)} into your models folder.</p>`,"Install")}
+function confirmUninstall(e){
+  return askConfirm(`Uninstall ${e.label}?`,
+  `<p><b>${esc(e.installed)}</b> (${Math.round(e.mb)} MB) goes to the Recycle Bin. If it is too big for the Recycle Bin, Windows deletes it for good.</p>`,"Uninstall",true)}
+
+/* ---------- model download ---------- */
+/* the folder can change outside Light AI (files deleted, copied in): rescan each time the page opens */
+async function refreshModelsPage(){const m=await call("models");if(Array.isArray(m))S.models=m;await loadCatalog();renderModels();loop()}
+async function loadCatalog(){const c=await call("model_catalog");if(Array.isArray(c)){S.catalog=c;renderCatalog()}}
+const BRIDGES_UI=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"],["Hog 2.6","DaybreakSession"]];
+function dlRow(e,d,busy){let st,act,prog="";const mine=busy&&d.id===e.id;
+  if(mine){const pc=d.total?Math.floor(100*d.got/d.total):0;
+    st="";act=`<button class="btn" id="dl-cancel">Cancel</button>`;prog=`<div class="prog"><span class="bar"><i style="width:${pc}%"></i></span><span class="mono note">${pc}%</span></div>`}
+  else if(e.installed){st="";
+    act=`<button class="btn" data-unin="${esc(e.id)}" ${busy?"disabled":""}>Uninstall</button>`}
+  else{st=e.error?`<span class="res d">Failed</span>`:"";
+    act=`<button class="btn acc" data-dl="${esc(e.id)}" ${busy?"disabled":""}>${e.error?"Retry":"Install"}</button>`}
+  return `<div class="bm"><div class="bmn"><b>${esc(e.label)}</b><span class="note">${esc(e.deck)} · ${Math.round(e.mb)} MB</span></div><div class="ac">${st}${act}</div>${prog}${e.error&&!mine?`<div class="dlerr">${esc(e.error)}</div>`:""}</div>`}
+function renderCatalog(){const c=S.catalog||[],d=S.dl||{},busy=d.state==="running";
+  const cur=S.models.find(m=>m.name===S.selected);
+  $("bridges").innerHTML=BRIDGES_UI.map(([t,cl])=>{const on=cur&&cur.tag===t,dl=c.filter(e=>e.tag===t);
+    return `<div class="box bc ${on?"on":""}"><h3>${t}${on?`<span class="tag">Active</span>`:""}</h3><div class="m mono">${cl}</div>`+
+      (dl.length?`<div class="dls">${dl.map(e=>dlRow(e,d,busy)).join("")}</div>`:`<div class="bm"><span class="note">No download available. Use + Import model.</span></div>`)+`</div>`}).join("")}
+async function pollDownload(){const d=await call("download_status");if(!d)return;S.dl=d;renderCatalog();
+  if(d.state==="running"){clearTimeout(S.dlT);S.dlT=setTimeout(pollDownload,400);return}
+  if(d.state==="done"){toast(d.label+" installed");const m=await call("models");if(Array.isArray(m))S.models=m;await loop();renderModels()}
+  else if(d.state==="error")toast(d.label+" could not be installed");
+  else if(d.state==="cancelled")toast("Install cancelled");
+  S.dl={};await loadCatalog()}
 
 /* ---------- models page ---------- */
-function renderModels(){const sel=S.selected,w=W[S.world];
-  const br=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"],["Hog 2.6","DaybreakSession"]];
-  const cur=S.models.find(m=>m.name===sel);
-  $("bridges").innerHTML=br.map(([t,c])=>{const ms=S.models.filter(m=>m.tag===t),on=cur&&cur.tag===t;return `<div class="box bc ${on?"on":""}"><h3>${t}<span class="tag">${on?"Active":"Available"}</span></h3><div class="m mono">${c}</div><div class="note">${ms.length} model(s)${ms[0]?" · default deck "+esc(ms[0].deck):""}</div></div>`}).join("");
-  $("mtable").innerHTML=S.models.length?S.models.map(m=>{const on=m.name===sel;return `<tr class="${on?"on":""}"><td class="mono">${esc(m.name)}</td><td>${esc(m.tag)}</td><td>${esc(m.deck)}</td><td class="r mono">${m.mb} MB</td><td>${esc(m.record)}</td><td class="r">${on?`<span class="res use">In use · ${w.name}</span>`:`<button class="btn" data-use="${esc(m.name)}">Use model</button>`}</td></tr>`}).join(""):`<tr><td colspan="6"><div class="empty"><b>No model yet</b>Import a .pt or .onnx file to get started.</div></td></tr>`}
+function renderModels(){renderCatalog();if(!S.catalog)loadCatalog();
+  $("mtable").innerHTML=S.models.length?S.models.map(m=>`<tr><td class="mono">${esc(m.name)}</td><td>${esc(m.tag)}</td><td>${esc(m.deck)}</td><td class="r mono">${m.mb} MB</td><td>${esc(m.record)}</td></tr>`).join(""):`<tr><td colspan="5"><div class="empty"><b>No model yet</b>Import a .pt or .onnx file to get started.</div></td></tr>`}
 
 /* ---------- history page ---------- */
 async function loadHistory(){if(!api)return;$("h-table").innerHTML=`<div class="empty">Loading…</div>`;const h=await call("history");
@@ -684,6 +735,7 @@ async function setCfg(k,v){const r=await call("set_cfg",k,v);
   if(r&&r.ok)S.cfg[k]=r.value;else if(r&&"value" in r){S.cfg[k]=r.value;toast("Invalid value — kept "+r.value)}
   applyCfg();loop()}
 document.addEventListener("click",e=>{onClick(e).catch(err=>console.error(err))});
+
 async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(hx){S.hdeck=hx.dataset.hdeck;S.hview="matches";return renderHistory()}
   const hv=e.target.closest("[data-hview]");if(hv){S.hview=hv.dataset.hview;return renderHistory()}
@@ -701,9 +753,18 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.dataset.sw)return setCfg(t.dataset.sw,!S.cfg[t.dataset.sw]);
   const sg=t.closest("[data-segk]");if(sg&&t.dataset.v)return setCfg(sg.dataset.segk,t.dataset.v);
   if(t.dataset.f){S.hfilter=t.dataset.f;$("hfilter").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b===t));return renderHistory()}
-  if(t.dataset.use){await call("select_model",t.dataset.use);await loop();return renderModels()}
-  if(t.id==="m-refresh"){t.disabled=true;const m=await call("models");t.disabled=false;if(Array.isArray(m)){S.models=m;renderModels();toast("Models refreshed")}return loop()}
+  if(t.id==="m-refresh"){t.disabled=true;const m=await call("models");t.disabled=false;if(Array.isArray(m)){S.models=m;await loadCatalog();renderModels();toast("Models refreshed")}return loop()}
   if(t.id==="m-open")return call("open_folder","models");
+  if(t.dataset.dl){const ce=(S.catalog||[]).find(x=>x.id===t.dataset.dl);if(ce&&!(await confirmInstall(ce)))return;
+    t.disabled=true;const r=await call("download_model",t.dataset.dl);
+    if(!r||!r.ok){t.disabled=false;toast((r&&r.error)||"Install failed, see the log");return}
+    if(r.already){toast("Already installed: "+r.already);const m=await call("models");if(Array.isArray(m))S.models=m;await loop();renderModels();return loadCatalog()}
+    return pollDownload()}
+  if(t.id==="dl-cancel"){t.disabled=true;return call("cancel_download")}
+  if(t.dataset.unin){const ce=(S.catalog||[]).find(x=>x.id===t.dataset.unin);if(ce&&!(await confirmUninstall(ce)))return;
+    t.disabled=true;const r=await call("uninstall_model",t.dataset.unin);
+    if(!r||!r.ok){t.disabled=false;toast((r&&r.error)||"Uninstall failed, see the log");return}
+    toast("Uninstalled (in the Recycle Bin)");const m=await call("models");if(Array.isArray(m))S.models=m;await loop();renderModels();return loadCatalog()}
   if(t.id==="h-open")return call("open_folder","runs");
   if(t.id==="h-refresh")return loadHistory();
   if(t.id==="d-rapi"){t.disabled=true;await call("open_royaleapi");t.disabled=false;return}
@@ -712,7 +773,7 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
     if(r)toast(r.ok?r.n+" decks loaded":r.error);S.dview="rapi";return loadDecks()}
   if(t.id==="d-send"||t.dataset.recopy){const link=t.dataset.recopy||$("d-link").value;t.disabled=true;const r=await call("copy_deck",link);t.disabled=false;
     if(r){toast(r.ok?"Deck sent: confirm the copy in the game":r.error);if(r.ok&&!t.dataset.recopy){$("d-link").value="";$("d-prev").innerHTML="";$("d-send").disabled=true}}return loadDecks()}
-  if(t.id==="m-import"){t.disabled=true;const r=await call("import_model");t.disabled=false;if(r&&r.ok){const m=await call("models");if(Array.isArray(m))S.models=m;renderModels();await loop()}return}}
+  if(t.id==="m-import"){t.disabled=true;const r=await call("import_model");t.disabled=false;if(r&&r.ok){const m=await call("models");if(Array.isArray(m))S.models=m;await loadCatalog();renderModels();await loop()}return}}
 document.addEventListener("change",async e=>{const t=e.target;
   if(t.id==="h-mode"){S.hmode=t.value;return renderHistory()}
   if(t.id==="sel-model"||t.id==="c-model"){if(S.filtered.includes(t.value))await call("select_model",t.value);return loop()}
@@ -734,7 +795,7 @@ async function boot(){if(api)return;api=window.pywebview.api;let r=null;
   if(!(r&&r.cfg)){toast("Backend not responding — restart Light AI");return}
   S.cfg=r.cfg;S.models=r.models||[];S.world=r.world;
   fillSelect($("sel-bridge"),r.bridges,r.cfg.bridge);fillSelect($("sel-deck"),r.decks,r.cfg.deck);
-  applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop()}
+  applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop();pollDownload()}
 slotsInit();segs("c-exb0");segs("c-exb1");showPage("play");
 if(window.pywebview&&window.pywebview.api)boot();else window.addEventListener("pywebviewready",boot);
 })();
