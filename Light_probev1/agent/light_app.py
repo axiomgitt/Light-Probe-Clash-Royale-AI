@@ -53,6 +53,7 @@ def _crash_write(text: str) -> None:
 
 
 import light_launcher as L  # noqa: E402
+import model_catalog as MC  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +471,20 @@ def _open_pt_dialog(initial_dir: Path) -> str | None:
     return None
 
 
+def _recycle(path: Path) -> None:
+    """Send a file to the Windows Recycle Bin (undoable), never a hard delete."""
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(wFunc=FO_DELETE, pFrom=str(Path(path).resolve()) + "\0",
+                         fFlags=FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI)
+    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if rc != 0 or op.fAnyOperationsAborted or Path(path).exists():
+        raise OSError(f"could not move {Path(path).name} to the Recycle Bin (code {rc})")
+
+
 def _safe(default=None):
     """Every call from the page goes through this: an error is logged, never fatal."""
     def deco(fn):
@@ -548,8 +563,12 @@ class Api:
         self._status = {"ai": False, "adb": False, "probe": False}
         self._status_seq = 0
 
+        MC.clean_partial(L.MODELE_DIR)  # half-downloaded files from a run that was closed mid-download
         self._scan_models()
         self._log("Light AI ready. Pick a world on the left, a model, then click PLAY (F5).", "ok")
+        if not self._all_models:  # first start: get the default model without any setup
+            self._log(f"No model yet: installing the default model ({MC.entry(MC.DEFAULT_ID)['label']}) automatically.", "system")
+            self.download_model(MC.DEFAULT_ID)
         threading.Thread(target=self._status_loop, daemon=True).start()
         self._set_overlay(bool(self._cfg.get("overlay")))
 
@@ -848,6 +867,108 @@ class Api:
         except Exception as err:
             self._log(f"Unable to import model: {err}", "err")
             return {"ok": False}
+
+    # ------------------------------------------------------------------ model download
+    @_safe(list)
+    def model_catalog(self) -> list[dict]:
+        """Downloadable models, each marked installed when a file with its SHA-256 is in modele/."""
+        self._scan_models()
+        have = {m["sha256"]: m["name"] for m in self._all_models if m.get("sha256")}
+        errs = getattr(self, "_dl_err", {})
+        return [{"id": e["id"], "label": e["label"], "tag": e["bridge_tag"], "deck": e["deck"],
+                 "source": ("GitHub" if e.get("release") else "Hugging Face") + f" ({e['repo']})",
+                 "mb": round(e["size"] / 1048576, 1), "installed": have.get(e["sha256"]),
+                 "in_use": bool(self._selected and have.get(e["sha256"]) == self._selected["name"]),
+                 "error": errs.get(e["id"])} for e in MC.CATALOG]
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def download_model(self, entry_id: str) -> dict:
+        e = MC.entry(entry_id)
+        if e is None:
+            return {"ok": False, "error": "unknown model"}
+        cur = getattr(self, "_dl", None)
+        if cur and cur.get("state") == "running":
+            return {"ok": False, "error": f"{cur['label']} is still downloading"}
+        self._scan_models()
+        have = next((m for m in self._all_models if m.get("sha256") == e["sha256"]), None)
+        if have:
+            self.select_model(have["name"])
+            return {"ok": True, "already": have["name"]}
+        self._dl_err = getattr(self, "_dl_err", {})
+        self._dl_err.pop(e["id"], None)
+        cancel = threading.Event()
+        st = {"id": e["id"], "label": e["label"], "state": "running", "got": 0, "total": e["size"],
+              "error": None, "name": None, "seq": 0}
+        self._dl, self._dl_cancel = st, cancel
+        self._log(f"Installing {e['label']} ({e['size'] / 1048576:.0f} MB) from {e['page']}…", "system")
+
+        def prog(got: int, total: int) -> None:
+            st["got"], st["total"] = got, total
+
+        def tag_of(p: Path) -> str:
+            return L.bridge_meta(L.detect_checkpoint_bridge(p))[0]
+
+        def run() -> None:
+            try:
+                dst = MC.download(e, L.MODELE_DIR, tag_of, prog, cancel)
+                self._scan_models()
+                self.select_model(dst.name)
+                st.update(state="done", name=dst.name)
+                self._log(f"Model installed: {e['label']} ({dst.name}, bridge {e['bridge_tag']})", "ok")
+            except MC.Cancelled:
+                st.update(state="cancelled")
+                self._log(f"Download cancelled: {e['label']}", "warn")
+            except MC.DownloadError as err:
+                st.update(state="error", error=str(err))
+                self._dl_err[e["id"]] = str(err)
+                self._log(f"Install failed: {e['label']}: {err}", "err")
+            except Exception as err:
+                _crash_write(f"download_model failed:\n{traceback.format_exc()}")
+                st.update(state="error", error=f"unexpected error: {err}")
+                self._dl_err[e["id"]] = st["error"]
+                self._log(f"Install failed: {e['label']}: unexpected error: {err}", "err")
+            st["seq"] += 1
+        threading.Thread(target=run, daemon=True, name="model-download").start()
+        return {"ok": True}
+
+    @_safe(lambda: {"state": "idle"})
+    def download_status(self) -> dict:
+        """Progress of the current install; a finished one (done / error / cancelled) is reported once."""
+        st = getattr(self, "_dl", None)
+        if not st:
+            return {"state": "idle"}
+        out = dict(st)
+        if st["state"] != "running":
+            self._dl = None
+        return out
+
+    @_safe(lambda: {"ok": False})
+    def cancel_download(self) -> dict:
+        ev = getattr(self, "_dl_cancel", None)
+        if ev is not None:
+            ev.set()
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def uninstall_model(self, entry_id: str) -> dict:
+        """Move an installed catalog model to the Recycle Bin (it can be restored from there)."""
+        e = MC.entry(entry_id)
+        if e is None:
+            return {"ok": False, "error": "unknown model"}
+        self._scan_models()
+        m = next((m for m in self._all_models if m.get("sha256") == e["sha256"]), None)
+        if m is None:
+            return {"ok": True}
+        if self._running() and self._selected and self._selected["name"] == m["name"]:
+            return {"ok": False, "error": "Stop the AI first: it is using this model"}
+        try:
+            _recycle(Path(m["path"]))
+        except OSError as err:
+            self._log(f"Uninstall failed: {e['label']}: {err}", "err")
+            return {"ok": False, "error": str(err)}
+        self._scan_models()
+        self._log(f"Model uninstalled (moved to the Recycle Bin): {e['label']} ({m['name']})", "ok")
+        return {"ok": True}
 
     @_safe(lambda: {"ok": False})
     def ui_error(self, text: str) -> dict:
@@ -1189,7 +1310,12 @@ class Api:
         if self._running():
             return {"ok": False}
         info = self._selected
-        if info is None or not info["path"].is_file():
+        if info is not None and not info["path"].is_file():
+            self._scan_models()  # the file was deleted or moved outside Light AI: forget it
+            self._log(f"The model file {info['name']} is no longer in the models folder. "
+                      "Pick another model, or install it again in Models & Bridges.", "err")
+            return {"ok": False}
+        if info is None:
             self._log("Select or import a valid .pt model first.", "err")
             return {"ok": False}
         self._starting = True
@@ -1414,6 +1540,19 @@ def _webview2_missing() -> bool:
         return False
 
 
+UI_PORT = 42001  # pywebview's default port when private_mode is off
+
+
+def _ui_port_free() -> bool:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", UI_PORT))
+            return True
+        except OSError:
+            return False
+
+
 def main() -> None:
     import webview
 
@@ -1423,6 +1562,14 @@ def main() -> None:
             0, "Light AI needs the Microsoft Edge WebView2 Runtime (free, ~2 MB installer).\n\n"
                "Open the download page now?", "Light AI", 0x34) == 6:
             os.startfile("https://developer.microsoft.com/microsoft-edge/webview2/#download-section")
+        return
+
+    # The page is served on a fixed local port (fixed so its saved cookies and settings stay). A second
+    # Light AI would silently show the first one's page, so refuse to start instead.
+    if not _ui_port_free():
+        ctypes.windll.user32.MessageBoxW(
+            0, "Light AI is already open.\n\nClose the other Light AI window first, then start it again.",
+            "Light AI", 0x30)
         return
 
     api = Api()
@@ -1442,7 +1589,7 @@ def main() -> None:
     # not private: RoyaleAPI's cookie-consent answer is kept, so its dialog does not lock the page every time
     webview_data = L.RUNS_DIR / "webview"
     webview_data.mkdir(parents=True, exist_ok=True)
-    webview.start(http_server=True, debug=bool(os.environ.get("LIGHT_UI_DEBUG")),
+    webview.start(http_server=True, http_port=UI_PORT, debug=bool(os.environ.get("LIGHT_UI_DEBUG")),
                   private_mode=False, storage_path=str(webview_data),
                   icon=str(icon) if icon.is_file() else None)
 
