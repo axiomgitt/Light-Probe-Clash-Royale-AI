@@ -61,7 +61,7 @@ def load_buttercup_checkpoint(checkpoint_path: str | Path, device: str = "cpu") 
 
     path = Path(checkpoint_path)
     sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
-    payload = torch.load(str(path), map_location="cpu", weights_only=False)
+    payload = torch.load(str(path), map_location="cpu", weights_only=True)
     dev = torch.device(device)
     model = from_payload_v3(payload).eval().to(dev)
     tensor = fast_tensorizer(model.spatial.spec)
@@ -243,7 +243,11 @@ class ButtercupSession:
                 self.deck.append({"card": nm, "form": 0})
                 self.forms[nm] = 0
         hand_rt = (getattr(me, "metadata", None) or {}).get("hand_runtime_by_slot") or {}
-        for idx, slot in enumerate(list(getattr(me, "hand", ()) or ())[:4]):
+        # by slot on screen (0 = empty): just after a play, the packed `hand` would be shifted
+        by_slot = (getattr(me, "metadata", None) or {}).get("hand_cards_by_slot")
+        for idx, slot in enumerate(list(by_slot or getattr(me, "hand", ()) or ())[:4]):
+            if not slot:
+                continue
             cid = slot if isinstance(slot, int) else getattr(slot, "card_id", None)
             nm = self._resolve_name(cid)
             fc = (hand_rt.get(str(idx)) or {}).get("form_code", 0)
@@ -506,7 +510,11 @@ class ButtercupSession:
         hand: list[str | None] = [None, None, None, None]
         playable = [bool(x) for x in (obs.action_mask.hand_slots or (False, False, False, False))[:4]]
         hand_rt = (getattr(me, "metadata", None) or {}).get("hand_runtime_by_slot") or {}
-        for idx, slot in enumerate(list(getattr(me, "hand", ()) or ())[:4]):
+        # by slot on screen (0 = empty): just after a play, the packed `hand` would be shifted
+        by_slot = (getattr(me, "metadata", None) or {}).get("hand_cards_by_slot")
+        for idx, slot in enumerate(list(by_slot or getattr(me, "hand", ()) or ())[:4]):
+            if not slot:
+                continue
             cid = slot if isinstance(slot, int) else getattr(slot, "card_id", None)
             nm = self._resolve_name(cid)
             hand[idx] = nm or None

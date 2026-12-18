@@ -32,3 +32,20 @@ LightAI_*.exe
 LightAI.new.exe
 *.zip
 github_update_*/
+
+# Personal data and local files
+.claude/
+recordings/
+overlay/
+*.db
+*.sqlite
+agent/*.flag
+agent/overlay_touch.json
+agent/*.tmp
+*.keystore*
+docs/captures_trails/
+
+# PyInstaller
+build/
+dist/
+*.spec

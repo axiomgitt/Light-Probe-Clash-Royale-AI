@@ -1123,6 +1123,12 @@ class GolemSmashSession:
             return t is None or t.hitpoints <= 0
         return int(down(1, 1)) + 2 * int(down(1, 2)) + 4 * int(down(0, 1)) + 8 * int(down(0, 2))
 
+    @staticmethod
+    def _ability_rows(me: Any) -> list[int | None]:
+        """Unit of each of the two ability rows given to the model."""
+        rows = [getattr(st, "source_entity", None) for st in (getattr(me, "ability_runtime_states", ()) or ())]
+        return [int(src) if src is not None else None for src in rows[:2]]
+
     def _mask(self, obs: Any, me: Any, hand_ids: list, pend_slots: set, elixir: float, tw: dict) -> np.ndarray:
         m = np.zeros(N_ACTIONS, dtype=bool)
         m[0] = True
@@ -1150,8 +1156,11 @@ class GolemSmashSession:
                 cls = 1 if pk in (PLAY_AREA, PLAY_LAUNCHED, PLAY_THROWN) else (3 if pk == PLAY_TUNNEL else 0)
             tiles = self.place_flat[cls, 1, state]          # [576] row-major, row 0 = own back line
             m[1 + k * TILES: 1 + (k + 1) * TILES] = tiles.astype(bool)
-        for k, _src in enumerate(list(getattr(obs.action_mask, "ability_sources", ()) or ())[:2]):
-            m[FIRST_ABILITY + k] = True
+        # ability k of the model is the k-th ability row it was shown, whatever the order of the mask
+        usable = {int(a) for a in getattr(obs.action_mask, "ability_sources", ()) or ()}
+        for k, src in enumerate(self._ability_rows(me)):
+            if src is not None and src in usable:
+                m[FIRST_ABILITY + k] = True
         return m
 
     # ------------------------------------------------------------------ decision
@@ -1276,9 +1285,10 @@ class GolemSmashSession:
         elif act >= FIRST_ABILITY:
             k = act - FIRST_ABILITY
             srcs = list(getattr(obs.action_mask, "ability_sources", ()) or ())
-            if k < len(srcs):
-                actions = [ActionV1(owner=p, kind=ActionKind.ACTIVATE_ABILITY, source_entity=int(srcs[k]),
-                                    metadata={"ability_slot": k + 1})]
+            rows = self._ability_rows(next(pl for pl in obs.players if int(pl.owner) == p))
+            if k < len(rows) and rows[k] in srcs:
+                actions = [ActionV1(owner=p, kind=ActionKind.ACTIVATE_ABILITY, source_entity=rows[k],
+                                    metadata={"ability_slot": srcs.index(rows[k]) + 1})]
         p_wait = float(np.clip(np.exp(flp[0]), 0.0, 1.0))
         self._dump(o, m, act, p_wait)
         slot_p = np.exp(flp[1:5] - flp[1:5].max())

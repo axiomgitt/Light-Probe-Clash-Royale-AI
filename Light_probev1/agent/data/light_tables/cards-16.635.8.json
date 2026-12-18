@@ -1,0 +1,1455 @@
+{
+ "cards": {
+  "26000000": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "Knight_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Knight",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000001": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "Archer_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Archer",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000002": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": "Goblins_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "Goblins",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000003": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "Giant_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Giant",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000004": {
+   "cost": 7,
+   "evo_need": 1,
+   "evolved_row": "Pekka_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Pekka",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000005": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Minions",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000006": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": "Balloon_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "Balloon",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000007": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "Witch_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Witch",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000008": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "Barbarians_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Barbarians",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000009": {
+   "cost": 8,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Golem",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000010": {
+   "cost": 1,
+   "evo_need": 2,
+   "evolved_row": "Skeletons_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Skeletons",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000011": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "Valkyrie_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Valkyrie",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000012": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "SkeletonArmy_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "SkeletonArmy",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000013": {
+   "cost": 2,
+   "evo_need": 2,
+   "evolved_row": "Bomber_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Bomber",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000014": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "Musketeer_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Musketeer",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000015": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "BabyDragon_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "BabyDragon",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000016": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Prince",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000017": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "Wizard_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Wizard",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000018": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": "MiniPekka_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "MiniPekka",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000019": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "SpearGoblins",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000020": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "GiantSkeleton",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000021": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "HogRider",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000022": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "MinionHorde_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "MinionHorde",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000023": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": "IceWizard_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "IceWizard",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000024": {
+   "cost": 6,
+   "evo_need": 1,
+   "evolved_row": "RoyalGiant_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "RoyalGiant",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000025": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "SkeletonWarriors",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000026": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "Princess_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Princess",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000027": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": "DarkPrince_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "DarkPrince",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000028": {
+   "cost": 9,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "ThreeMusketeers",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000029": {
+   "cost": 7,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "LavaHound",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000030": {
+   "cost": 1,
+   "evo_need": 2,
+   "evolved_row": "IceSpirits_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "IceSpirits",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000031": {
+   "cost": 1,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "FireSpirits",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000032": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Miner",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000033": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "ZapMachine",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000034": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": "Bowler_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "Bowler",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000035": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "RageBarbarian_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "RageBarbarian",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000036": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "BattleRam_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "BattleRam",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000037": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "InfernoDragon_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "InfernoDragon",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000038": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": "IceGolemite_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "IceGolemite",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000039": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": "MegaMinion_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "MegaMinion",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000040": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "BlowdartGoblin_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "BlowdartGoblin",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000041": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "GoblinGang",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000042": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": "ElectroWizard_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "ElectroWizard",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000043": {
+   "cost": 6,
+   "evo_need": 1,
+   "evolved_row": "AngryBarbarians_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "AngryBarbarians",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000044": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "Hunter_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Hunter",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000045": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "AxeMan_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "AxeMan",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000046": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Assassin",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000047": {
+   "cost": 7,
+   "evo_need": 1,
+   "evolved_row": "RoyalRecruits_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "RoyalRecruits",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000048": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "DarkWitch",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000049": {
+   "cost": 2,
+   "evo_need": 2,
+   "evolved_row": "Bats_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Bats",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000050": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "Ghost_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Ghost",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000051": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "RamRider",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000052": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "MiniSparkys",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000053": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Rascals",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000054": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "MovingCannon",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000055": {
+   "cost": 7,
+   "evo_need": 1,
+   "evolved_row": "MegaKnight_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "MegaKnight",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000056": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "SkeletonBalloon_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "SkeletonBalloon",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000057": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "DartBarrell",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000058": {
+   "cost": 2,
+   "evo_need": 2,
+   "evolved_row": "Wallbreakers_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Wallbreakers",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000059": {
+   "cost": 5,
+   "evo_need": 2,
+   "evolved_row": "RoyalHogs_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "RoyalHogs",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000060": {
+   "cost": 6,
+   "evo_need": 1,
+   "evolved_row": "GoblinGiant_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "GoblinGiant",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000061": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Fisherman",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000062": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": "EliteArcher_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "EliteArcher",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000063": {
+   "cost": 5,
+   "evo_need": 1,
+   "evolved_row": "ElectroDragon_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "ElectroDragon",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000064": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "Firecracker_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "Firecracker",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000065": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "MightyMiner",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000066": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperWitch",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000067": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "ElixirGolem",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000068": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "BattleHealer",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000069": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SkeletonKing",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000070": {
+   "cost": 8,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperLavaHound",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000071": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperEliteArcher",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000072": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "ArcherQueen",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000073": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperHogRider",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000074": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "GoldenKnight",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000075": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperIceGolemite",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000077": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "Monk",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000078": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperArcher",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000079": {
+   "cost": 7,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "RoyalRecruits_Chess",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000080": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "SkeletonDragons",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000081": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperHogRiderTerry",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000082": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperMiniPekka",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000083": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "WitchMother",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000084": {
+   "cost": 1,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "ElectroSpirit",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000085": {
+   "cost": 7,
+   "evo_need": 1,
+   "evolved_row": "ElectroGiant_EV1",
+   "hero": true,
+   "kind": "troop",
+   "name": "ElectroGiant",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000086": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "PrinceBuff",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000087": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "Phoenix",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000093": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "LittlePrince",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000094": {
+   "cost": 7,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "TriWizards",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000095": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "GoblinDemolisher",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000096": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "GoblinMachine",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000097": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "SuspiciousBush",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "26000098": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SuperKnight",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000099": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "Goblinstein",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000100": {
+   "cost": 7,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "SkeletonWarriors_SpookyChess",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000101": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "troop",
+   "name": "GiantBuffer",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "26000102": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": "Berserker_hero",
+   "hero": true,
+   "kind": "troop",
+   "name": "Berserker",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "26000103": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "BossBandit",
+   "rarity": "Champion",
+   "relative_level": 11
+  },
+  "26000104": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "MergeMaiden_Normal",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000105": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "MergeMaiden_Mounted",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000106": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "Ronin",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "26000107": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "troop",
+   "name": "MinionGiant",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000000": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "Cannon_EV1",
+   "hero": true,
+   "kind": "building",
+   "name": "Cannon",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "27000001": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "building",
+   "name": "GoblinHut",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000002": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "Mortar_EV1",
+   "hero": true,
+   "kind": "building",
+   "name": "Mortar",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "27000003": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "building",
+   "name": "InfernoTower",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000004": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "building",
+   "name": "BombTower",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000005": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "building",
+   "name": "BarbarianHut",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000006": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "Tesla_EV1",
+   "hero": true,
+   "kind": "building",
+   "name": "Tesla",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "27000007": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "building",
+   "name": "Elixir Collector",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000008": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "building",
+   "name": "Xbow",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "27000009": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": "Tombstone_hero",
+   "hero": true,
+   "kind": "building",
+   "name": "Tombstone",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000010": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "FirespiritHut_EV1",
+   "hero": true,
+   "kind": "building",
+   "name": "FirespiritHut",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000011": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "building",
+   "name": "BarbarianLauncher",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "27000012": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "GoblinCage_EV1",
+   "hero": true,
+   "kind": "building",
+   "name": "GoblinCage",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "27000013": {
+   "cost": 4,
+   "evo_need": 2,
+   "evolved_row": "GoblinDrill_EV1",
+   "hero": true,
+   "kind": "building",
+   "name": "GoblinDrill",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "27000014": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "building",
+   "name": "GoblinPartyHut",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "27000017": {
+   "cost": 7,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "building",
+   "name": "GoblinRocketSilo",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "28000000": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Fireball",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "28000001": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Arrows",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "28000002": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Rage",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000003": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Rocket",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "28000004": {
+   "cost": 3,
+   "evo_need": 2,
+   "evolved_row": "GoblinBarrel_EV1",
+   "hero": true,
+   "kind": "spell",
+   "name": "GoblinBarrel",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000005": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Freeze",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000006": {
+   "cost": 1,
+   "evo_need": 2,
+   "evolved_row": "Mirror_EV1",
+   "hero": true,
+   "kind": "spell",
+   "name": "Mirror",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000007": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Lightning",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000008": {
+   "cost": 2,
+   "evo_need": 2,
+   "evolved_row": "Zap_EV1",
+   "hero": true,
+   "kind": "spell",
+   "name": "Zap",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "28000009": {
+   "cost": 4,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Poison",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000010": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Graveyard",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "28000011": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Log",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "28000012": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Tornado",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000013": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Clone",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000014": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Earthquake",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "28000015": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": "BarbLog_hero",
+   "hero": true,
+   "kind": "spell",
+   "name": "BarbLog",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000016": {
+   "cost": 1,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Heal",
+   "rarity": "Rare",
+   "relative_level": 3
+  },
+  "28000017": {
+   "cost": 2,
+   "evo_need": 2,
+   "evolved_row": "Snowball_EV1",
+   "hero": true,
+   "kind": "spell",
+   "name": "Snowball",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "28000018": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "RoyalDelivery",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "28000019": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "spell",
+   "name": "GlobalClone",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000020": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "spell",
+   "name": "GoblinPartyRocket",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "28000021": {
+   "cost": 1,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "spell",
+   "name": "WarmSpell",
+   "rarity": "Common",
+   "relative_level": 1
+  },
+  "28000022": {
+   "cost": 1,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": false,
+   "kind": "spell",
+   "name": "GlobalLightning",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000023": {
+   "cost": 5,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "DarkMagic",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000024": {
+   "cost": 2,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "GoblinCurse",
+   "rarity": "Epic",
+   "relative_level": 6
+  },
+  "28000025": {
+   "cost": 6,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "MergeMaiden",
+   "rarity": "Legendary",
+   "relative_level": 9
+  },
+  "28000026": {
+   "cost": 3,
+   "evo_need": 0,
+   "evolved_row": null,
+   "hero": true,
+   "kind": "spell",
+   "name": "Vines",
+   "rarity": "Epic",
+   "relative_level": 6
+  }
+ },
+ "version": "16.635.8"
+}

@@ -20,12 +20,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BOARD_FILE = HERE / "overlay_board.json"
 FLAG_FILE = HERE / "overlay.flag"
+TOUCH_FILE = HERE / "overlay_touch.json"
+TRAILS_FLAG_FILE = HERE / "overlay_trails.flag"
 PROFILES = HERE / "geometry_profiles.json"
 
 KEY = "#ff00fe"          # transparent colour key
 ENEMY = "#ff4040"
 MINE = "#3d8bff"
 STALE_S = 2.0            # no fresh board for this long -> draw nothing
+TRAIL_LIFE_S = 1.4       # duree courte et propre d'un trait a l'ecran
 REFRESH_MS = 33          # ~30 images/s : les cadres avancent entre deux lectures
 MAX_AHEAD_TICKS = 10     # on ne predit pas plus de 0,5 s en avant
 MAX_SPEED = 150.0        # unites/tick ; au-dela = apparition ou teleportation, pas un deplacement
@@ -104,6 +107,8 @@ class Overlay:
         self.last_view_check = 0.0
         self.board_mtime = 0.0
         self.board = None
+        self.touch_mtime = 0.0
+        self.touch_gestures: list[dict] = []
         self.last_tick = None
         self.track: dict[int, tuple[int, float, float]] = {}   # id -> (tick, x, y) de la lecture precedente
         self.vel: dict[int, tuple[float, float]] = {}          # id -> vitesse lissee (unites/tick)
@@ -187,9 +192,113 @@ class Overlay:
         ahead = min(MAX_AHEAD_TICKS, max(0.0, (time.time() - float(board.get("t", 0))) / tick_s))
         return x + v[0] * ahead, y + v[1] * ahead
 
+    def read_touches(self) -> list[dict]:
+        try:
+            m = TOUCH_FILE.stat().st_mtime
+        except OSError:
+            return []
+        if m != self.touch_mtime:
+            try:
+                data = json.loads(TOUCH_FILE.read_text("utf-8"))
+                self.touch_gestures = list(data.get("gestures") or ())
+                self.touch_mtime = m
+            except Exception:
+                pass
+        now = time.time()
+        return [g for g in self.touch_gestures if now - float(g.get("t", 0)) <= TRAIL_LIFE_S]
+
+    @staticmethod
+    def _fade_hex(rgb_bright: tuple[int, int, int], rgb_dim: tuple[int, int, int], alpha: float) -> str:
+        a = max(0.0, min(1.0, alpha))
+        r = int(round(rgb_dim[0] + (rgb_bright[0] - rgb_dim[0]) * a))
+        g = int(round(rgb_dim[1] + (rgb_bright[1] - rgb_dim[1]) * a))
+        b = int(round(rgb_dim[2] + (rgb_bright[2] - rgb_dim[2]) * a))
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def _draw_trails(self) -> None:
+        gestures = self.read_touches()
+        if not gestures or not self.view:
+            return
+        c = self.canvas
+        _, _, vw, vh = self.view
+        now = time.time()
+        for g in gestures:
+            mode = str(g.get("mode") or "")
+            if "hover" in mode:
+                continue  # garde l'ecran propre : uniquement les vraies poses
+            age = max(0.0, now - float(g.get("t", now)))
+            alpha = max(0.0, 1.0 - age / TRAIL_LIFE_S)
+            if alpha <= 0.05:
+                continue
+            gw = max(1.0, float(g.get("w") or self.geo["width"]))
+            gh = max(1.0, float(g.get("h") or self.geo["height"]))
+            sx_k, sy_k = vw / gw, vh / gh
+            is_drag = "drag" in mode or mode == "swipe"
+
+            # Style minimaliste Light AI : cyan (#3FE0FF) pour drag, bleu-violet (#7B5CFF) pour tap
+            col = self._fade_hex((63, 224, 255) if is_drag else (123, 92, 255), (25, 45, 75), alpha)
+            dot_col = self._fade_hex((255, 255, 255), (100, 140, 180), alpha)
+
+            pts = g.get("points") or []
+            screen_pts = [
+                (float(p[0]) * sx_k, float(p[1]) * sy_k, int(p[2]) if len(p) > 2 else 140)
+                for p in pts
+            ]
+
+            curve_pts: list[tuple[float, float, float]] = []
+            if is_drag and len(screen_pts) >= 3:
+                # Utilise les vrais points + pressions du drag_stroke
+                for x, y, prs in screen_pts:
+                    curve_pts.append((x, y, max(0.1, min(1.0, prs / 255.0))))
+            else:
+                card = g.get("card")
+                arena = g.get("arena")
+                if screen_pts:
+                    x0, y0, p0 = screen_pts[0]
+                    x1, y1, p1 = screen_pts[-1]
+                elif card and arena:
+                    x0, y0, p0 = float(card[0]) * sx_k, float(card[1]) * sy_k, 140
+                    x1, y1, p1 = float(arena[0]) * sx_k, float(arena[1]) * sy_k, 140
+                else:
+                    continue
+                dx, dy = x1 - x0, y1 - y0
+                dist = (dx * dx + dy * dy) ** 0.5
+                if dist > 4.0:
+                    nx, ny = -dy / dist, dx / dist
+                    bow = min(36.0, dist * 0.11)
+                    mx, my = (x0 + x1) * 0.5 + nx * bow, (y0 + y1) * 0.5 + ny * bow
+                    peak = max(0.45, min(1.0, max(p0, p1) / 220.0))
+                    steps = 14
+                    for i in range(steps + 1):
+                        u = i / steps
+                        bx = (1.0 - u) ** 2 * x0 + 2.0 * (1.0 - u) * u * mx + u * u * x1
+                        by = (1.0 - u) ** 2 * y0 + 2.0 * (1.0 - u) * u * my + u * u * y1
+                        # Courbe de pression fine -> epaisse au milieu -> fine a l'arrivee
+                        prs_norm = peak * (0.25 + 0.75 * (4.0 * u * (1.0 - u)))
+                        curve_pts.append((bx, by, prs_norm))
+                else:
+                    curve_pts = [(x0, y0, 0.5), (x1, y1, 0.5)]
+
+            # Dessine segment par segment avec epaisseur proportionnelle a la pression
+            for i in range(len(curve_pts) - 1):
+                ax, ay, pa = curve_pts[i]
+                bx, by, pb = curve_pts[i + 1]
+                p_mid = 0.5 * (pa + pb)
+                # Epaisseur fluide : ~1.2 px faible pression -> ~5.5 px forte pression
+                w_seg = max(1.2, (1.0 + 4.8 * p_mid) * (0.45 + 0.55 * alpha))
+                c.create_line(ax, ay, bx, by, fill=col, width=w_seg, capstyle=tk.ROUND)
+
+            # Petit point depart + anneau fin sur la case cible
+            sx, sy, _ = curve_pts[0]
+            ex, ey, _ = curve_pts[-1]
+            c.create_oval(sx - 2.5, sy - 2.5, sx + 2.5, sy + 2.5, fill=col, outline="")
+            r = 5.5 + 3.0 * alpha
+            c.create_oval(ex - r, ey - r, ex + r, ey + r, outline=col, width=1.8)
+            c.create_oval(ex - 2.0, ey - 2.0, ex + 2.0, ey + 2.0, fill=dot_col, outline="")
+
     def tick(self) -> None:
         try:
-            if not FLAG_FILE.exists():   # switched off in the app
+            if not FLAG_FILE.exists() and not TRAILS_FLAG_FILE.exists():   # switched off in the app
                 self.root.destroy()
                 return
             now = time.monotonic()
@@ -202,6 +311,7 @@ class Overlay:
                         x, y, w, h = view
                         self.root.geometry(f"{w}x{h}+{x}+{y}")
                         self.root.deiconify()
+                        self.root.attributes("-topmost", True)
                     else:
                         self.root.withdraw()
             self.draw()
@@ -214,39 +324,49 @@ class Overlay:
         c.delete("all")
         if not self.view:
             return
-        board = self.read_board()
-        if not board:
-            return
-        owner = int(board.get("owner", 0))
-        vw = self.view[2]
-        scale = vw / 450.0
-        half = max(7, int(14 * scale))
-        font = ("Segoe UI", max(7, int(8 * scale)), "bold")
-        for u in board.get("units", ()):
-            try:
-                px, py = self.predicted(u, board)
-                sx, sy = self.to_screen(px, py, owner)
-            except Exception:
-                continue
-            col = ENEMY if u.get("enemy") else MINE
-            c.create_rectangle(sx - half, sy - half, sx + half, sy + half, outline=col, width=2)
-            raw_name = u.get("name")
-            if raw_name and str(raw_name).lower() not in ("troop", "building", "unit", "?"):
-                tid = c.create_text(sx, sy - half - 2, text=pretty(raw_name), fill="white", font=font, anchor="s")
-                x0, y0, x1, y1 = c.bbox(tid)
-                bg = c.create_rectangle(x0 - 3, y0 - 1, x1 + 3, y1 + 1, fill="#141414", outline=col)
-                c.tag_lower(bg, tid)
-            hp, mhp = u.get("hp"), u.get("mhp")
-            if hp is not None and mhp:
-                frac = max(0.0, min(1.0, float(hp) / float(mhp)))
-                c.create_rectangle(sx - half, sy + half + 2, sx - half + 2 * half * frac, sy + half + 5,
-                                   fill=col, outline="")
+        if FLAG_FILE.exists():
+            board = self.read_board()
+            if board:
+                owner = int(board.get("owner", 0))
+                vw = self.view[2]
+                scale = vw / 450.0
+                half = max(7, int(14 * scale))
+                font = ("Segoe UI", max(7, int(8 * scale)), "bold")
+                for u in board.get("units", ()):
+                    try:
+                        px, py = self.predicted(u, board)
+                        sx, sy = self.to_screen(px, py, owner)
+                    except Exception:
+                        continue
+                    col = ENEMY if u.get("enemy") else MINE
+                    c.create_rectangle(sx - half, sy - half, sx + half, sy + half, outline=col, width=2)
+                    raw_name = u.get("name")
+                    if raw_name and str(raw_name).lower() not in ("troop", "building", "unit", "?"):
+                        tid = c.create_text(sx, sy - half - 2, text=pretty(raw_name), fill="white", font=font, anchor="s")
+                        x0, y0, x1, y1 = c.bbox(tid)
+                        bg = c.create_rectangle(x0 - 3, y0 - 1, x1 + 3, y1 + 1, fill="#141414", outline=col)
+                        c.tag_lower(bg, tid)
+                    hp, mhp = u.get("hp"), u.get("mhp")
+                    if hp is not None and mhp:
+                        frac = max(0.0, min(1.0, float(hp) / float(mhp)))
+                        c.create_rectangle(sx - half, sy + half + 2, sx - half + 2 * half * frac, sy + half + 5,
+                                           fill=col, outline="")
+        if TRAILS_FLAG_FILE.exists():
+            self._draw_trails()
 
 
 def main() -> int:
-    if not FLAG_FILE.exists():
+    # Verrou Windows anti-doublon : une seule instance d'overlay a la fois.
+    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ZilchAI_BoardOverlay_SingleInstance")
+    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        return 0
+    if not FLAG_FILE.exists() and not TRAILS_FLAG_FILE.exists():
         FLAG_FILE.write_text("on", "utf-8")
-    Overlay().root.mainloop()
+    try:
+        Overlay().root.mainloop()
+    finally:
+        if _mutex:
+            ctypes.windll.kernel32.CloseHandle(_mutex)
     return 0
 
 

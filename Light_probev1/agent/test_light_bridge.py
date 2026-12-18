@@ -383,6 +383,57 @@ class TestLightBridge(unittest.TestCase):
         self.assertEqual((rec["mode"], len(shell)), ("tap", 1))
         self.assertTrue(shell[0].startswith(f"input tap {cx} {cy} "))
 
+    def test_human_touch_and_unit_tables(self) -> None:
+        import human_touch
+        import unit_tables
+
+        g900 = sb.Geometry.from_profile(sb.DEFAULT_GEOMETRY_PROFILES, "900x2000")
+        touch = sb.Touch("adb", "serial", g900, dry_run=True)
+        touch.dry_run, touch._touch_dev = False, ("/dev/input/event4", 1800, 4000)
+        sent = []
+
+        class FastHuman(sb.FastTap):
+            def __init__(self):
+                self._proc = None
+                self.version = 6
+                self.human_ready = True
+            def send(self, command):
+                sent.append(command)
+                return True
+
+        touch._fast = FastHuman()
+        rec = touch.play(0, 1, 8, 12, use_swipe=False)
+        self.assertEqual(rec["mode"], "fast_tap_human")
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("stroke "))
+        self.assertIn(" | ", sent[0])
+
+        # Verifie budget 40ms (ZilchAI), overshoot sur drag, hover et bornes
+        finger = human_touch.HumanFinger(900, 2000, seed=42)
+        p_strokes = finger.play((280, 1825), (450, 900), (120.0, 130.0), (46.0, 40.0))
+        self.assertGreaterEqual(human_touch.duration_ms(p_strokes), 36)
+        self.assertLessEqual(human_touch.duration_ms(p_strokes), 48)
+        path = finger.drag_path((280, 1825), (450, 900), 160.0, overshoot_prob=1.0)
+        self.assertGreaterEqual(len(path), 4)
+        self.assertEqual((path[-1][1], path[-1][2]), (450, 900))
+        d_strokes = finger.drag_stroke((280, 1825), (450, 900), (120.0, 130.0), (46.0, 40.0), 160.0)
+        self.assertEqual(len(d_strokes), 1)
+        self.assertGreaterEqual(len(d_strokes[0]), 5)
+        self.assertTrue(all(16 <= pt[3] <= 248 for pt in d_strokes[0]))
+        h_strokes = finger.hover((280, 1825), (120.0, 130.0))
+        self.assertEqual(len(h_strokes), 1)
+
+        # Verifie les tables de decodage recuperees
+        tags = unit_tables.decode_tags((1 << 3) | (1 << 5) | (1 << 20))
+        self.assertEqual(len(tags), 3)
+        self.assertEqual(unit_tables.state_name(4), "deploying")
+        self.assertEqual(unit_tables.state_name(6), "underground")
+        self.assertEqual(unit_tables.card_rarity(26000000), "Common")
+        self.assertTrue(unit_tables.card_info(26000000))
+        enriched = unit_tables.enrich_object({"stateRaw": 4, "tags": (1 << 3)})
+        self.assertEqual(enriched["stateName"], "deploying")
+        self.assertEqual(len(enriched["tagNames"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

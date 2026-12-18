@@ -96,8 +96,8 @@ static int32_t card_cost_of(uintptr_t slot) {
   if (src != 0) cost = r_s32(src + 0x148) + 1;
   return (cost >= 0 && cost <= 15) ? cost : -1;
 }''')
-rep("    struct Player *p = &players[owner];\n    int32_t progress[MAX_DECK];\n    int32_t prog_n = read_evo_progress(p, progress, MAX_DECK);\n    bput(b, \"%s{\\\"owner\\\":%d,\\\"accountId\\\"",
-    "    struct Player *p = &players[owner];\n    g_cur_player = p->player;\n    int32_t progress[MAX_DECK];\n    int32_t prog_n = read_evo_progress(p, progress, MAX_DECK);\n    bput(b, \"%s{\\\"owner\\\":%d,\\\"accountId\\\"")
+rep("    struct Player *p = &players[owner];\n    int32_t progress[MAX_DECK];\n    int32_t prog_n = read_evo_progress(p, owner == local, progress, MAX_DECK);\n    bput(b, \"%s{\\\"owner\\\":%d,\\\"accountId\\\"",
+    "    struct Player *p = &players[owner];\n    g_cur_player = p->player;\n    int32_t progress[MAX_DECK];\n    int32_t prog_n = read_evo_progress(p, owner == local, progress, MAX_DECK);\n    bput(b, \"%s{\\\"owner\\\":%d,\\\"accountId\\\"")
 
 # Miroir : commandCardId = carte copiee (comme la sonde Null's)
 rep('             emitted ? "," : "", i, index, card, card, packed, cost);',
@@ -105,10 +105,7 @@ rep('             emitted ? "," : "", i, index, card, card, packed, cost);',
 rep('             emitted ? "," : "", i, card, card, packed, cost);',
     '             emitted ? "," : "", i, card, mirror_source(slot) ? r_s32(mirror_source(slot) + 0x40) : card, packed, cost);')
 # progression des evolutions : vecteur int32 en owner+0x2e8 (data, cap +0x2f0, count +0x2f4), source NR16.635
-rep("if (p == NULL || p->player == 0 || !readable(p->player + 0x350, 0x10)) return -1;",
-    "if (p == NULL || p->player == 0 || !readable(p->player + 0x2e8, 0x10)) return -1;")
-rep("uintptr_t data = r64(p->player + 0x350);\n  int32_t count = r_s32(p->player + 0x35c);",
-    "uintptr_t data = r64(p->player + 0x2e8);\n  int32_t count = r_s32(p->player + 0x2f4);")
+rep("const uintptr_t off = own ? 0x340 : 0x350;", "const uintptr_t off = 0x2e8;")
 # forme d'evolution : global id du candidat +0x40 (CR +0x44) ; cycles +0x2bc et metadonnees +0x2e0 identiques
 rep("      int32_t gid = r_s32(cand + 0x44);", "      int32_t gid = r_s32(cand + 0x40);")
 

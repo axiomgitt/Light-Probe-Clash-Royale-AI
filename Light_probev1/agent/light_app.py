@@ -53,6 +53,7 @@ def _crash_write(text: str) -> None:
 
 
 import light_launcher as L  # noqa: E402
+import model_catalog as MC  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +83,10 @@ if FROZEN:
     L.BRIDGE_SCRIPT = AGENT_DIR / "light_bridge.py"
     L.PREFS_PATH = AGENT_DIR / "launcher_prefs.json"
     venv_py = L.SONDE_DIR / ".venv" / "Scripts" / "python.exe"
-    L.PYTHON_EXE = venv_py if venv_py.exists() else Path(shutil.which("python") or "python")
+    if not venv_py.exists():
+        # LIGHT_PYTHON : pour reutiliser un Python deja installe ailleurs (developpement)
+        venv_py = Path(os.environ.get("LIGHT_PYTHON") or venv_py)
+    L.PYTHON_EXE = venv_py
     L.FIRSTLIGHT_ROOT = str(L.SONDE_DIR)
     L.ADB_EXE = L.SONDE_DIR / "outils" / "adb" / "adb.exe"
     L.NULLS_PROBE_PATH = L.SONDE_DIR / "probe" / "out" / "libcrprobe.so"
@@ -129,15 +133,18 @@ def _deck_cards(ids, forms) -> list[dict]:
     return out
 
 
-def _my_crowns(raw, owner):
+def _my_crowns(raw, owner, d=None):
     """result.json "crowns" = [crowns[owner], crowns[1-owner]] with the game's crowns array seen from the
     local player (index 0 = mine). So owner 0 stores [mine, theirs] and owner 1 stores [theirs, mine]
-    (checked against "won" on 163 results). Returns [mine, theirs]."""
+    (checked against "won" on 163 results). Returns [mine, theirs].
+    Newer results say "mine_first", and Rootless ones always were."""
     try:
         a, b = int(raw[0]), int(raw[1])
     except (TypeError, ValueError, IndexError):
         return None
-    return [b, a] if owner == 1 else [a, b]
+    d = d or {}
+    mine_first = d.get("crowns_order") == "mine_first" or str(d.get("attestation_digest") or "").startswith("rootless:")
+    return [b, a] if owner == 1 and not mine_first else [a, b]
 
 
 _MODE_NAMES = {"ladder": "Trophy Road", "pathoflegend": "Path of Legends", "ranked": "Path of Legends",
@@ -343,8 +350,10 @@ class _DeckBridge:
 WORLD_KEYS = {"cr": L.GAME_CR, "nr": L.GAME_NULLS}
 KEY_OF = {v: k for k, v in WORLD_KEYS.items()}
 WORLD_MAP_PATH = lambda: L.RUNS_DIR / "worlds.json"  # noqa: E731
-BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET, L.BRIDGE_HOG26)
+BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
+
+VERSION = "1.4.0"
 
 DEFAULT_CFG = {
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
@@ -352,7 +361,8 @@ DEFAULT_CFG = {
     "attest": True, "prep": True, "rich": True, "safe": True,
     "dev": "auto", "mode": "Hybrid", "auto": True, "matches": 10,
     "stop3": False, "top": False, "sound": True,
-    "overlay": False, "compact": False,
+    "overlay": False, "overlay_trails": False, "compact": False,
+    "human": True, "human_drag": False, "rootless": True,
 }
 FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 640), (380, 680), (400, 760)
 
@@ -470,6 +480,34 @@ def _open_pt_dialog(initial_dir: Path) -> str | None:
     return None
 
 
+def _free_model_path(src: Path, dst: Path) -> Path:
+    """Where to copy `src`: `dst`, or "name (2).pt" when another model has that name. The same file is reused."""
+    import filecmp
+    base, n = dst, 2
+    while dst.exists() and dst.resolve() != src.resolve() and not filecmp.cmp(src, dst, shallow=False):
+        dst, n = base.with_name(f"{base.stem} ({n}){base.suffix}"), n + 1
+    return dst
+
+
+def _child_env() -> dict:
+    """Environment for the Python programs: LightAI.exe's own Tcl/Tk folders would break their windows."""
+    return {k: v for k, v in os.environ.items() if k.upper() not in ("TCL_LIBRARY", "TK_LIBRARY")}
+
+
+def _recycle(path: Path) -> None:
+    """Send a file to the Windows Recycle Bin (undoable), never a hard delete."""
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(wFunc=FO_DELETE, pFrom=str(Path(path).resolve()) + "\0",
+                         fFlags=FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI)
+    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if rc != 0 or op.fAnyOperationsAborted or Path(path).exists():
+        raise OSError(f"could not move {Path(path).name} to the Recycle Bin (code {rc})")
+
+
 def _safe(default=None):
     """Every call from the page goes through this: an error is logged, never fatal."""
     def deco(fn):
@@ -520,7 +558,7 @@ class Api:
         self._adb_serial_var = _Var(lambda: str(self._cfg["adb"]))
         self._probe_port_var = _Var(lambda: int(self._cfg["port"]))
         self._verify_attest_var = _Var(lambda: bool(self._cfg["attest"]))
-        self._prepare_on_start_var = _Var(lambda: bool(self._cfg["prep"]))
+        self._prepare_on_start_var = _Var(lambda: bool(self._cfg["prep"] or self._prepare_now))
         self._game_target_var = _Var(lambda: WORLD_KEYS[self._cfg["world"]])
         self._nulls_probe_var = _Var(lambda: str(L.NULLS_PROBE_PATH))
 
@@ -532,7 +570,8 @@ class Api:
         self._ai_proc: subprocess.Popen | None = None
         self._overlay_proc: subprocess.Popen | None = None
         self._starting = False
-        self._busy_probe = False
+        self._cancel_start = False            # STOP pressed while the session is still being prepared
+        self._busy_probe = self._prepare_now = False
         self._session_t0: float | None = None
         self._session_world = "cr"
         self._runs_before: set[str] = set()
@@ -542,16 +581,22 @@ class Api:
         self._ui_errors: set[str] = set()
         self._in_match = False                # the bridge found a match (before its first decision)
         self._stop_after = False
+        self._run_games = 0                   # matches finished or interrupted since PLAY
+        self._session_no = 0                  # one number per PLAY: an ending session never touches the next one
         self._run_losses = 0                  # losses in a row since PLAY (the 3-loss brake counts only these)
         self._neural = {"active": False, "act": 0.0, "chosen": None, "elixir": 0.0,
                         "slots": [{"card": f"Slot {i + 1}", "prob": 0.0, "playable": False} for i in range(4)]}
         self._status = {"ai": False, "adb": False, "probe": False}
         self._status_seq = 0
 
+        MC.clean_partial(L.MODELE_DIR)  # half-downloaded files from a run that was closed mid-download
         self._scan_models()
         self._log("Light AI ready. Pick a world on the left, a model, then click PLAY (F5).", "ok")
+        if not self._all_models:  # first start: get the default model without any setup
+            self._log(f"No model yet: installing the default model ({MC.entry(MC.DEFAULT_ID)['label']}) automatically.", "system")
+            self.download_model(MC.DEFAULT_ID)
         threading.Thread(target=self._status_loop, daemon=True).start()
-        self._set_overlay(bool(self._cfg.get("overlay")))
+        self._set_overlay(bool(self._cfg.get("overlay")), bool(self._cfg.get("overlay_trails")))
 
     # ------------------------------------------------------------------ prefs
     def _load_prefs(self) -> None:
@@ -611,9 +656,11 @@ class Api:
                     with open(p, "rb") as fh:
                         for chunk in iter(lambda: fh.read(1 << 20), b""):
                             h.update(chunk)
-                    cache[key] = (h.hexdigest(), L.detect_checkpoint_bridge(p))
-                sha, bridge = cache[key]
-                models.append({"name": p.name, "path": p, "mb": st.st_size / 1048576, "bridge": bridge, "sha256": sha})
+                    br = L.detect_checkpoint_bridge(p)
+                    cache[key] = (h.hexdigest(), br, L.checkpoint_problem(p, br))
+                sha, bridge, problem = cache[key]
+                models.append({"name": p.name, "path": p, "mb": st.st_size / 1048576, "bridge": bridge, "sha256": sha,
+                               "problem": problem})
             except Exception:
                 continue
         self._all_models = models
@@ -628,7 +675,8 @@ class Api:
     def _pick_model(self, name: str | None) -> None:
         pool = self._filtered_models()
         sel = next((m for m in pool if m["name"] == name), None)
-        sel = sel or next((m for m in pool if m["name"] == "v7_upd_300.pt"), None) or (pool[0] if pool else None)
+        # Sans choix enregistre : le premier modele qui peut vraiment se charger.
+        sel = sel or next((m for m in pool if not m["problem"]), None) or (pool[0] if pool else None)
         self._selected = sel
 
     def _model_row(self, m: dict) -> dict:
@@ -636,6 +684,8 @@ class Api:
         deck, _ = L.expected_deck_for_model(m["name"], m["bridge"])
         st = self._model_stats.get(m["name"])
         rec = f"{st['wins']}W {st['losses']}L" if st and st["games"] else "—"
+        if m["problem"]:
+            deck = f"⚠ {m['problem']}"
         return {"name": m["name"], "bridge": m["bridge"], "tag": tag, "cls": cls, "deck": deck,
                 "mb": round(m["mb"], 1), "record": rec}
 
@@ -643,6 +693,8 @@ class Api:
         info = self._selected
         if info is None:
             return {"text": "Select a model to see its trained deck", "kind": "mut"}
+        if info["problem"]:
+            return {"text": f"⚠ {info['name']}: {info['problem']}", "kind": "bad"}
         prof = self._cfg["deck"]
         if prof == L.DECK_GRAVEYARD:
             arch, req = "Graveyard", {L.GRAVEYARD_CID}
@@ -657,14 +709,65 @@ class Api:
         return {"text": f"✓ Trained deck: {arch}", "kind": "acc"}
 
     # ------------------------------------------------------------------ status
+    def _rootless_on(self) -> bool:
+        return self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True))
+
+    def _python_ready(self) -> bool:
+        if Path(L.PYTHON_EXE).is_file():
+            return True
+        self._log("Light AI is not installed yet: run install.bat in the Light AI folder, then try again.", "err")
+        return False
+
+    def _rootless_check(self) -> bool:
+        """Lecture + toucher verifies pour de vrai (agent/rootless/selftest.py), sans aucun toucher envoye."""
+        if not self._python_ready():
+            return False
+        env = {**os.environ, "PYTHONPATH": L.FIRSTLIGHT_ROOT, "PYTHONIOENCODING": "utf-8"}
+        try:
+            r = subprocess.run([str(L.PYTHON_EXE), str(L.AGENT_DIR / "rootless" / "selftest.py"),
+                                "--serial", str(self._cfg["adb"])], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=90, env=env, cwd=str(L.AGENT_DIR), creationflags=L.CREATE_NO_WINDOW)
+            line = next(x for x in r.stdout.splitlines() if x.startswith("SELFTEST = "))
+            res = json.loads(line.split("=", 1)[1])
+        except subprocess.TimeoutExpired:
+            self._log("Rootless check: MuMu did not answer in 90 s.", "err")
+            return False
+        except StopIteration:
+            detail = (r.stderr or r.stdout or "no output").strip().splitlines()
+            self._log(f"Rootless check failed: {detail[-1][:300] if detail else 'no output'}. Run install.bat again.", "err")
+            return False
+        ok = bool(res.get("reader") and res.get("touch"))
+        if ok:
+            self._log(f"Rootless ready · game {res.get('game')} · MuMu instance {res.get('instance') or 0} · "
+                      f"screen {res.get('screen')}", "ok")
+        if res.get("message"):
+            self._log(res["message"], "warn" if ok else "err")
+        return ok
+
+    def _rootless_mumu_ready(self) -> bool:
+        try:
+            r = subprocess.run(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, errors="replace", timeout=5, creationflags=L.CREATE_NO_WINDOW,
+            )
+            low = (r.stdout or "").lower()
+            # Android 12 : MuMuVMMHeadless ; Android 15 : MuMuNxHeadless ou MuMuNxDevice
+            return any(f'"{name}"' in low for name in ("mumuvmmheadless.exe", "mumunxheadless.exe", "mumunxdevice.exe"))
+        except Exception:
+            return False
+
     def _status_loop(self) -> None:
         while True:
             try:
-                serial = str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL
-                target = WORLD_KEYS[self._cfg["world"]]
-                adb_ok = L.adb_connected(serial)
-                pr_ok = L.probe_attest_ok(port=int(self._cfg["port"]), timeout=1.0, target_game=target)[0] if adb_ok else False
-                self._status = {"ai": self._selected is not None, "adb": adb_ok, "probe": pr_ok}
+                if self._rootless_on():
+                    mumu_ok = self._rootless_mumu_ready()
+                    self._status = {"ai": self._selected is not None, "adb": mumu_ok, "probe": mumu_ok}
+                else:
+                    serial = str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL
+                    target = WORLD_KEYS[self._cfg["world"]]
+                    adb_ok = L.adb_connected(serial)
+                    pr_ok = L.probe_attest_ok(port=int(self._cfg["port"]), timeout=1.0, target_game=target)[0] if adb_ok else False
+                    self._status = {"ai": self._selected is not None, "adb": adb_ok, "probe": pr_ok}
             except Exception:
                 pass
             for _ in range(40):
@@ -706,7 +809,7 @@ class Api:
         snap["models"] = [self._model_row(m) for m in self._all_models]
         snap["bridges"] = list(BRIDGES)
         snap["decks"] = list(DECKS)
-        snap["version"] = "1.0"
+        snap["version"] = VERSION
         return snap
 
     @_safe(dict)
@@ -731,7 +834,7 @@ class Api:
             "world": self._cfg["world"],
             "elapsed": int(time.monotonic() - self._session_t0) if (running and self._session_t0) else 0,
             "status": self._status,
-            "session": {"wins": self._wins, "losses": self._losses, "games": total, "plays": self._plays,
+            "session": {"wins": self._wins, "losses": self._losses, "games": total, "run": self._run_games, "plays": self._plays,
                         "streak": self._streak, "best": self._best, "crowns": self._crowns},
             "live": self._live,
             "in_match": self._in_match,
@@ -803,10 +906,13 @@ class Api:
                 self._world_models[WORLD_KEYS[self._cfg["world"]]] = self._selected["name"]
         if key == "top":
             _set_topmost(bool(value))
-        if key == "overlay":
-            self._set_overlay(bool(value))
-        if key in ("adb", "port"):
+        if key in ("overlay", "overlay_trails"):
+            self._set_overlay(bool(self._cfg.get("overlay")), bool(self._cfg.get("overlay_trails")))
+        if key in ("adb", "port", "rootless"):
             self._status_seq = 1
+        if key == "rootless":
+            mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
+            self._log(f"Reader mode → {mode_lbl}", "ok")
         self._save_prefs()
         return {"ok": True, "value": value}
 
@@ -836,11 +942,18 @@ class Api:
         src = Path(res)
         if not src.is_file():
             return {"ok": False}
-        dst = L.MODELE_DIR / src.name
         try:
+            bridge = L.detect_checkpoint_bridge(src)
+            problem = L.checkpoint_problem(src, bridge) if src.suffix.lower() in (".pt", ".onnx") else "not a .pt or .onnx file"
+            if problem:
+                self._log(f"{src.name} was not imported: {problem}.", "err")
+                return {"ok": False}
             L.MODELE_DIR.mkdir(parents=True, exist_ok=True)
-            if dst.resolve() != src.resolve():
+            dst = _free_model_path(src, L.MODELE_DIR / src.name)
+            if not dst.exists():
                 shutil.copy2(src, dst)
+            if dst.name != src.name:
+                self._log(f"A different model is already named {src.name}: imported as {dst.name}, nothing was replaced.", "warn")
             self._scan_models()
             self.select_model(dst.name)
             self._log(f"Model imported: {dst.name} (bridge: {L.detect_checkpoint_bridge(dst)})", "ok")
@@ -848,6 +961,108 @@ class Api:
         except Exception as err:
             self._log(f"Unable to import model: {err}", "err")
             return {"ok": False}
+
+    # ------------------------------------------------------------------ model download
+    @_safe(list)
+    def model_catalog(self) -> list[dict]:
+        """Downloadable models, each marked installed when a file with its SHA-256 is in modele/."""
+        self._scan_models()
+        have = {m["sha256"]: m["name"] for m in self._all_models if m.get("sha256")}
+        errs = getattr(self, "_dl_err", {})
+        return [{"id": e["id"], "label": e["label"], "tag": e["bridge_tag"], "deck": e["deck"],
+                 "source": ("GitHub" if e.get("release") else "Hugging Face") + f" ({e['repo']})",
+                 "mb": round(e["size"] / 1048576, 1), "installed": have.get(e["sha256"]),
+                 "in_use": bool(self._selected and have.get(e["sha256"]) == self._selected["name"]),
+                 "error": errs.get(e["id"])} for e in MC.CATALOG]
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def download_model(self, entry_id: str) -> dict:
+        e = MC.entry(entry_id)
+        if e is None:
+            return {"ok": False, "error": "unknown model"}
+        cur = getattr(self, "_dl", None)
+        if cur and cur.get("state") == "running":
+            return {"ok": False, "error": f"{cur['label']} is still downloading"}
+        self._scan_models()
+        have = next((m for m in self._all_models if m.get("sha256") == e["sha256"]), None)
+        if have:
+            self.select_model(have["name"])
+            return {"ok": True, "already": have["name"]}
+        self._dl_err = getattr(self, "_dl_err", {})
+        self._dl_err.pop(e["id"], None)
+        cancel = threading.Event()
+        st = {"id": e["id"], "label": e["label"], "state": "running", "got": 0, "total": e["size"],
+              "error": None, "name": None, "seq": 0}
+        self._dl, self._dl_cancel = st, cancel
+        self._log(f"Installing {e['label']} ({e['size'] / 1048576:.0f} MB) from {e['page']}…", "system")
+
+        def prog(got: int, total: int) -> None:
+            st["got"], st["total"] = got, total
+
+        def tag_of(p: Path) -> str:
+            return L.bridge_meta(L.detect_checkpoint_bridge(p))[0]
+
+        def run() -> None:
+            try:
+                dst = MC.download(e, L.MODELE_DIR, tag_of, prog, cancel)
+                self._scan_models()
+                self.select_model(dst.name)
+                st.update(state="done", name=dst.name)
+                self._log(f"Model installed: {e['label']} ({dst.name}, bridge {e['bridge_tag']})", "ok")
+            except MC.Cancelled:
+                st.update(state="cancelled")
+                self._log(f"Download cancelled: {e['label']}", "warn")
+            except MC.DownloadError as err:
+                st.update(state="error", error=str(err))
+                self._dl_err[e["id"]] = str(err)
+                self._log(f"Install failed: {e['label']}: {err}", "err")
+            except Exception as err:
+                _crash_write(f"download_model failed:\n{traceback.format_exc()}")
+                st.update(state="error", error=f"unexpected error: {err}")
+                self._dl_err[e["id"]] = st["error"]
+                self._log(f"Install failed: {e['label']}: unexpected error: {err}", "err")
+            st["seq"] += 1
+        threading.Thread(target=run, daemon=True, name="model-download").start()
+        return {"ok": True}
+
+    @_safe(lambda: {"state": "idle"})
+    def download_status(self) -> dict:
+        """Progress of the current install; a finished one (done / error / cancelled) is reported once."""
+        st = getattr(self, "_dl", None)
+        if not st:
+            return {"state": "idle"}
+        out = dict(st)
+        if st["state"] != "running":
+            self._dl = None
+        return out
+
+    @_safe(lambda: {"ok": False})
+    def cancel_download(self) -> dict:
+        ev = getattr(self, "_dl_cancel", None)
+        if ev is not None:
+            ev.set()
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def uninstall_model(self, entry_id: str) -> dict:
+        """Move an installed catalog model to the Recycle Bin (it can be restored from there)."""
+        e = MC.entry(entry_id)
+        if e is None:
+            return {"ok": False, "error": "unknown model"}
+        self._scan_models()
+        m = next((m for m in self._all_models if m.get("sha256") == e["sha256"]), None)
+        if m is None:
+            return {"ok": True}
+        if self._running() and self._selected and self._selected["name"] == m["name"]:
+            return {"ok": False, "error": "Stop the AI first: it is using this model"}
+        try:
+            _recycle(Path(m["path"]))
+        except OSError as err:
+            self._log(f"Uninstall failed: {e['label']}: {err}", "err")
+            return {"ok": False, "error": str(err)}
+        self._scan_models()
+        self._log(f"Model uninstalled (moved to the Recycle Bin): {e['label']} ({m['name']})", "ok")
+        return {"ok": True}
 
     @_safe(lambda: {"ok": False})
     def ui_error(self, text: str) -> dict:
@@ -879,7 +1094,8 @@ class Api:
             return {"ok": False, "error": "Stop the AI first: copying a deck opens the game's deck screen"}
         serial = str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL
         if not L.adb_connected(serial):
-            return {"ok": False, "error": "MuMu not detected (ADB)"}
+            return {"ok": False, "error": f"Deck copy needs MuMu's ADB, even in Rootless mode, and nothing answered on {serial}. "
+                                          "Open MuMu and check the ADB address in Settings"}
         last = getattr(self, "_last_copy", (None, 0.0))
         if last[0] == d["url"] and time.time() - last[1] < 5:
             return {"ok": True, "names": "already sent", "cards": d["cards"]}
@@ -1074,7 +1290,7 @@ class Api:
                 deck_key = "|".join(f"{c['id']}:{c['form']}" for c in sorted(cards, key=lambda c: c["id"]))
                 mode = _mode_label(d)
                 rows.append({"won": won, "model": mname, "deck": deck, "cards": cards, "deck_key": deck_key,
-                             "mode": mode, "crowns": _my_crowns(d.get("crowns"), d.get("owner")),
+                             "mode": mode, "crowns": _my_crowns(d.get("crowns"), d.get("owner"), d),
                              "plays": f"{d.get('confirmed_plays')}/{d.get('plays')}",
                              "elixir": d.get("avg_elixir"),
                              "played": dt.datetime.fromtimestamp(rp.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
@@ -1105,6 +1321,8 @@ class Api:
 
     @_safe(lambda: {"ok": False})
     def test_adb(self) -> dict:
+        if self._rootless_on():
+            return {"ok": self._rootless_check()}
         ok = L.adb_connected(str(self._cfg["adb"]))
         self._log(f"ADB test ({self._cfg['adb']}): {'connected' if ok else 'offline'}", "ok" if ok else "err")
         self._status_seq = 1
@@ -1118,11 +1336,15 @@ class Api:
 
         def _w() -> None:
             try:
-                self._ensure_probe_ready()
+                if self._rootless_on():
+                    self._rootless_check()
+                else:
+                    self._prepare_now = True          # asked by hand: start it even if "on start" is off
+                    self._ensure_probe_ready()
             except Exception as err:
                 self._log(f"Probe preparation failed: {err}", "err")
             finally:
-                self._busy_probe = False
+                self._busy_probe = self._prepare_now = False
                 self._status_seq = 1
         threading.Thread(target=_w, daemon=True).start()
         return {"ok": True}
@@ -1136,6 +1358,13 @@ class Api:
     @_safe(lambda: {"ok": False})
     def stop_after_match(self, on: bool) -> dict:
         self._stop_after = bool(on) and self._running() and self._live is not None
+        proc = self._ai_proc                  # the bridge must know too: an interrupted match sends no result
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.stdin.write(f"finish {'on' if self._stop_after else 'off'}\n")
+                proc.stdin.flush()
+            except Exception:
+                pass
         if self._stop_after:
             self._log("The AI will stop after this match.", "system")
         return {"ok": self._stop_after == bool(on)}
@@ -1173,40 +1402,79 @@ class Api:
             self._prefs[key] = geo
             self._save_prefs(**{key: geo})
 
-    @_safe(lambda: {"ok": False})
-    def stop_ai(self) -> dict:
-        proc = self._ai_proc
-        if proc is not None and proc.poll() is None:
-            self._log("Stopped by user. Bridge detached.", "system")
+    @staticmethod
+    def _end_bridge(proc) -> None:
+        """Demande au bridge de finir son geste puis de quitter ; force l'arret s'il ne repond pas."""
+        try:
+            proc.stdin.write("stop\n")
+            proc.stdin.flush()
+            proc.wait(timeout=3)
+            return
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
             try:
-                proc.terminate()
+                proc.kill()
             except Exception:
                 pass
+
+    @_safe(lambda: {"ok": False})
+    def stop_ai(self) -> dict:
+        self._cancel_start = True             # read by _run_session, before and just after the bridge starts
+        proc = self._ai_proc
+        if proc is None and self._starting:
+            self._log("Stop requested: the AI will not start.", "system")
+        if proc is not None and proc.poll() is None:
+            self._log("Stopped by user. Bridge detached.", "system")
+            threading.Thread(target=self._end_bridge, args=(proc,), daemon=True).start()
         return {"ok": True}
 
     @_safe(lambda: {"ok": False})
     def start_ai(self) -> dict:
         if self._running():
             return {"ok": False}
-        info = self._selected
-        if info is None or not info["path"].is_file():
-            self._log("Select or import a valid .pt model first.", "err")
+        if self._busy_probe:
+            self._log("The probe is being prepared: press PLAY again when it is done.", "warn")
             return {"ok": False}
-        self._starting = True
+        info = self._selected
+        if info is not None and not info["path"].is_file():
+            self._scan_models()  # the file was deleted or moved outside Light AI: forget it
+            self._log(f"The model file {info['name']} is no longer in the models folder. "
+                      "Pick another model, or install it again in Models & Bridges.", "err")
+            return {"ok": False}
+        if info is None:
+            self._log("Select or import a model first (.pt or .onnx). See README, Models.", "err")
+            return {"ok": False}
+        if info["problem"]:
+            self._log(f"{info['name']}: {info['problem']}. Pick another model.", "err")
+            return {"ok": False}
+        if not self._python_ready():
+            return {"ok": False}
+        self._starting, self._cancel_start = True, False
         self._stop_after, self._live, self._in_match = False, None, False
-        self._run_losses = 0
+        self._run_losses = self._run_games = 0
+        self._session_no += 1
         self._session_t0 = time.monotonic()
+        if self._session_no > 1:              # an ending session may not have done it yet
+            self._tag_new_runs()
         self._session_world = self._cfg["world"]
         self._runs_before = self._session_dirs()
         self._log(f"Start requested · {WORLD_KEYS[self._session_world]} · model {info['name']}", "system")
-        threading.Thread(target=self._run_session, args=(info,), daemon=True).start()
+        threading.Thread(target=self._run_session, args=(info, self._session_no), daemon=True).start()
         return {"ok": True}
 
-    def _run_session(self, info: dict) -> None:
+    def _run_session(self, info: dict, number: int) -> None:
         try:
-            if not self._ensure_probe_ready():
-                return
             c = self._cfg
+            rootless = self._rootless_on()
+            if not rootless and not self._ensure_probe_ready():
+                return
+            if self._cancel_start:
+                self._log("Stopped before the AI started.", "system")
+                return
             cmd = [str(L.PYTHON_EXE), "-u", str(L.BRIDGE_SCRIPT), "--serial", str(c["adb"]),
                    "--port", str(c["port"]), "--checkpoint", str(info["path"]),
                    "--device", c["dev"], "--loop-matches", str(max(1, int(c["matches"])))]
@@ -1228,35 +1496,63 @@ class Api:
                 cmd.append("--auto-ui")
             # Le bridge ne s'arrete sur une serie de defaites que si l'option est cochee dans l'app.
             cmd += ["--stop-after-losses", "3" if c["stop3"] else "0"]
-            env = os.environ.copy()
+            env = _child_env()
             env["PYTHONPATH"] = L.FIRSTLIGHT_ROOT
             env["PYTHONIOENCODING"] = "utf-8"
+            env["LIGHT_HUMAN_TOUCH"] = "1" if c.get("human", True) else "0"
+            env["LIGHT_HUMAN_DRAG_RATE"] = "0.25" if c.get("human_drag", False) else "0"
+            env["LIGHT_STOP_PIPE"] = "1"
+            env["LIGHT_ROOTLESS"] = "1" if rootless else "0"
             self._log(f"Starting bridge {info['bridge']} · model {info['name']} ({info['mb']:.1f} MB)", "ok")
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                     encoding="utf-8", errors="replace", env=env, cwd=str(L.AGENT_DIR),
                                     creationflags=L.CREATE_NO_WINDOW)
             self._ai_proc = proc
+            if self._cancel_start:            # STOP arrived while the bridge was being launched
+                threading.Thread(target=self._end_bridge, args=(proc,), daemon=True).start()
             self._starting = False
             assert proc.stdout is not None
+            _MUMU_NOISE = (
+                "after convert, x_point:",
+                "product: MuMuPlayer",
+                "nemu_connect instance_name:",
+                "connect not same day",
+            )
             for raw in proc.stdout:
                 line = raw.rstrip()
-                if line:
+                if not line:
+                    continue
+                if line.startswith(_MUMU_NOISE) or (", rotation:" in line and "product_major:" in line):
+                    continue
+                if number == self._session_no:
                     self._handle_line(line)
             rc = proc.wait()
             self._log(f"AI exited (code {rc}).", "system" if rc == 0 else "warn")
         except Exception as err:
             self._log(f"Failed to launch AI: {err}", "err")
         finally:
-            self._starting = False
-            self._ai_proc = None
-            self._stop_after, self._live, self._in_match = False, None, False
-            self._tag_new_runs()
-            self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
-            self._status_seq = 1
+            # PLAY may already have been pressed again: the new session then owns all of this
+            if number == self._session_no:
+                self._starting = False
+                self._ai_proc = None
+                self._stop_after, self._live, self._in_match = False, None, False
+                self._tag_new_runs()
+                self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
+                self._status_seq = 1
 
     def _handle_line(self, line: str) -> None:
         if line.startswith("AI side = "):
             self._in_match = True
+        if line.startswith("MATCH ") and " interrupted:" in line:
+            self._live, self._in_match = None, False
+            self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
+            self._log(line, "warn")
+            return
+        if line.startswith("MATCH ") and "/" in line:
+            try:
+                self._run_games = int(line.split()[1].split("/")[0]) - 1
+            except (ValueError, IndexError):
+                pass
         if line.startswith("AI_VIZ = "):
             try:
                 p = json.loads(line.split("=", 1)[1].strip())
@@ -1295,9 +1591,10 @@ class Api:
                     self._run_losses += 1
                 else:
                     tag, status = "info", "🏁 FINISHED"
+                self._run_games += 1
                 self._live, self._in_match = None, False
                 self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
-                crowns = res.get("crowns")
+                crowns = _my_crowns(res.get("crowns"), res.get("owner"), res)
                 if isinstance(crowns, list) and len(crowns) == 2:
                     self._crowns = [self._crowns[0] + int(crowns[0]), self._crowns[1] + int(crowns[1])]
                 self._plays += int(res.get("confirmed_plays") or res.get("plays") or 0)
@@ -1337,33 +1634,40 @@ class Api:
                 pass
 
     # ------------------------------------------------------------------ board overlay
-    def _set_overlay(self, on: bool) -> None:
-        """Interrupteur "Show unit names" : fenetre transparente sur MuMu (board_overlay.py)."""
-        flag = L.AGENT_DIR / "overlay.flag"
-        proc = self._overlay_proc
-        if on:
+    def _set_overlay(self, units_on: bool, trails_on: bool | None = None) -> None:
+        """Interrupteurs "Show unit names" et "Show touch trails" : fenetre transparente sur MuMu."""
+        if trails_on is None:
+            trails_on = False
+        flag_units = L.AGENT_DIR / "overlay.flag"
+        flag_trails = L.AGENT_DIR / "overlay_trails.flag"
+        for fl, on in ((flag_units, units_on), (flag_trails, trails_on)):
             try:
-                flag.write_text("on", "utf-8")
+                if on:
+                    fl.write_text("on", "utf-8")
+                else:
+                    fl.unlink(missing_ok=True)
             except Exception:
                 pass
+
+        want_proc = bool(units_on or trails_on)
+        proc = self._overlay_proc
+        if want_proc:
             if proc is None or proc.poll() is not None:
                 pyw = Path(L.PYTHON_EXE).with_name("pythonw.exe")
                 exe = pyw if pyw.exists() else Path(L.PYTHON_EXE)
                 try:
                     self._overlay_proc = subprocess.Popen(
-                        [str(exe), str(L.AGENT_DIR / "board_overlay.py")], cwd=str(L.AGENT_DIR),
+                        [str(exe), str(L.AGENT_DIR / "board_overlay.py")], cwd=str(L.AGENT_DIR), env=_child_env(),
                         creationflags=L.CREATE_NO_WINDOW)
-                    self._log("Board overlay ON: unit names are shown over MuMu.", "ok")
                 except Exception as err:
                     self._log(f"Board overlay failed to start: {err}", "err")
+                    return
+            parts = ([p for p, on in (("unit names", units_on), ("touch trails", trails_on)) if on])
+            self._log(f"Board overlay ON: {' + '.join(parts)} over MuMu.", "ok")
         else:
-            try:
-                flag.unlink()
-            except Exception:
-                pass
             if proc is not None and proc.poll() is None:
                 try:
-                    proc.wait(timeout=1.0)   # it closes itself when the flag disappears
+                    proc.wait(timeout=1.0)
                 except Exception:
                     try:
                         proc.terminate()
@@ -1374,21 +1678,15 @@ class Api:
 
     def _on_closing(self) -> None:
         try:
-            self._set_overlay(False)
+            self._set_overlay(False, False)
         except Exception:
             pass
         if self._window is not None:
             self._save_geometry()
+        self._cancel_start = True
         proc = self._ai_proc
         if proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+            self._end_bridge(proc)
 
 
 def _webview2_missing() -> bool:
@@ -1412,6 +1710,20 @@ def _webview2_missing() -> bool:
         return True
     except Exception:
         return False
+
+
+def _free_port(preferred: int = 42001) -> int:
+    """Port de la page locale. Le port fixe de pywebview faisait afficher la page d'un autre Light deja ouvert."""
+    import socket
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+                s.bind(("127.0.0.1", port))
+                return int(s.getsockname()[1])
+            except OSError:
+                continue
+    return preferred
 
 
 def main() -> None:
@@ -1442,7 +1754,10 @@ def main() -> None:
     # not private: RoyaleAPI's cookie-consent answer is kept, so its dialog does not lock the page every time
     webview_data = L.RUNS_DIR / "webview"
     webview_data.mkdir(parents=True, exist_ok=True)
-    webview.start(http_server=True, debug=bool(os.environ.get("LIGHT_UI_DEBUG")),
+    # Page cache only (cookies stay): after an update the window kept showing the old interface.
+    for name in ("Cache", "Code Cache"):
+        shutil.rmtree(webview_data / "EBWebView" / "Default" / name, ignore_errors=True)
+    webview.start(http_server=True, http_port=_free_port(), debug=bool(os.environ.get("LIGHT_UI_DEBUG")),
                   private_mode=False, storage_path=str(webview_data),
                   icon=str(icon) if icon.is_file() else None)
 

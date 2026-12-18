@@ -88,7 +88,7 @@ def _build_id_maps() -> tuple[dict[int, str], dict[str, int]]:
 
 def is_cr_rl_checkpoint(checkpoint_path: str | Path) -> bool:
     """Return True if checkpoint is a cr-rl-public .pt file."""
-    ck = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
+    ck = torch.load(str(checkpoint_path), map_location="cpu", weights_only=True)
     if not isinstance(ck, dict):
         return False
     cfg = ck.get("cfg")
@@ -106,7 +106,7 @@ def is_cr_rl_checkpoint(checkpoint_path: str | Path) -> bool:
 def load_cr_rl_checkpoint(checkpoint_path: str | Path, device: str = "cpu") -> CrRlLoaded:
     path = Path(checkpoint_path)
     sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
-    ck = torch.load(str(path), map_location="cpu", weights_only=False)
+    ck = torch.load(str(path), map_location="cpu", weights_only=True)
     cfg = _wrap(ck["cfg"])
     net = Net(cfg)
     net.load_state_dict(ck["model"], strict=False)
@@ -213,6 +213,7 @@ class CrRlSession:
         self.h: torch.Tensor | None = None
         self.c: torch.Tensor | None = None
         self.own_plays: dict[str, int] = {}
+        self.hand_before: list[str | None] = [None] * 4
         self.forms: dict[str, str] = {}
         self.seen_opp_oids: set[int] = set()
         self.opp_last_play: dict[str, int] = {}
@@ -235,6 +236,7 @@ class CrRlSession:
             self.opp_tracker.elixir = float(initial_elixir[1 - self.owner])
         self.opp_tracker.tick = int(obs.tick)
         self.own_plays.clear()
+        self.hand_before = [None] * 4
         self.forms.clear()
         self.seen_opp_oids.clear()
         self.opp_last_play.clear()
@@ -432,7 +434,11 @@ class CrRlSession:
         hand_names: list[str | None] = [None, None, None, None]
         playable = [bool(x) for x in (obs.action_mask.hand_slots or (False, False, False, False))[:4]]
         hand_rt = (getattr(me, "metadata", None) or {}).get("hand_runtime_by_slot") or {}
-        for idx, slot in enumerate(list(getattr(me, "hand", ()) or ())[:4]):
+        # by slot on screen (0 = empty): just after a play, the packed `hand` would be shifted
+        by_slot = (getattr(me, "metadata", None) or {}).get("hand_cards_by_slot")
+        for idx, slot in enumerate(list(by_slot or getattr(me, "hand", ()) or ())[:4]):
+            if not slot:
+                continue
             cid = slot if isinstance(slot, int) else getattr(slot, "card_id", None)
             nm = self._resolve_card_name(cid)
             hand_names[idx] = nm or None
@@ -444,6 +450,12 @@ class CrRlSession:
                 if T_cr.card_cost(nm) > eff_elixir or tick < int(ec.min_deploy_tick):
                     playable[idx] = False
         forms = self.forms
+        # one more play of a card when it leaves its slot: a tap the game refused does not count
+        if any(hand_names):
+            for k, before in enumerate(self.hand_before):
+                if before and hand_names[k] != before:
+                    self.own_plays[before] = self.own_plays.get(before, 0) + 1
+            self.hand_before = list(hand_names)
 
         # Issue #7.3: pending plays from the bridge tracker (hand slot + target cell + time left)
         pend_id = np.zeros(F_cr.MAX_PEND, np.int16)
@@ -607,7 +619,6 @@ class CrRlSession:
                 row_world = cy_view if p == 0 else (31 - cy_view)
                 cname = hand_names[sel - 1]
                 if cname:
-                    self.own_plays[cname] = self.own_plays.get(cname, 0) + 1
                     self.last_card = cname
                     self.last_cell = cell
                 actions.append(

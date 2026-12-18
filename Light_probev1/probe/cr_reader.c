@@ -638,12 +638,24 @@ static int find_evolution_form(uintptr_t card_data, int32_t *evo_gid_out, int32_
   return 0;
 }
 
-static int32_t read_evo_progress(const struct Player *p, int32_t *out, int32_t max_n) {
-  if (p == NULL || p->player == 0 || !readable(p->player + 0x350, 0x10)) return -1;
-  uintptr_t data = r64(p->player + 0x350);
-  int32_t count = r_s32(p->player + 0x35c);
+// Nos cartes n'evoluent que dans un emplacement d'evolution du paquet (slot+0x1c : 1 = evolution, 2 = heros).
+static int in_evolution_slot(uintptr_t slot) {
+  return slot != 0 && readable(slot + 0x1c, 4) && (r32(slot + 0x1c) & 15u) == 1;
+}
+
+// Deux compteurs cote a cote : +0x340 suit le cycle d'evolution (revient a 0 apres la pose evoluee),
+// +0x350 compte toutes les poses sans jamais revenir a 0. Nos evolutions viennent du premier.
+static int32_t read_evo_progress(const struct Player *p, int own, int32_t *out, int32_t max_n) {
+  const uintptr_t off = own ? 0x340 : 0x350;
+  if (p == NULL || p->player == 0 || !readable(p->player + off, 0x10)) return -1;
+  uintptr_t data = r64(p->player + off);
+  int32_t count = r_s32(p->player + off + 0xc);
   if (count < 0 || count > max_n || (count > 0 && (data == 0 || !readable(data, (size_t)count * 4)))) return -1;
-  for (int32_t i = 0; i < count; ++i) out[i] = r_s32(data + (size_t)i * 4);
+  for (int32_t i = 0; i < count; ++i) {
+    out[i] = r_s32(data + (size_t)i * 4);
+    if (own && (i >= p->slots.count || p->slots.data == 0 ||
+                !in_evolution_slot(r64(p->slots.data + (size_t)i * 8)))) out[i] = 0;
+  }
   return count;
 }
 
@@ -1426,7 +1438,7 @@ static const char *ability_button_label(int32_t state) {
   return kLabels[state];
 }
 
-static void emit_player_rich_json(struct Buf *b, int owner, const struct Player *p,
+static void emit_player_rich_json(struct Buf *b, int owner, int own, const struct Player *p,
                                   const uintptr_t *objects, int32_t limit) {
   if (p == NULL || p->player == 0) {
     bput(b, "{\"owner\":%d,\"ownerRootValidated\":false,\"ownerEntityKey\":null,"
@@ -1520,7 +1532,7 @@ static void emit_player_rich_json(struct Buf *b, int owner, const struct Player 
   size_t ev_len = 0;
   int ev_valid = 0;
   int32_t progress[MAX_DECK];
-  int32_t prog_n = read_evo_progress(p, progress, MAX_DECK);
+  int32_t prog_n = read_evo_progress(p, own, progress, MAX_DECK);
   if (prog_n > 0 && prog_n <= 8 && prog_n == p->slots.count && p->slots.data != 0) {
     ev_valid = 1;
     ev_len += (size_t)snprintf(ev_buf + ev_len, sizeof(ev_buf) - ev_len, "[");
@@ -1532,7 +1544,7 @@ static void emit_player_rich_json(struct Buf *b, int owner, const struct Player 
       if (cid <= 0 || bgid != cid || progress[ds] < 0) { ev_valid = 0; break; }
       int32_t evo_gid = 0, req = 0;
       int written = 0;
-      if (find_evolution_form(cdata, &evo_gid, &req)) {
+      if ((!own || in_evolution_slot(slot)) && find_evolution_form(cdata, &evo_gid, &req)) {
         int32_t prog = progress[ds];
         if (prog > req) { ev_valid = 0; break; }
         int32_t rem = req - prog;
@@ -1695,6 +1707,21 @@ static const char *CAPABILITIES_JSON =
     "\"evolutionRuntime\":{\"status\":\"derived\"},"
     "\"impact\":{\"status\":\"unavailable\"}";
 
+// Trophees au debut du combat (Voie des trophees), mesures en direct le 12/12 : gestionnaire +0xd8 / +0xe0
+// -> fiche du joueur 0 / 1 ; identifiant de compte en +0x18/+0x1c, trophees en +0x88 (la meme valeur en +0x94).
+// On ne lit la valeur que si l'identifiant de la fiche est celui du joueur : sinon null.
+static int32_t trophies_of(uintptr_t m, const struct Player *p) {
+  if (m == 0 || p == NULL || p->player == 0) return -1;
+  for (int k = 0; k < 2; ++k) {
+    uintptr_t info = r64(m + 0xd8 + (size_t)k * 8);
+    if (info < 0x10000 || (info & 7) || !readable(info, 0x98)) continue;
+    if (r32(info + 0x18) != p->acc_hi || r32(info + 0x1c) != p->acc_lo) continue;
+    int32_t t = r_s32(info + 0x88);
+    return (t >= 0 && t <= 100000) ? t : -1;
+  }
+  return -1;
+}
+
 // Renvoie 1 si l'observation a ete ecrite.
 static int observe_into(struct Buf *b, int rich) {
   uintptr_t m = current_manager();
@@ -1823,18 +1850,22 @@ static int observe_into(struct Buf *b, int rich) {
     // pont les enumere ; les mains et paquets restent dans la vue ordinaire.
     for (int owner = 0; owner < 2; ++owner) {
       if (owner) bput(b, ",");
-      emit_player_rich_json(b, owner, &players[owner], objects, limit);
+      emit_player_rich_json(b, owner, owner == local, &players[owner], objects, limit);
     }
   } else {
   for (int emit = 0; emit < 2; ++emit) {
     int owner = emit == 0 ? local : 1 - local;
     struct Player *p = &players[owner];
     int32_t progress[MAX_DECK];
-    int32_t prog_n = read_evo_progress(p, progress, MAX_DECK);
+    int32_t prog_n = read_evo_progress(p, owner == local, progress, MAX_DECK);
     bput(b, "%s{\"owner\":%d,\"accountId\":%llu,\"accountIdHigh\":%u,\"accountIdLow\":%u,"
-            "\"elixirRaw\":%d,\"elixir\":%.4f,\"crownsRaw\":%d,\"hand\":[",
+            "\"elixirRaw\":%d,\"elixir\":%.4f,\"crownsRaw\":%d,",
          emit ? "," : "", owner, (unsigned long long)(((uint64_t)p->acc_hi << 32) | p->acc_lo),
          p->acc_hi, p->acc_lo, p->elixir, (double)p->elixir / 10000.0, crowns[owner]);
+    int32_t trophies = trophies_of(m, p);
+    if (trophies >= 0) bput(b, "\"trophies\":%d,", trophies);
+    else bput(b, "\"trophies\":null,");
+    bput(b, "\"hand\":[");
     int emitted = 0;
     for (int32_t i = 0; i < p->hand.count; ++i) {
       int32_t index = r_s32(p->hand.data + (size_t)i * 4);
@@ -2195,6 +2226,119 @@ static void battle_info_json(struct Buf *b) {
   bput(b, "],\"count\":%d}", n);
 }
 
+// player-find <valeur> (lecture seule) : cherche un entier 32 bits dans les fiches des deux joueurs
+// (joueur de bataille monde+0xe0, identite monde+0x30, et un niveau de pointeurs plus bas) pour trouver
+// ou le jeu garde les trophees ou la ligue. Ne renvoie que des positions et des nombres (la valeur au meme
+// endroit chez l'autre joueur) : ni nom, ni identifiant de compte.
+static int player_int_at(uintptr_t world, int owner, int root, int off, int sub, int32_t *out) {
+  uintptr_t base = r64(world + (root == 0 ? 0xe0 : 0x30) + (size_t)owner * 8);
+  if (base == 0 || !readable(base + (uintptr_t)off, 8)) return 0;
+  if (sub < 0) { *out = r_s32(base + (uintptr_t)off); return 1; }
+  uintptr_t q = r64(base + (uintptr_t)off);
+  if (q < 0x10000 || (q & 7) || !readable(q + (uintptr_t)sub, 4)) return 0;
+  *out = r_s32(q + (uintptr_t)sub);
+  return 1;
+}
+
+static void player_find_json(struct Buf *b, const char *command) {
+  long long want = 0;
+  if (sscanf(command, "player-find %lld", &want) != 1) {
+    bput(b, "{\"ok\":false,\"error\":\"usage: player-find <value>\"}");
+    return;
+  }
+  uintptr_t m = current_manager();
+  if (m == 0) { bput(b, "{\"ok\":false,\"error\":\"no battle manager\"}"); return; }
+  uintptr_t world = r64(m + 0xa8);
+  if (world == 0) { bput(b, "{\"ok\":false,\"error\":\"no world\"}"); return; }
+  bput(b, "{\"ok\":true,\"tick\":%d,\"value\":%lld,\"hits\":[", (int)r32(m + 0x60), want);
+  static const char *root_names[2] = {"player", "identity"};
+  uint8_t top[0x400], low[0x200];   // sur la pile : plusieurs clients peuvent lire en meme temps
+  int n = 0;
+  for (int owner = 0; owner < 2 && n < 200; ++owner) {
+    for (int root = 0; root < 2 && n < 200; ++root) {
+      uintptr_t base = r64(world + (root == 0 ? 0xe0 : 0x30) + (size_t)owner * 8);
+      if (base == 0 || read_bytes(base, top, sizeof(top)) != sizeof(top)) continue;
+      for (int off = 0; off + 4 <= (int)sizeof(top) && n < 200; off += 4) {
+        int32_t v; memcpy(&v, top + off, 4);
+        if (v != want) continue;
+        int32_t other = 0; int has = player_int_at(world, 1 - owner, root, off, -1, &other);
+        bput(b, "%s{\"owner\":%d,\"root\":\"%s\",\"off\":%d,\"sub\":-1,\"other\":", n++ ? "," : "", owner, root_names[root], off);
+        if (has) bput(b, "%d}", other); else bput(b, "null}");
+      }
+      for (int off = 0; off + 8 <= (int)sizeof(top) && n < 200; off += 8) {
+        uint64_t q; memcpy(&q, top + off, 8);
+        if (q < 0x10000 || (q & 7) || read_bytes((uintptr_t)q, low, sizeof(low)) != sizeof(low)) continue;
+        for (int sub = 0; sub + 4 <= (int)sizeof(low) && n < 200; sub += 4) {
+          int32_t v; memcpy(&v, low + sub, 4);
+          if (v != want) continue;
+          int32_t other = 0; int has = player_int_at(world, 1 - owner, root, off, sub, &other);
+          bput(b, "%s{\"owner\":%d,\"root\":\"%s\",\"off\":%d,\"sub\":%d,\"other\":", n++ ? "," : "", owner, root_names[root], off, sub);
+          if (has) bput(b, "%d}", other); else bput(b, "null}");
+        }
+      }
+    }
+  }
+  bput(b, "],\"count\":%d}", n);
+}
+
+// find-int <valeur> (lecture seule) : cherche un entier 32 bits a partir du gestionnaire de bataille et de
+// son monde, jusqu'a 3 niveaux de pointeurs. Ne renvoie que des chemins (decalages), aucun contenu.
+struct FindCtx { struct Buf *b; int32_t want; int n; };
+
+static void find_walk(struct FindCtx *c, uintptr_t base, int depth, int *path, const char *root) {
+  static const int sizes[4] = {0x400, 0x200, 0x100, 0x100};
+  uint8_t buf[0x400];
+  int len = sizes[depth];
+  if (c->n >= 300 || base < 0x10000 || (base & 7) || read_bytes(base, buf, (size_t)len) != (size_t)len) return;
+  for (int off = 0; off + 4 <= len && c->n < 300; off += 4) {
+    int32_t v; memcpy(&v, buf + off, 4);
+    if (v != c->want) continue;
+    bput(c->b, "%s{\"root\":\"%s\",\"path\":[", c->n++ ? "," : "", root);
+    for (int k = 0; k < depth; ++k) bput(c->b, "%d,", path[k]);
+    bput(c->b, "%d]}", off);
+  }
+  if (depth >= 3) return;
+  for (int off = 0; off + 8 <= len && c->n < 300; off += 8) {
+    uint64_t q; memcpy(&q, buf + off, 8);
+    if (q < 0x10000 || (q & 7) || q == base) continue;
+    path[depth] = off;
+    find_walk(c, (uintptr_t)q, depth + 1, path, root);
+  }
+}
+
+static void find_int_json(struct Buf *b, const char *command) {
+  long long want = 0;
+  if (sscanf(command, "find-int %lld", &want) != 1) { bput(b, "{\"ok\":false,\"error\":\"usage: find-int <value>\"}"); return; }
+  uintptr_t m = current_manager();
+  if (m == 0) { bput(b, "{\"ok\":false,\"error\":\"no battle manager\"}"); return; }
+  bput(b, "{\"ok\":true,\"tick\":%d,\"hits\":[", (int)r32(m + 0x60));
+  struct FindCtx c = {b, (int32_t)want, 0};
+  int path[4] = {0};
+  find_walk(&c, m, 0, path, "manager");
+  bput(b, "],\"count\":%d}", c.n);
+}
+
+// path-int <o1> [o2 ...] (lecture seule) : suit des pointeurs depuis le gestionnaire et lit l'entier 32 bits final.
+static void path_int_json(struct Buf *b, const char *command) {
+  uintptr_t m = current_manager();
+  if (m == 0) { bput(b, "{\"ok\":false,\"error\":\"no battle manager\"}"); return; }
+  int offs[8], n = 0;
+  const char *s = command + 9;
+  while (n < 8) {
+    char *end; long v = strtol(s, &end, 0);
+    if (end == s) break;
+    offs[n++] = (int)v; s = end;
+  }
+  if (n == 0) { bput(b, "{\"ok\":false,\"error\":\"usage: path-int <o1> [o2 ...]\"}"); return; }
+  uintptr_t a = m;
+  for (int k = 0; k < n - 1; ++k) {
+    a = r64(a + (uintptr_t)offs[k]);
+    if (a < 0x10000 || (a & 7)) { bput(b, "{\"ok\":false,\"error\":\"null at step %d\"}", k); return; }
+  }
+  if (!readable(a + (uintptr_t)offs[n - 1], 4)) { bput(b, "{\"ok\":false,\"error\":\"unreadable\"}"); return; }
+  bput(b, "{\"ok\":true,\"tick\":%d,\"value\":%d}", (int)r32(m + 0x60), r_s32(a + (uintptr_t)offs[n - 1]));
+}
+
 static void handle(int fd, const char *command, char *response) {
   struct Buf b = {response, 0, RESPONSE_CAP, 0};
   response[0] = '\0';
@@ -2214,6 +2358,12 @@ static void handle(int fd, const char *command, char *response) {
     battle_info_json(&b);
   } else if (strcmp(command, "compdiag") == 0) {
     compdiag_json(&b);
+  } else if (strncmp(command, "path-int ", 9) == 0) {
+    path_int_json(&b, command);
+  } else if (strncmp(command, "find-int ", 9) == 0) {
+    find_int_json(&b, command);
+  } else if (strncmp(command, "player-find ", 12) == 0) {
+    player_find_json(&b, command);
   } else if (strncmp(command, "dump ", 5) == 0) {
     dump_json(&b, command);
   } else if (strcmp(command, "observe") == 0 || strcmp(command, "observe-rich") == 0) {

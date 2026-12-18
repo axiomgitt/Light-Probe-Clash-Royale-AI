@@ -180,7 +180,7 @@ def read_actor_critic_checkpoint(
 ) -> dict[str, Any]:
     """Read a V4 checkpoint payload without applying it (schema checked only)."""
 
-    payload = torch.load(Path(path), map_location=map_location, weights_only=False)
+    payload = torch.load(Path(path), map_location=map_location, weights_only=True)
     if not isinstance(payload, dict) or payload.get("schema") != CHECKPOINT_SCHEMA_V4:
         raise ValueError("unsupported V4 actor-critic checkpoint")
     return payload

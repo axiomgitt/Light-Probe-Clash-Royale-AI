@@ -21,6 +21,15 @@ CALM_S = 3.0
 JUST_BEFORE_S = 2.0       # une carte posee si peu avant l'attaque y repond deja
 
 
+def spell_flight_s(card_id: int, owner: int, tile: tuple[float, float] | None) -> float:
+    """Temps de vol estime en secondes pour un sort/voyageur (via `spell_flight.py`)."""
+    try:
+        import spell_flight
+        return spell_flight.flight_ticks(card_id, owner, tile) * 0.05
+    except Exception:
+        return 0.05
+
+
 def _played(r: dict) -> bool:
     return any("PLAY_CARD" in str(a.get("kind")) for a in r.get("actions", ()))
 

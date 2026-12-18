@@ -19,6 +19,9 @@ from typing import Any
 SONDE = Path(__file__).resolve().parent.parent
 DATA = SONDE / "native_runner" / "data" / "competitive"
 
+# Evolutions that are not numbered like their card: Cannon, Inferno Tower, Archer Queen (13000069 would be Skeleton King)
+EVOLVED_BUILDINGS = {13_000_096: 27_000_000, 13_000_099: 27_000_003, 13_000_069: 26_000_072}
+
 
 def _load(name: str) -> dict:
     path = DATA / name
@@ -92,8 +95,17 @@ def _tables() -> dict[str, Any]:
 
 def card_name(card_id: Any) -> str | None:
     try:
-        return _tables()["card_name"].get(int(card_id))
+        cid = int(card_id)
     except (TypeError, ValueError):
+        return None
+    nm = _tables()["card_name"].get(cid)
+    if nm:
+        return nm
+    try:
+        import unit_tables
+        info = unit_tables.card_info(cid)
+        return info.get("name") or info.get("display_name")
+    except Exception:
         return None
 
 
@@ -115,6 +127,13 @@ def entity_unit_name(entity: Any) -> str | None:
             nm = None
         if nm:
             return nm
+        try:
+            import unit_tables
+            nm = unit_tables.global_id_name(gid)
+            if nm:
+                return nm
+        except Exception:
+            pass
     return card_unit(card_name(getattr(entity, "card_id", None)))
 
 

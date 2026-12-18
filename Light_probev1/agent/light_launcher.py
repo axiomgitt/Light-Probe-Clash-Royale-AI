@@ -64,7 +64,6 @@ BRIDGE_CR_RL = "cr-rl-public (Net)"
 BRIDGE_BUTTERCUP = "Buttercup by B) (v3)"
 BRIDGE_GOLEMSMASH = "GolemSmash (ONNX)"
 BRIDGE_SFNET = "SF-Net (local)"
-BRIDGE_HOG26 = "Hog 2.6 (daybreak)"
 
 GAME_CR = "Clash Royale"
 GAME_NULLS = "Null's Royale"
@@ -136,7 +135,7 @@ WORLDS: dict[str, dict] = {
         "key": "cr", "short": "Clash", "accent": "#ffb020", "tint": "#2a2212",
         "btn1": "#ffd24a", "btn2": "#ff9a1a", "btnb": "#b85d00", "btn_ink": "#2a1500",
         "logo": "world_cr.png", "bg": "bg_cr.jpg", "probe": "Probe CR",
-        "sub": "Local friendly battle · ADB taps only",
+        "sub": "Reads the game, plays with screen taps",
     },
     "Null's Royale": {
         "key": "nr", "short": "Null's", "accent": "#c45bff", "tint": "#24163a",
@@ -172,8 +171,6 @@ def detect_checkpoint_bridge(path: Path) -> str:
                     blob = zf.read(name)
                     if b"sf-net-v1" in blob:
                         return BRIDGE_SFNET
-                    if b"tile_key" in blob and b"kernel_width" in blob and b"next_which" in blob:
-                        return BRIDGE_HOG26
                     if b"gate_window_ms" in blob and b"gate_actions" in blob:
                         return BRIDGE_BUTTERCUP
                     if b"noop_bias" in blob and b"unit_emb.weight" in blob:
@@ -182,6 +179,28 @@ def detect_checkpoint_bridge(path: Path) -> str:
     except Exception:
         pass
     return BRIDGE_LIGHT_V4
+
+
+V4_RUNTIME_WIDTH = 21     # ModelConfigV4.card_runtime_feature_dim
+
+
+def checkpoint_problem(path: Path, bridge: str) -> str:
+    """Raison pour laquelle un modele Light V4 ne peut pas se charger ("" = rien vu). Sans torch, sans executer le pickle."""
+    if bridge != BRIDGE_LIGHT_V4:
+        return ""
+    try:
+        import pickletools
+        with zipfile.ZipFile(path, "r") as zf:
+            blob = zf.read(next(n for n in zf.namelist() if n.endswith("data.pkl")))
+        found = False
+        for op, arg, _pos in pickletools.genops(blob):
+            if arg == "card_runtime_feature_dim":
+                found = True
+            elif found and op.name in ("BININT", "BININT1", "BININT2", "INT", "LONG1"):
+                return "" if int(arg) == V4_RUNTIME_WIDTH else "old format, cannot be loaded"
+    except Exception:
+        return "not a readable model file"
+    return "" if found else "no bridge for this model"
 
 
 def bridge_meta(bridge: str) -> tuple[str, str, str]:
@@ -194,15 +213,13 @@ def bridge_meta(bridge: str) -> tuple[str, str, str]:
         return "GolemSmash", "GolemSmashSession", ACCENT_AMBER
     if bridge == BRIDGE_SFNET:
         return "SF-Net", "SfNetSession", ACCENT_WARN
-    if bridge == BRIDGE_HOG26:
-        return "Hog 2.6", "DaybreakSession", ACCENT_VIOLET_TAG
     return "Light V4", "PolicySessionV4", ACCENT_CYAN
 
 
 def expected_deck_for_model(name: str, bridge: str) -> tuple[str, set[int]]:
     """Return (archetype label, required card_ids) for a model checkpoint."""
     low = name.lower()
-    if "v3" in low or "v7" in low or "graveyard" in low:
+    if bridge == BRIDGE_LIGHT_V4 and any(k in low for k in ("v3", "v7", "graveyard", "_gy_")):
         return "Graveyard", {GRAVEYARD_CID}
     if bridge == BRIDGE_BUTTERCUP:
         return "Evo Ebarbs / Battle Ram", set()
@@ -212,8 +229,6 @@ def expected_deck_for_model(name: str, bridge: str) -> tuple[str, set[int]]:
         return "Golem (any deck)", set()
     if bridge == BRIDGE_SFNET:
         return "Any deck", set()
-    if bridge == BRIDGE_HOG26:
-        return "Hog 2.6 (its own deck only)", {26000021, 26000014, 26000038, 27000000, 28000000, 28000011, 26000030, 26000010}
     return "General", set()
 
 
@@ -1170,7 +1185,7 @@ class LightLauncherApp(tk.Tk):
         tk.Label(cfg_card, text="Bridge", font=("Segoe UI", 8), bg=BG_SURFACE, fg=FG_SUB).pack(anchor="w", pady=(0, 3))
         self._combo_bridge = ttk.Combobox(
             cfg_card, textvariable=self._bridge_var,
-            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET, BRIDGE_HOG26),
+            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET),
             state="readonly", font=("Segoe UI", 9), style="Dark.TCombobox",
         )
         self._combo_bridge.pack(fill=tk.X, pady=(0, 8))
@@ -1302,7 +1317,6 @@ class LightLauncherApp(tk.Tk):
             (BRIDGE_BUTTERCUP, "Buttercup by B)", "ButtercupSession", "Evo Ebarbs / Ram"),
             (BRIDGE_GOLEMSMASH, "GolemSmash", "GolemSmashSession", "Golem (any deck)"),
             (BRIDGE_SFNET, "SF-Net", "SfNetSession", "Any deck"),
-            (BRIDGE_HOG26, "Hog 2.6", "DaybreakSession", "Hog 2.6 only"),
         ]
         for idx, (bfull, btitle, bcls, bdeck) in enumerate(bridge_defs):
             cnt = sum(1 for m in self._all_models if m["bridge"] == bfull)
@@ -2395,16 +2409,20 @@ class LightLauncherApp(tk.Tk):
             capture_output=True, timeout=5, creationflags=CREATE_NO_WINDOW,
         )
         ok, info = probe_attest_ok(port=port, timeout=1.5, target_game=target)
+        answers = info != "offline"           # something answers on the port, attested or not
         if ok and _reader_older_than_game(serial):
             # The game was restarted after cr_reader started: the reader still answers, but it reads the old
             # (dead) game process, so no battle is ever seen ("waiting for a battle" forever).
             self._log("Clash Royale was restarted after the reader started: restarting cr_reader...", "warn")
-            ok = False
+            ok = answers = False
         elif ok and _reader_outdated(port):
             self._log("A newer cr_reader comes with Light: restarting the reader on MuMu...", "warn")
-            ok = False
-        if ok or not self._verify_attest_var.get():
+            ok = answers = False
+        if ok:
             self._log(f"Probe attested read-only · port {port} ({info})", "ok")
+            return True
+        if answers and not self._verify_attest_var.get():
+            self._log(f"Probe answers on port {port} but is NOT attested ({info}): the check is turned off.", "warn")
             return True
 
         if not self._prepare_on_start_var.get():
@@ -2709,6 +2727,8 @@ class LightLauncherApp(tk.Tk):
             env = os.environ.copy()
             env["PYTHONPATH"] = FIRSTLIGHT_ROOT
             env["PYTHONIOENCODING"] = "utf-8"
+            # Cette ancienne fenetre prepare toujours le lecteur ADB : elle ne passe pas par le Rootless.
+            env["LIGHT_ROOTLESS"] = "0"
 
             self._log(f"Starting bridge {info['bridge']} · Model {ckpt.name} loaded ({info['mb']:.1f} MB)", "ok")
             try:

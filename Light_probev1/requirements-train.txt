@@ -1,0 +1,3 @@
+# Only for training (not needed to play)
+-r requirements.txt
+wandb==0.22.3

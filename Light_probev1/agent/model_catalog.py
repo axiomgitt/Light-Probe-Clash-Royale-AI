@@ -1,0 +1,252 @@
+"""Models Light AI can download by itself, and the download itself.
+
+Each entry is pinned to an exact file: its URL, its size and its SHA-256 (the Hugging Face
+LFS id). A download is written to ``modele/.download/<name>`` first (the models scan does not
+look in subfolders) and only becomes ``modele/<name>``
+when the size, the hash and the bridge detection all match. Anything else raises
+``DownloadError`` with a message that can be shown to the user as is.
+"""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Callable
+
+HF = "https://huggingface.co"
+
+# label: the model's name on TowerBench (ofthevalley.cc/towerbench); cr-rl BC and Light Probe v3 are not listed there.
+# bridge_tag is the short tag of L.bridge_meta() for the file once it is installed.
+CATALOG: list[dict] = [
+    {"id": "light-v7", "file": "v7_upd_300.pt", "bridge_tag": "Light V4", "deck": "Graveyard",
+     "label": "Light Probe v7", "repo": "axiomgitt/clash-royale-graveyard-ai",
+     "size": 67697811, "sha256": "8c1da4ec171a65178de97de8ede12ed700844dafec3ca6af14d22dc60c38e3ba"},
+    {"id": "light-v3", "file": "v3_upd_300.pt", "bridge_tag": "Light V4", "deck": "Graveyard",
+     "label": "Light Probe v3", "repo": "axiomgitt/clash-royale-graveyard-ai",
+     "size": 67677021, "sha256": "67ed18a6e3f9451a1085952b5b9c02341ef2b76dcf6d301b76cd8bf91777eb1c"},
+    {"id": "golemsmash-v2", "file": "golemsmash_v2.onnx", "bridge_tag": "GolemSmash", "deck": "Golem",
+     "label": "GolemSmash v2", "repo": "willyy5/GolemSmash",
+     "size": 36429723, "sha256": "c18d6988a061694575f7752b5d85b02efb68a508649cd44c5929c9bf5526d95c"},
+    {"id": "golemsmash-v1", "file": "model.onnx", "bridge_tag": "GolemSmash", "deck": "Golem",
+     "label": "GolemSmash", "repo": "willyy5/GolemSmash",
+     "size": 34350426, "sha256": "8553771c3d9bf231cba6f3b5c396ee3f4988f56d858e7ad414d32f3da4031514"},
+    {"id": "cr-rl-ppo724m", "file": "ppo_step724051358.pt", "bridge_tag": "cr-rl", "deck": "Any deck",
+     "label": "cr-rl PPO", "repo": "Superbaaaaber/cr-rl-public", "release": "weights-2026-10-31",
+     "size": 141636354, "sha256": "eb93bd3b44cefc18a059682aff80e82b435087bab05e46120e83e60eed90fef5"},
+    {"id": "cr-rl-bc", "file": "bc_v2_ft3.pt", "bridge_tag": "cr-rl", "deck": "Any deck",
+     "label": "cr-rl BC", "repo": "Superbaaaaber/cr-rl-public", "release": "weights-2026-10-31",
+     "size": 58798330, "sha256": "fd47990ac1b7620fdaa033c85b44c00013dc872886dafeb0ca46471e59847683"},
+    {"id": "buttercup-e8", "file": "buttercup-e8.pt", "bridge_tag": "Buttercup", "deck": "Evo E-Barbs / Battle Ram",
+     "label": "Buttercup", "repo": "beeahk/buttercup-clash-royale-ai-model",
+     "size": 130436449, "sha256": "59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770"},
+]
+# Hugging Face files, or GitHub release assets when "release" is set. Not listed: SF-Net (its author asked
+# that the model stay private) and Hog 2.6 (its adapter, daybreak_adapter, is not in this repo).
+for _e in CATALOG:
+    if _e.get("release"):
+        _e["url"] = f"https://github.com/{_e['repo']}/releases/download/{_e['release']}/{_e['file']}"
+        _e["page"] = f"https://github.com/{_e['repo']}"
+    else:
+        _e["url"] = f"{HF}/{_e['repo']}/resolve/main/{_e['file']}"
+        _e["page"] = f"{HF}/{_e['repo']}"
+
+DEFAULT_ID = "light-v7"  # installed by itself on first start, when modele/ has no model
+CHUNK = 1 << 20
+TIMEOUT_S = 30
+
+
+class DownloadError(Exception):
+    """A download failed; str(err) is a short, user-facing reason."""
+
+
+class Cancelled(DownloadError):
+    pass
+
+
+def entry(entry_id: str) -> dict | None:
+    return next((e for e in CATALOG if e["id"] == entry_id), None)
+
+
+def clean_partial(dest_dir: Path) -> None:
+    """Remove half-downloaded files left by a download the app did not finish (closed, crashed)."""
+    shutil.rmtree(Path(dest_dir) / ".download", ignore_errors=True)
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def target_path(e: dict, dest_dir: Path) -> Path:
+    """Where entry e is installed: its own file name, or <name>_<id> when another file already has that name."""
+    dest = Path(dest_dir) / e["file"]
+    if dest.exists() and _sha256(dest) != e["sha256"]:
+        dest = dest.with_name(f"{dest.stem}_{e['id']}{dest.suffix}")
+    return dest
+
+
+def _reason(err: BaseException) -> str:
+    if isinstance(err, (ConnectionError, http.client.IncompleteRead, http.client.RemoteDisconnected)):
+        return "the connection was lost during the download; check your internet and retry"
+    if isinstance(err, urllib.error.HTTPError):
+        if err.code in (401, 403):
+            return (f"the model is no longer available from its source (HTTP {err.code}): "
+                    "it was removed or made private; use + Import model if you have the file")
+        if err.code == 404:
+            return ("the model is no longer available from its source (HTTP 404): "
+                    "it was removed or renamed; use + Import model if you have the file")
+        if err.code == 429:
+            return "the server is rate-limiting downloads (HTTP 429); try again in a few minutes"
+        return f"server error (HTTP {err.code})"
+    if isinstance(err, urllib.error.URLError):
+        r = err.reason
+        if isinstance(r, socket.gaierror):
+            return "no internet connection (could not reach the download server)"
+        if isinstance(r, (TimeoutError, socket.timeout)):
+            return "the connection timed out"
+        if "CERTIFICATE" in str(r).upper():
+            return f"secure connection failed ({r})"
+        return f"could not connect ({r})"
+    if isinstance(err, (TimeoutError, socket.timeout)):
+        return "the connection timed out"
+    if isinstance(err, OSError) and getattr(err, "errno", None) == 28:
+        return "the disk is full"
+    return str(err) or err.__class__.__name__
+
+
+class _CurlResponse:
+    """The download as Windows' own curl.exe gives it: same two things as urlopen's answer, read() and status."""
+    status, headers = 200, None
+
+    def __init__(self, exe: Path, url: str, timeout: int):
+        self.url = url
+        self.p = subprocess.Popen(
+            [str(exe), "-q", "-4", "-sS", "-L", "--fail", "--proto", "=https", "--proto-redir", "=https",
+             "--connect-timeout", str(timeout), "--speed-limit", "1", "--speed-time", str(timeout),
+             "-A", "LightAI-model-download", "--url", url],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def read(self, size: int = -1) -> bytes:
+        data = self.p.stdout.read(size)
+        if not data and self.p.wait():
+            msg = self.p.stderr.read().decode("utf-8", "replace").strip()
+            code = re.search(r"returned error: (\d{3})", msg)
+            if code:
+                raise urllib.error.HTTPError(self.url, int(code.group(1)), msg, None, None)
+            if self.p.returncode == 28:
+                raise TimeoutError(msg)
+            raise ConnectionError(msg)
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self.p.poll() is None:
+            self.p.kill()
+        self.p.wait()
+        self.p.stdout.close()
+        self.p.stderr.close()
+
+
+def _open(req: urllib.request.Request, timeout: int):
+    """urlopen, or Windows' curl.exe over IPv4 when Python cannot connect.
+
+    Seen on real PCs: Python misses a root certificate that Windows has (GitHub), or IPv6 is cut (Hugging Face).
+    curl checks the certificate too, and the size and SHA-256 are checked after the download either way.
+    """
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError:
+        raise
+    except OSError as err:
+        exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+        if isinstance(getattr(err, "reason", None), socket.gaierror) or not exe.is_file():
+            raise
+        return _CurlResponse(exe, req.full_url, timeout)
+
+
+def download(e: dict, dest_dir: Path, detect_tag: Callable[[Path], str],
+             progress: Callable[[int, int], None] | None = None,
+             cancel: threading.Event | None = None,
+             opener: Callable[..., object] = _open) -> Path:
+    """Download catalog entry ``e`` into ``dest_dir`` and return the installed path.
+
+    ``detect_tag(path)`` returns the bridge tag Light AI would use for a file; the file is
+    only installed when it equals ``e["bridge_tag"]``. Raises DownloadError on any failure,
+    leaving no partial file behind.
+    """
+    dest_dir = Path(dest_dir)
+    part = dest_dir / ".download" / e["file"]
+    total = int(e["size"])
+    try:
+        part.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        raise DownloadError(f"cannot create the models folder: {_reason(err)}") from err
+    try:
+        dest = target_path(e, dest_dir)
+    except OSError as err:
+        raise DownloadError(f"cannot read the models folder: {_reason(err)}") from err
+    if dest.exists():
+        if _sha256(dest) == e["sha256"]:
+            return dest  # already installed under this name
+        raise DownloadError(f"{e['file']} and {dest.name} are both taken by other files in the models folder; "
+                            "rename or remove one of them")
+    h = hashlib.sha256()
+    got = 0
+    try:
+        req = urllib.request.Request(e["url"], headers={"User-Agent": "LightAI-model-download"})
+        with opener(req, timeout=TIMEOUT_S) as resp, open(part, "wb") as fh:
+            status = getattr(resp, "status", 200)
+            if status != 200:
+                raise DownloadError(f"server error (HTTP {status})")
+            length = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+            if length is not None and length.isdigit() and int(length) != total:
+                raise DownloadError(f"the server is offering a different file ({int(length):,} bytes "
+                                    f"instead of {total:,}); it may have been updated upstream")
+            if progress:
+                progress(0, total)
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("download cancelled")
+                chunk = resp.read(CHUNK)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > total:
+                    raise DownloadError("the server sent more data than expected; download stopped")
+                h.update(chunk)
+                fh.write(chunk)
+                if progress:
+                    progress(got, total)
+        if got != total:
+            raise DownloadError(f"the download stopped early ({got:,} of {total:,} bytes)")
+        if h.hexdigest() != e["sha256"]:
+            raise DownloadError("the file is damaged or not the expected one (SHA-256 does not match)")
+        tag = detect_tag(part)
+        if tag != e["bridge_tag"]:
+            raise DownloadError(f"the file is not a {e['bridge_tag']} model (Light AI reads it as {tag})")
+        os.replace(part, dest)
+        return dest
+    except DownloadError:
+        raise
+    except Exception as err:
+        raise DownloadError(_reason(err)) from err
+    finally:
+        if part.exists():
+            try:
+                part.unlink()
+            except OSError:
+                pass

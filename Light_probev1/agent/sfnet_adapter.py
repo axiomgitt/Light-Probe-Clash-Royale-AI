@@ -110,6 +110,13 @@ def load_sfnet(path: str | Path, device: str = "cpu") -> SfNetLoaded:
     EA, tables = _model_code()
     from model_core.nn.sf_net import SFNet, SFNetConfig
     path = Path(path)
+    # SF-Net reste sur CPU : ses noyaux SDPA/masques produisent des NaN sur CUDA (batch=1)
+    # et 1 seul thread : 63 ms/decision au repos (47 ms a 2), mais 110 ms au pire quand le PC est charge,
+    # alors que 2 threads s'attendent l'un l'autre et montent a 0,5 s et plus.
+    try:
+        torch.set_num_threads(1)
+    except Exception:
+        pass
     ck = torch.load(str(path), map_location="cpu", weights_only=True)
     cfg = dict(ck["model_config"])
     cfg["policy_params"] = POLICY
@@ -117,7 +124,7 @@ def load_sfnet(path: str | Path, device: str = "cpu") -> SfNetLoaded:
     model.load_state_dict(ck["model_ema"])
     names = json.loads((HOME / "engine_names.json").read_text("utf-8"))["names"]
     return SfNetLoaded(model=model, EA=EA, tables=tables, names=names,
-                       checkpoint_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                       checkpoint_sha256=hashlib.sha256(path.read_bytes()).hexdigest(), device="cpu")
 
 
 def _int(v: Any, default: int = 0) -> int:
@@ -147,6 +154,7 @@ class SfNetSession:
         self.owner = int(owner)
         self.seed = seed
         self.card_name = name_maps.card_name
+        self.evolved_buildings = name_maps.EVOLVED_BUILDINGS
         self.raw: dict | None = None       # raw reader frame, set by the bridge before decide()
         cards = self.T.cards
         self.by_gid: dict[int, dict[int, dict]] = {}
@@ -170,8 +178,10 @@ class SfNetSession:
         self.commands_seen: set[tuple] = set()
         self.travelling: list[dict] = []              # enemy commands not landed yet
         self.play_map: dict[tuple[int, int], int] = {}    # (side, the game's play number) -> play index
+        self.play_land: dict[tuple[int, int], dict[int, int]] = {}     # (side, landing tick) -> {card: play index}
         self.evolution: dict[int, int] = {}
         self.targets: dict[int, int] = {}              # unit -> the unit it is after
+        self.enemy_ability_cd: dict[int, dict[str, Any]] = {}   # observed enemy hero/champion ability cooldown
         self.unknown: Counter = Counter()
         self.replaced: Counter = Counter()
         self.notes: Counter = Counter()
@@ -196,6 +206,7 @@ class SfNetSession:
         """The model's forms of a card. commandCardId keeps the real id when Light had to substitute cardId."""
         for key in ("commandCardId", "deckCardId", "cardId"):
             gid = _int(item.get(key))
+            gid = self.evolved_buildings.get(gid, gid)
             card = self.by_gid.get(gid)
             # an evolved or hero unit carries the id of its form: 13000058 is 26000058 evolved, 203000018 is 26000018's hero
             form = {13: 1, 203: 2}.get(gid // 1_000_000)
@@ -304,7 +315,7 @@ class SfNetSession:
                 for rec in self.own:
                     same = rec.get("deck_index") == c.get("deckSlot") if kind == "play" else rec.get("cgid") == what
                     if rec["kind"] == kind and same and not rec.get("seen"):
-                        rec.update(seen=True, number=what - 1)
+                        rec.update(seen=True, land=landed)
                         self._set_landing(rec, landed)
                         break
                 else:
@@ -322,7 +333,7 @@ class SfNetSession:
             else:
                 rec.update(cgid=what, caster_name=names.get(what))
             self.count[side] += 1
-            self.travelling.append(dict(rec, number=what - 1))
+            self.travelling.append(dict(rec, land=landed))
             self.notes["enemy_commands"] += 1
             if SEE_ENEMY:
                 self.seat._push((tick, 0, 0, landed, side, rec["source_index"]), "opp_cmd", (rec, tick - tap))
@@ -339,9 +350,26 @@ class SfNetSession:
 
     def _accept(self, rec: dict, tick: int) -> None:
         side, index = rec["owner"], self._landed(rec["owner"])
-        self.card_play[side, rec.get("card_gid") or rec.get("gid")] = (index, tick)
+        gid = rec.get("card_gid") or rec.get("gid")
+        self.card_play[side, gid] = (index, tick)
+        if rec.get("land") is not None:
+            self.play_land.setdefault((side, rec["land"]), {})[gid] = index
         if rec.get("number") is not None:
             self.play_map[side, rec["number"]] = index
+
+    def _learn_number(self, o: dict, gid: int | None) -> None:
+        """Ties the game's play number of a unit to the play that landed on its landing tick.
+
+        The number in a command also counts the abilities used, the number on a unit does not: they drift apart
+        after the first ability, so only the landing tick can link the two.
+        """
+        number, side = self._play_number(o), _int(o["owner"])
+        if number is None or number < 0 or (side, number) in self.play_map:
+            return
+        plays = self.play_land.get((side, _int(o.get("landTick")))) or {}
+        index = plays.get(gid) if gid in plays else next(iter(plays.values())) if len(plays) == 1 else None
+        if index is not None:
+            self.play_map[side, number] = index
 
     def _enemy_plays(self, fresh: list[dict], tick: int) -> None:
         side = 1 - self.owner
@@ -354,6 +382,7 @@ class SfNetSession:
             uid = _int(o["nativeObjectId"])
             gid = _int(next(iter(card.values()))["native_gid"])
             form = self._play_class(card, self._name(o), uid // 1_000_000)
+            self._learn_number(o, gid)
             last, number = self.card_play.get((side, gid)), self._play_number(o)
             if number is None:
                 known = last is not None and tick - last[1] < SAME_PLAY
@@ -412,6 +441,7 @@ class SfNetSession:
     def _link(self, fresh: list[dict]) -> None:
         for o in fresh:
             card, number = self._card(o), self._play_number(o)
+            self._learn_number(o, _int(next(iter(card.values()))["native_gid"]) if card else None)
             if number is not None:
                 key = (_int(o["owner"]), number)
                 if key in self.play_map:
@@ -467,18 +497,40 @@ class SfNetSession:
         slots = []
         timers = {u: t for t in self.raw.get("abilityTimers") or () if _int(t.get("owner"), -1) == owner
                   for u in t.get("objectIds") or ()}
+        tick = _int(self.raw.get("tick"))
         for o in objects:
             uid = _int(o["nativeObjectId"])
             if _int(o["owner"]) == owner and self._name(o) in self.T.ability_costs and len(slots) < 4:
                 if uid not in timers and o.get("name") not in self.T.ability_costs:
                     continue                  # a stand-in: no ability unless the game shows a timer for it
-                # ours: ready when the game shows the button; theirs: assumed available
+                # ours: ready when the game shows the button; theirs: estimated cooldown from observed cast
                 ready, uses = uid in abilities if mine else True, -1
                 wait = 0 if ready else 1000
                 if uid in timers and (mine or SEE_ENEMY):
                     left = max(0, _int(timers[uid].get("remainingCooldownMs")))
                     wait, uses = (left if not mine else 0 if ready else max(1, left)), _int(
                         timers[uid].get("remainingCharges"), -1)
+                elif not mine:
+                    ab = self.enemy_ability_cd.get(uid)
+                    if ab is None:
+                        try:
+                            import live_view
+                            spec = live_view.ability_spec_for_object(o)
+                        except Exception:
+                            spec = None
+                        cd_ms = spec[1] if spec else 15000
+                        max_ch = spec[2] if spec else None
+                        ab = {"cd_ms": cd_ms, "max_ch": max_ch, "used": 0, "last_tick": -9999, "casting": False}
+                        self.enemy_ability_cd[uid] = ab
+                    casting = (_int(o.get("stateRaw")) in (7, 10)) or bool(_int(o.get("tags")) & (1 << 50))
+                    if casting and not ab["casting"] and (tick - ab["last_tick"]) >= 20:
+                        ab["last_tick"] = tick
+                        ab["used"] += 1
+                    ab["casting"] = casting
+                    if ab["last_tick"] >= 0:
+                        wait = max(0, ab["cd_ms"] - max(0, tick - ab["last_tick"]) * 50)
+                    if ab["max_ch"] is not None:
+                        uses = max(0, ab["max_ch"] - ab["used"])
                 slots.append({"card": 1, "cooldown": wait, "uses": uses, "card_match": 1, "ab_ad": 1,
                               "unit_index": self.object_play.get(uid, -1)})
         return {"owner": owner, "hand": hand, "queue": queue, "elixir_fixed": elixir, "ab_slots": slots,
@@ -532,12 +584,23 @@ class SfNetSession:
     def _read_evolutions(self, obs: Any) -> None:
         """The game's own evolution counter, so that joining late or a missed play cannot shift it."""
         me = next((p for p in obs.players if int(p.owner) == self.owner), None)
-        for st in getattr(me, "evolution_runtime_states", ()) or ():
-            slot, done = getattr(st, "deck_slot", None), getattr(st, "deployments_in_cycle", None)
-            if slot is None or done is None or not 0 <= int(slot) < 8 or self.deck[int(slot)]["cycle"] is None:
+        states = getattr(me, "evolution_runtime_states", ()) or ()
+        if states:
+            for st in states:
+                slot, done = getattr(st, "deck_slot", None), getattr(st, "deployments_in_cycle", None)
+                if slot is None or done is None or not 0 <= int(slot) < 8 or self.deck[int(slot)]["cycle"] is None:
+                    continue
+                cycle = int(self.deck[int(slot)]["cycle"])
+                self.evolution[int(slot)] = cycle if getattr(st, "ready", False) else min(int(done), cycle - 1)
+            return
+        prog = self._player(self.owner).get("evolutionProgress") or ()
+        for slot, done in enumerate(prog[:8]):
+            if self.deck[slot]["cycle"] is None:
                 continue
-            cycle = int(self.deck[int(slot)]["cycle"])
-            self.evolution[int(slot)] = cycle if getattr(st, "ready", False) else min(int(done), cycle - 1)
+            cycle = int(self.deck[slot]["cycle"])
+            d_val = _int(done, 0)
+            if 0 <= d_val <= cycle:
+                self.evolution[slot] = d_val
 
     # ------------------------------------------------------------------ decision
     def decide(self, obs: Any, force_act: bool = False) -> Any:
@@ -612,7 +675,11 @@ class SfNetSession:
             if int(d["cgid"]) not in sources:
                 return wait, None
             slot = None
-            rec = dict(base, kind="ability", cgid=int(d["cgid"]), x=0, y=0)
+            unit = next((o for o in self.raw.get("objects") or ()
+                         if _int(o.get("nativeObjectId")) == int(d["cgid"])), None)
+            # the caster's name gives the ability's price: without it the model thinks it is free
+            rec = dict(base, kind="ability", cgid=int(d["cgid"]), x=0, y=0,
+                       caster_name=self._name(unit) if unit else None)
             action = ActionV1(owner=self.owner, kind=ActionKind.ACTIVATE_ABILITY, source_entity=int(d["cgid"]),
                               metadata={"ability_slot": sources.index(int(d["cgid"])) + 1})
         else:

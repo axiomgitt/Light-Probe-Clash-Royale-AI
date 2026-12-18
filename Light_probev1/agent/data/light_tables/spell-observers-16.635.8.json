@@ -1,0 +1,398 @@
+{
+  "data_version": "16.635.8",
+  "projectiles": {
+    "FireballSpell": {
+      "card_id": 28000000,
+      "card": "Fireball",
+      "label": "Fireball",
+      "public_name": "FireballSpell"
+    },
+    "ArrowsSpell": {
+      "card_id": 28000001,
+      "card": "Arrows",
+      "label": "Arrows",
+      "public_name": "ArrowsSpell"
+    },
+    "RocketSpell": {
+      "card_id": 28000003,
+      "card": "Rocket",
+      "label": "Rocket",
+      "public_name": "RocketSpell"
+    },
+    "GoblinBarrelSpell": {
+      "card_id": 28000004,
+      "card": "GoblinBarrel",
+      "label": "Goblin Barrel",
+      "public_name": "GoblinBarrelSpell"
+    },
+    "GoblinBarrelSpell_EV1": {
+      "card_id": 28000004,
+      "card": "GoblinBarrel",
+      "label": "Goblin Barrel",
+      "public_name": "GoblinBarrelSpell_EV1"
+    },
+    "GoblinBarrelSpell_EV1_Decoy": {
+      "card_id": 28000004,
+      "card": "GoblinBarrel",
+      "label": "Goblin Barrel",
+      "public_name": "GoblinBarrelSpell_EV1"
+    },
+    "LogProjectile": {
+      "card_id": 28000011,
+      "card": "Log",
+      "label": "The Log",
+      "public_name": "LogProjectile"
+    },
+    "LogProjectileRolling": {
+      "card_id": 28000011,
+      "card": "Log",
+      "label": "The Log",
+      "public_name": "LogProjectileRolling"
+    },
+    "BarbLogHeroProjectile": {
+      "card_id": 28000015,
+      "card": "BarbLog",
+      "label": "Barbarian Barrel",
+      "public_name": "BarbLogHeroProjectile"
+    },
+    "BarbLogHeroProjectileReRolling": {
+      "card_id": 28000015,
+      "card": "BarbLog",
+      "label": "Barbarian Barrel",
+      "public_name": "BarbLogHeroProjectileReRolling"
+    },
+    "BarbLogHeroProjectileRolling": {
+      "card_id": 28000015,
+      "card": "BarbLog",
+      "label": "Barbarian Barrel",
+      "public_name": "BarbLogHeroProjectileRolling"
+    },
+    "BarbLogProjectile": {
+      "card_id": 28000015,
+      "card": "BarbLog",
+      "label": "Barbarian Barrel",
+      "public_name": "BarbLogProjectile"
+    },
+    "BarbLogProjectileRolling": {
+      "card_id": 28000015,
+      "card": "BarbLog",
+      "label": "Barbarian Barrel",
+      "public_name": "BarbLogProjectileRolling"
+    },
+    "SnowballSpell": {
+      "card_id": 28000017,
+      "card": "Snowball",
+      "label": "Giant Snowball",
+      "public_name": "SnowballSpell"
+    },
+    "SnowballSpell_EV1": {
+      "card_id": 28000017,
+      "card": "Snowball",
+      "label": "Giant Snowball",
+      "public_name": "SnowballSpell_EV1"
+    },
+    "SnowballSpell_EV1_Rolling": {
+      "card_id": 28000017,
+      "card": "Snowball",
+      "label": "Giant Snowball",
+      "public_name": "SnowballSpell_EV1_Rolling"
+    },
+    "SnowballSpell_EV1_Rolling_after_first_capture": {
+      "card_id": 28000017,
+      "card": "Snowball",
+      "label": "Giant Snowball",
+      "public_name": "SnowballSpell_EV1_Rolling_after_first_capture"
+    },
+    "GoblinMorphProjectile": {
+      "card_id": 28000020,
+      "card": "GoblinPartyRocket",
+      "label": "GoblinPartyRocket",
+      "public_name": "GoblinMorphProjectile"
+    },
+    "BowlerHeroProjectile": {
+      "card_id": 203000034,
+      "card": "Bowler",
+      "label": "Hero Bowler",
+      "public_name": "BowlerHeroProjectile"
+    },
+    "BowlerHero_SiegeProjectile": {
+      "card_id": 203000034,
+      "card": "Bowler",
+      "label": "Hero Bowler",
+      "public_name": "BowlerHero_SiegeProjectile"
+    },
+    "BowlerHero_SiegeProjectile_CloseRange": {
+      "card_id": 203000034,
+      "card": "Bowler",
+      "label": "Hero Bowler",
+      "public_name": "BowlerHero_SiegeProjectile_CloseRange"
+    },
+    "IceWizardHeroProjectile": {
+      "card_id": 203000023,
+      "card": "IceWizard",
+      "label": "Hero Ice Wizard",
+      "public_name": "IceWizardHeroProjectile"
+    },
+    "BalloonHero_Skeletrooper_Projectile": {
+      "card_id": 203000006,
+      "card": "Balloon",
+      "label": "Hero Balloon",
+      "public_name": "BalloonHero_Skeletrooper_Projectile"
+    },
+    "BombTowerProjectile": {
+      "card_id": 27000004,
+      "card": "BombTower",
+      "label": "Bomb Tower",
+      "public_name": "BombTowerProjectile"
+    },
+    "WizardHeroAbilityProjectile": {
+      "card_id": 203000017,
+      "card": "Wizard",
+      "label": "Hero Wizard",
+      "public_name": "WizardHeroAbilityProjectile"
+    },
+    "Wizard_hero_ground_projectile": {
+      "card_id": 203000017,
+      "card": "Wizard",
+      "label": "Hero Wizard",
+      "public_name": "Wizard_hero_ground_projectile"
+    },
+    "BombSkeletonProjectile": {
+      "card_id": 26000013,
+      "card": "Bomber",
+      "label": "Bomber",
+      "public_name": "BombSkeletonProjectile"
+    },
+    "MegaMinionHeroProjectile": {
+      "card_id": 203000039,
+      "card": "MegaMinion",
+      "label": "Hero Mega Minion",
+      "public_name": "MegaMinionHeroProjectile"
+    }
+  },
+  "areas": {
+    "Rage": {
+      "card_id": 28000002,
+      "card": "Rage",
+      "label": "Rage",
+      "public_name": "Rage",
+      "radius": 3000
+    },
+    "RageDamage": {
+      "card_id": 28000002,
+      "card": "Rage",
+      "label": "Rage",
+      "public_name": "RageDamage",
+      "radius": 3000
+    },
+    "RageBarbarianDummyForSpawn": {
+      "card_id": 26000035,
+      "card": "Lumberjack",
+      "label": "Lumberjack",
+      "public_name": "RageBarbarianDummyForSpawn",
+      "radius": 0,
+      "versions": [160635013],
+      "abis": ["x86_64"]
+    },
+    "BarbarianRage": {
+      "card_id": 26000035,
+      "card": "Lumberjack",
+      "label": "Lumberjack",
+      "public_name": "BarbarianRage",
+      "radius": 3000,
+      "versions": [160635013],
+      "abis": ["x86_64"]
+    },
+    "BarbarianRageDamage": {
+      "card_id": 26000035,
+      "card": "Lumberjack",
+      "label": "Lumberjack",
+      "public_name": "BarbarianRageDamage",
+      "radius": 3000,
+      "versions": [160635013],
+      "abis": ["x86_64"]
+    },
+    "Freeze": {
+      "card_id": 28000005,
+      "card": "Freeze",
+      "label": "Freeze",
+      "public_name": "Freeze",
+      "radius": 3000
+    },
+    "Lightning": {
+      "card_id": 28000007,
+      "card": "Lightning",
+      "label": "Lightning",
+      "public_name": "Lightning",
+      "radius": 3500
+    },
+    "Zap": {
+      "card_id": 28000008,
+      "card": "Zap",
+      "label": "Zap",
+      "public_name": "Zap",
+      "radius": 2500
+    },
+    "Zap_EV1": {
+      "card_id": 13000085,
+      "card": "Zap",
+      "label": "Zap",
+      "public_name": "Zap_EV1",
+      "radius": 2500
+    },
+    "DummyZap_EV1_Visual": {
+      "card_id": 13000085,
+      "card": "Zap",
+      "label": "Zap",
+      "public_name": "DummyZap_EV1_Visual",
+      "radius": 0
+    },
+    "Zap_EV1_SpawnAOE_medium": {
+      "card_id": 13000085,
+      "card": "Zap",
+      "label": "Zap",
+      "public_name": "Zap_EV1_SpawnAOE_medium",
+      "radius": 3000
+    },
+    "Poison": {
+      "card_id": 28000009,
+      "card": "Poison",
+      "label": "Poison",
+      "public_name": "Poison",
+      "radius": 3500
+    },
+    "Graveyard_rework": {
+      "card_id": 28000010,
+      "card": "Graveyard",
+      "label": "Graveyard",
+      "public_name": "Graveyard_rework",
+      "radius": 4000
+    },
+    "Tornado": {
+      "card_id": 28000012,
+      "card": "Tornado",
+      "label": "Tornado",
+      "public_name": "Tornado",
+      "radius": 5500
+    },
+    "Clone": {
+      "card_id": 28000013,
+      "card": "Clone",
+      "label": "Clone",
+      "public_name": "Clone",
+      "radius": 3000
+    },
+    "Earthquake": {
+      "card_id": 28000014,
+      "card": "Earthquake",
+      "label": "Earthquake",
+      "public_name": "Earthquake",
+      "radius": 3500
+    },
+    "RoyalDeliveryArea": {
+      "card_id": 28000018,
+      "card": "RoyalDelivery",
+      "label": "Royal Delivery",
+      "public_name": "RoyalDeliveryArea",
+      "radius": 3000
+    },
+    "GlobalClone": {
+      "card_id": 28000019,
+      "card": "GlobalClone",
+      "label": "GlobalClone",
+      "public_name": "GlobalClone",
+      "radius": 30000
+    },
+    "WarmAOE": {
+      "card_id": 28000021,
+      "card": "WarmSpell",
+      "label": "WarmSpell",
+      "public_name": "WarmAOE",
+      "radius": 4000
+    },
+    "DarkMagicAOE": {
+      "card_id": 28000023,
+      "card": "DarkMagic",
+      "label": "DarkMagic",
+      "public_name": "DarkMagicAOE",
+      "radius": 2500
+    },
+    "GoblinCurse": {
+      "card_id": 28000024,
+      "card": "GoblinCurse",
+      "label": "Goblin Curse",
+      "public_name": "GoblinCurse",
+      "radius": 3000
+    },
+    "GoblinCurseBase": {
+      "card_id": 28000024,
+      "card": "GoblinCurse",
+      "label": "Goblin Curse",
+      "public_name": "GoblinCurseBase",
+      "radius": 3000
+    },
+    "Vines_AeO": {
+      "card_id": 28000026,
+      "card": "Vines",
+      "label": "Vines",
+      "public_name": "Vines_AeO",
+      "radius": 2500
+    },
+    "ValkyrieHero_AEO": {
+      "card_id": 203000011,
+      "card": "Valkyrie",
+      "label": "Hero Valkyrie",
+      "public_name": "ValkyrieHero_AEO",
+      "radius": 2500
+    },
+    "IceWizardHero_FreezeAeo": {
+      "card_id": 203000023,
+      "card": "IceWizard",
+      "label": "Hero Ice Wizard",
+      "public_name": "IceWizardHero_FreezeAeo",
+      "radius": 2500
+    },
+    "IceWizardHero_FreezeAeo_Dummy": {
+      "card_id": 203000023,
+      "card": "IceWizard",
+      "label": "Hero Ice Wizard",
+      "public_name": "IceWizardHero_FreezeAeo_Dummy",
+      "radius": 2500
+    },
+    "Knight_hero_TauntAEO": {
+      "card_id": 203000000,
+      "card": "Knight",
+      "label": "Hero Knight",
+      "public_name": "Knight_hero_TauntAEO",
+      "radius": 6500
+    },
+    "IceGolemiteHero_Death_Aeo": {
+      "card_id": 203000038,
+      "card": "IceGolemite",
+      "label": "Hero Ice Golem",
+      "public_name": "IceGolemiteHero_Death_Aeo",
+      "radius": 2000
+    },
+    "WizardHero_MiniTornadoAEO": {
+      "card_id": 203000017,
+      "card": "Wizard",
+      "label": "Hero Wizard",
+      "public_name": "WizardHero_MiniTornadoAEO",
+      "radius": 4000
+    },
+    "IceGolemiteHero_Damage_AEO": {
+      "card_id": 203000038,
+      "card": "IceGolemite",
+      "label": "Hero Ice Golem",
+      "public_name": "IceGolemiteHero_Damage_AEO",
+      "radius": 4000
+    },
+    "IceGolemiteHero_Slow_AEO": {
+      "card_id": 203000038,
+      "card": "IceGolemite",
+      "label": "Hero Ice Golem",
+      "public_name": "IceGolemiteHero_Slow_AEO",
+      "radius": 4000
+    }
+  }
+}

@@ -134,6 +134,39 @@ class LiveViewTest(unittest.TestCase):
         self.assertEqual(V.pretty("IceSpirits"), "Ice Spirit")
         self.assertEqual(V.pretty("HogRider"), "Hog Rider")
 
+    def test_enemy_hero_ability_cooldown_and_elixir_cost(self):
+        costs = dict(COSTS)
+        costs[26000072] = 5.0  # Archer Queen
+        v = V.EnemyView(1, costs, lambda _ms: 28000)
+        v.start(0, 8.0)
+        # Archer Queen appears on board (ready, not casting yet)
+        v.update({"tick": 100, "objects": [
+            {"nativeObjectId": 5000050, "owner": 1, "kind": "troop", "name": "ArcherQueen",
+             "cardId": 26000072, "hp": 1000, "maxHp": 1000, "stateRaw": 1, "tags": 0}
+        ]})
+        s1 = v.snapshot()
+        self.assertEqual(len(s1["abilities"]), 1)
+        self.assertTrue(s1["abilities"][0]["ready"])
+        elx_before = s1["elixir"]
+        # Archer Queen activates ability (stateRaw=10)
+        v.update({"tick": 120, "objects": [
+            {"nativeObjectId": 5000050, "owner": 1, "kind": "troop", "name": "ArcherQueen",
+             "cardId": 26000072, "hp": 1000, "maxHp": 1000, "stateRaw": 10, "tags": 0}
+        ]})
+        s2 = v.snapshot()
+        self.assertFalse(s2["abilities"][0]["ready"])
+        self.assertGreater(s2["abilities"][0]["cooldown_s"], 15.0)
+        # Elixir should have dropped by ~1 (ability cost) minus regen over 20 ticks (~0.36)
+        self.assertLess(s2["elixir"], elx_before)
+        # After 17s (340 ticks), ability is ready again
+        v.update({"tick": 460, "objects": [
+            {"nativeObjectId": 5000050, "owner": 1, "kind": "troop", "name": "ArcherQueen",
+             "cardId": 26000072, "hp": 1000, "maxHp": 1000, "stateRaw": 1, "tags": 0}
+        ]})
+        s3 = v.snapshot()
+        self.assertTrue(s3["abilities"][0]["ready"])
+        self.assertEqual(s3["abilities"][0]["cooldown_s"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
