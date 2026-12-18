@@ -86,4 +86,4 @@ cd agent
 ## Licence and credits
 
 MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/Light_probev1/CREDITS.md): other parts keep their own licences.
-Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · FirstLight CR · CRForge · TowerBench · SF-Net · ZilchAI.
+Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · FirstLight CR · CRForge · TowerBench ·
