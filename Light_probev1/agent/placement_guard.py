@@ -1,4 +1,4 @@
-"""Garde-fou de placement post-decision (adapte de ZilchAI `placement_guard.py`).
+"""Garde-fou de placement post-decision.
 
 Corrige les quasi-rates geometriques connus juste avant le tap, sans toucher au modele IA :
 - G-916 (Tour de l'Enfer vs Arc-X ennemi) : si le modele pose une Tour de l'Enfer dans la bande

@@ -1,4 +1,4 @@
-"""Automate de session hors-combat (adapte de ZilchAI `autoplay.py`).
+"""Automate de session hors-combat.
 
 Gere les modes de session (`off`, `games`, `wins`, `nonstop`), le budget de reprises en gemmes,
 et la recuperation d'ecrans/popups via `UiProbe`.

@@ -1,4 +1,4 @@
-SF-Net ("Standard Free Version") by Clash AI.
-This code was written by the author of Clash AI and is shared here with the author's agreement.
+SF-Net ("Standard Free Version").
+This code is not ours: it is shared here with its author's agreement.
 It is not covered by Light AI's MIT license: ask the author before reusing it elsewhere.
 The model weights are not included.

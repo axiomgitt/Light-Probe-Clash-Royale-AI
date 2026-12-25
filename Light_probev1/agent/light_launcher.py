@@ -61,6 +61,7 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 BRIDGE_ALL = "All bridges"
 BRIDGE_LIGHT_V4 = "Light V4 (PolicySessionV4)"
 BRIDGE_CR_RL = "cr-rl-public (Net)"
+BRIDGE_PLANC = "Plan C (Entity V2)"
 BRIDGE_BUTTERCUP = "Buttercup by B) (v3)"
 BRIDGE_GOLEMSMASH = "GolemSmash (ONNX)"
 BRIDGE_SFNET = "SF-Net (local)"
@@ -173,6 +174,8 @@ def detect_checkpoint_bridge(path: Path) -> str:
                         return BRIDGE_SFNET
                     if b"gate_window_ms" in blob and b"gate_actions" in blob:
                         return BRIDGE_BUTTERCUP
+                    if b"ent_uid.weight" in blob and b"dynamic_combat" in blob:
+                        return BRIDGE_PLANC
                     if b"noop_bias" in blob and b"unit_emb.weight" in blob:
                         return BRIDGE_CR_RL
                     break
@@ -209,6 +212,8 @@ def bridge_meta(bridge: str) -> tuple[str, str, str]:
         return "Buttercup", "ButtercupSession", ACCENT_MAGENTA
     if bridge == BRIDGE_CR_RL:
         return "cr-rl", "CrRlSession", ACCENT_VIOLET_SOFT
+    if bridge == BRIDGE_PLANC:
+        return "Plan C", "PlanCSession", ACCENT_OK
     if bridge == BRIDGE_GOLEMSMASH:
         return "GolemSmash", "GolemSmashSession", ACCENT_AMBER
     if bridge == BRIDGE_SFNET:
@@ -225,8 +230,10 @@ def expected_deck_for_model(name: str, bridge: str) -> tuple[str, set[int]]:
         return "Evo Ebarbs / Battle Ram", set()
     if bridge == BRIDGE_CR_RL:
         return "General / Meta", set()
+    if bridge == BRIDGE_PLANC:
+        return ("Evo Furnace / Hero E-Wiz", set()) if "kylmaro" in low else ("Graveyard Poison", set())
     if bridge == BRIDGE_GOLEMSMASH:
-        return "Golem (any deck)", set()
+        return "Golem / Hero Mini P.E.K.K.A", set()
     if bridge == BRIDGE_SFNET:
         return "Any deck", set()
     return "General", set()
@@ -1185,7 +1192,7 @@ class LightLauncherApp(tk.Tk):
         tk.Label(cfg_card, text="Bridge", font=("Segoe UI", 8), bg=BG_SURFACE, fg=FG_SUB).pack(anchor="w", pady=(0, 3))
         self._combo_bridge = ttk.Combobox(
             cfg_card, textvariable=self._bridge_var,
-            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET),
+            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_PLANC, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET),
             state="readonly", font=("Segoe UI", 9), style="Dark.TCombobox",
         )
         self._combo_bridge.pack(fill=tk.X, pady=(0, 8))
@@ -1314,8 +1321,9 @@ class LightLauncherApp(tk.Tk):
         bridge_defs = [
             (BRIDGE_LIGHT_V4, "Light V4", "PolicySessionV4", "Graveyard"),
             (BRIDGE_CR_RL, "cr-rl-public", "CrRlSession", "General / Meta"),
+            (BRIDGE_PLANC, "Plan C", "PlanCSession", "Graveyard Poison / Evo Furnace"),
             (BRIDGE_BUTTERCUP, "Buttercup by B)", "ButtercupSession", "Evo Ebarbs / Ram"),
-            (BRIDGE_GOLEMSMASH, "GolemSmash", "GolemSmashSession", "Golem (any deck)"),
+            (BRIDGE_GOLEMSMASH, "GolemSmash", "GolemSmashSession", "Golem / Hero Mini P.E.K.K.A"),
             (BRIDGE_SFNET, "SF-Net", "SfNetSession", "Any deck"),
         ]
         for idx, (bfull, btitle, bcls, bdeck) in enumerate(bridge_defs):

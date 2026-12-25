@@ -145,7 +145,7 @@ def export(folder,metadata_path=Path('runtime/frozen/metadata.json'),*,result_ov
     mode=mode_identity(manifest)
     raw_hl=result.get('high_level') if isinstance(result.get('high_level'),dict) else {}
     hl=sanitize_high_level_meta(dict(raw_hl,mode=mode['id'],outcome=result.get('outcome')))
-    report=dict(format='royalmind-live-replay/1',created_utc=datetime.now(timezone.utc).isoformat(),
+    report=dict(format='light-live-replay/1',created_utc=datetime.now(timezone.utc).isoformat(),
         opponent_name=OPPONENT_NAME,opponent_name_source='display_alias',
         battle_label=REPLAY_LABEL,label_source='owner_custom_label',replay_label=hl['replay_label'],high_level=hl,
         actual_game_mode=mode['id'],actual_game_mode_label=mode['label'],mode_evidence=mode['evidence'],
@@ -153,7 +153,7 @@ def export(folder,metadata_path=Path('runtime/frozen/metadata.json'),*,result_ov
         observation_profiles=manifest.get('observation_profiles',[]),own_side=own,own_deck=own_deck,
         opponent_cards_observed=enemy_cards,observed_start_tick=observed_start,result=result,counts=dict(counts),
         frames='frames.jsonl.gz',timeline='timeline.jsonl.gz',trajectory=trajectory,
-        trajectory_format='royalmind-live-trajectory/1',exact_policy_inputs=bool(inputs),
+        trajectory_format='light-live-trajectory/1',exact_policy_inputs=bool(inputs),
         training_ready=False,engine_replay_complete=False,training_touched=False,
         limitations=['Full opponent deck not recorded','Queue sampling can miss commands; spells/abilities incomplete',
                      'Command receipt time differs from execution time','Live observations and masks still differ from simulator',

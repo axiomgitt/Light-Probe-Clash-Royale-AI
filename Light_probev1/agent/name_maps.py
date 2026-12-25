@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,16 @@ from typing import Any
 SONDE = Path(__file__).resolve().parent.parent
 DATA = SONDE / "native_runner" / "data" / "competitive"
 
-# Evolutions that are not numbered like their card: Cannon, Inferno Tower, Archer Queen (13000069 would be Skeleton King)
-EVOLVED_BUILDINGS = {13_000_096: 27_000_000, 13_000_099: 27_000_003, 13_000_069: 26_000_072}
+# Evolutions and heroes that are not numbered like their card: read as "26" + the same end, 13000098 (evolved Mortar)
+# would be the Super Knight. The last ones were reported by willyy5 (GolemSmash).
+EVOLVED_BUILDINGS = {
+    13_000_096: 27_000_000, 13_000_099: 27_000_003, 13_000_069: 26_000_072,      # Cannon, Inferno Tower, Archer Queen
+    13_000_098: 27_000_002, 13_000_102: 27_000_006, 13_000_106: 27_000_010,      # Mortar, Tesla, Furnace
+    13_000_107: 27_000_012, 13_000_108: 27_000_013, 13_000_075: 26_000_085,      # Goblin Cage, Goblin Drill, Electro Giant
+    13_000_081: 28_000_004, 13_000_083: 28_000_006, 13_000_085: 28_000_008,      # Goblin Barrel, Mirror, Zap
+    13_000_094: 28_000_017,                                                      # Giant Snowball
+    203_000_076: 26_000_102, 203_000_088: 27_000_009, 203_000_107: 28_000_015,   # heroes: Berserker, Tombstone, Barbarian Barrel
+}
 
 
 def _load(name: str) -> dict:
@@ -165,12 +174,21 @@ def effect_radius(unit: str | None, card: str | None, gid: Any = None) -> float:
     return 0.0
 
 
+# Put down by a unit that dies or by an ability, with the name and the card id of their card: not a new play of it.
+# (Balloon and Giant Skeleton bombs, Mighty Miner's bomb, Rage Barbarian's bottle, hero Ice Wizard's cubes, Phoenix egg...)
+_SPAWNED = re.compile(r"(?:_Bomb|(?<!^)Bomb|Bottle(?:Evo)?|FloatingCube|IceCube|EvoGhost|Egg|NoRespawn|KingSkeleton"
+                      r"|_Summon_(?:Left|Right)|_Skeleton(?:_Interval)?|_Spectral|Turret|DummyBuilding)$")
+_SPAWNED_PAIRS = {("SkeletonBalloon", "Skeleton")}
+
+
 def is_card_own_object(card: str | None, unit: str | None) -> bool:
     """True when `unit` is an object the card itself puts down (a play), not a spawn/death unit/troop projectile."""
     if not card:
         return False
     if not unit:
         return True
+    if unit != card and (_SPAWNED.search(unit) or (card, unit) in _SPAWNED_PAIRS):
+        return False
     for placed in _tables()["card_places"].get(card, {card}):
         if unit == placed or unit.startswith(placed) or placed.startswith(unit):
             return True

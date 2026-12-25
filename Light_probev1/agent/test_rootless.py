@@ -1,4 +1,5 @@
 """Tests du mode Rootless sans MuMu : reconnexion, choix de l'instance, toucher rate, arret."""
+import json
 import os
 import sys
 import unittest
@@ -30,6 +31,73 @@ def _probe(reader):
         probe = rp.RootlessProbe()
     probe._reader, probe._phys, probe._attach = reader, mock.Mock(), lambda: None
     return probe
+
+
+class DuelDeckTests(unittest.TestCase):
+    """A duel keeps four decks in one list, the one being played first (seen live, 2026-12-25)."""
+
+    ACTIVE = [26000001, 26000018, 26000023, 26000047, 26000064, 28000004, 28000015, 28000018]
+    OTHER = [26000040, 26000012, 26000074, 26000034, 26000044, 26000056, 27000002, 28000001]
+
+    def world(self, count, cap, cards):
+        import struct
+        from rootless import pc_memory as M
+        mem = FakeMemory()
+        reader = M.PCMemoryReader.__new__(M.PCMemoryReader)
+        reader.proc, reader.game_version = mem, 172612006
+        offs = reader._offsets()
+        reader._read_vector = lambda *a, **k: None
+        w, deck, slots, hand = 0x2000000, 0x3000000, 0x4000000, 0x5000000
+        kings = (0x6000000, 0x7000000)
+        mem.put(w, 0x200, _E0=("Q", kings[0]), _E8=("Q", kings[1]), _88=("Q", deck), _90=("Q", deck),
+                _19C=("I", 300), _1A8=("I", 3980))
+        for side, king in enumerate(kings):
+            block = bytearray(max(offs["entity_head_bytes"], offs["player_read_bytes"]) + 0x400)
+            struct.pack_into("<Q", block, 0, mem.libg_base + 0x100)
+            for off, value in ((offs["entity_side_off"], side), (offs["entity_x_off"], 9000),
+                               (offs["entity_y_off"], (3000, 29000)[side])):
+                struct.pack_into("<I", block, off, value)
+            struct.pack_into("<QII", block, offs["player_hand_ptr_off"], hand, 4, 4)
+            mem.blocks[king] = bytes(block)
+        mem.blocks[hand] = struct.pack("<4I", 4, 5, 0, 3)
+        mem.put(deck, 0x40, _20=("Q", slots), _28=("I", cap), _2C=("I", count))
+        pointers = []
+        for i, card in enumerate(cards):
+            slot, data = 0x8000000 + i * 0x1000, 0x9000000 + i * 0x1000
+            mem.put(slot, 0x40, _10=("Q", data))
+            block = bytearray(0x800)
+            struct.pack_into("<Q", block, 0, mem.libg_base + 0x200)
+            struct.pack_into("<I", block, offs["card_id_off"], card)
+            mem.blocks[data] = bytes(block)
+            pointers.append(slot)
+        pointers += [0] * (count - len(pointers))
+        mem.blocks[slots] = struct.pack(f"<{count}Q", *pointers)
+        rows = []
+        self.assertTrue(reader._read_world(w, 1, rows))
+        return rows[0]
+
+    def test_the_deck_of_the_round_is_read(self):
+        row = self.world(32, 32, self.ACTIVE + self.ACTIVE + self.OTHER)
+        self.assertEqual([c["card_id"] for c in row["deck"]], self.ACTIVE)
+        self.assertEqual(row["hand_slots"], [4, 5, 0, 3])
+        self.assertEqual(row["duel"], {"start": 3980, "wait": 300})
+
+    def test_every_round_starts_at_zero(self):
+        """Values read in a live duel: ticks 4402, 4484 and 4653 showed 2:54, 2:50 and 2:42 on screen."""
+        from rootless.rootless_probe import duel_clock
+        for tick, shown in ((4402, 174), (4484, 170), (4653, 162)):
+            c = duel_clock({"start": 3980, "wait": 300}, tick)
+            self.assertEqual((c["round"], c["pause"]), (3980, False))
+            self.assertLess(abs(180 - (tick - c["base"]) / 20 - shown), 1.0)
+        self.assertEqual(duel_clock({"start": 0, "wait": 300}, 1812)["base"], 300)
+        for start, wait, tick in ((3980, 75, 4055), (3980, 298, 4278), (0, 0, 3964), (0, 40, 40)):
+            self.assertTrue(duel_clock({"start": start, "wait": wait}, tick)["pause"])        # deck being chosen
+        self.assertEqual(duel_clock(None, 1812), {"round": None, "base": 0, "pause": False})
+
+    def test_a_normal_battle_is_unchanged(self):
+        self.assertEqual([c["card_id"] for c in self.world(8, 8, self.OTHER)["deck"]], self.OTHER)
+        self.assertNotIn("deck", self.world(9, 16, self.OTHER))
+        self.assertNotIn("duel", self.world(8, 8, self.OTHER))
 
 
 class ProbeTests(unittest.TestCase):
@@ -98,6 +166,55 @@ class TouchTests(unittest.TestCase):
         with mock.patch.object(touch, "_connect_ipc", side_effect=RuntimeError("no MuMu")), \
              mock.patch.object(ipc_touch.time, "sleep"), self.assertRaises(B.BridgeError):
             touch.tap(10, 10)
+
+
+class TapSpeedTests(unittest.TestCase):
+    def _touch(self, human):
+        with mock.patch.object(ipc_touch.IpcTouch, "_connect_ipc"):
+            touch = ipc_touch.IpcTouch(B.Geometry())
+        touch._client = mock.Mock()
+        if not human:
+            touch._human = None
+        return touch
+
+    def test_a_card_takes_as_long_as_with_root(self):
+        for human in (True, False):
+            touch, spent = self._touch(human), []
+            for _ in range(30):
+                slept = []
+                with mock.patch.object(ipc_touch.time, "sleep", side_effect=slept.append), \
+                     mock.patch.object(ipc_touch.time, "perf_counter", side_effect=lambda: sum(slept)):
+                    record = touch.play(0, 1, 8, 10, use_swipe=False)
+                spent.append(sum(slept) * 1000)
+                self.assertEqual(record["timing"], 0)
+            self.assertLess(sum(spent) / len(spent), 50)
+            self.assertGreaterEqual(min(spent), 36)
+
+    def test_lost_cards_slow_the_touches_down(self):
+        touch = self._touch(True)
+        for confirmed in range(1, 30):
+            touch.note_results(confirmed, 1)          # one lost card among many: nothing changes
+        self.assertEqual(touch.timing, 0)
+        touch.note_results(0, 0)                      # next match
+        touch.note_results(1, 1)
+        touch.note_results(1, 2)
+        self.assertEqual(touch.timing, 1)
+        touch.note_results(1, 4)
+        touch.note_results(1, 9)
+        self.assertEqual(touch.timing, 2)             # never past the old, slowest setting
+
+    def test_the_end_of_a_duel_round_does_not_slow_the_touches(self):
+        touch = self._touch(True)
+        for _ in range(3):                            # one card refused as each round ends
+            touch.note_results(5, 1)
+            touch.new_round()
+        self.assertEqual(touch.timing, 0)
+        touch.note_results(1, 2)                      # real losses still count
+        self.assertEqual(touch.timing, 1)
+
+    def test_the_old_setting_can_be_forced(self):
+        with mock.patch.dict(ipc_touch.os.environ, {"LIGHT_IPC_TIMING": "safe"}):
+            self.assertEqual(self._touch(True).timing, 2)
 
 
 class ModelTests(unittest.TestCase):
@@ -219,22 +336,81 @@ class RichViewTest(unittest.TestCase):
         self.assertIsNone(RichView._evolutions([3] + [0] * 7, deck))
         self.assertIsNone(RichView._evolutions(None, deck))
 
-    def test_only_our_commands_are_read(self):
+    def battle(self, tick=500, commands=((111, 495, 3), (222, 494, 5)), own=1):
+        """A battle in memory: accounts, the queue of cards on their way, ability buttons, trophies and arena."""
         m, base = self.mem, 0x70000000
-        manager, world, ours, theirs, queue, items, card = (base + i * 0x1000000 for i in range(7))
-        m.put(world, 0x40, x30=("Q", theirs), x38=("Q", ours))
+        manager, world, ours, theirs, queue, items, card, foe_ctrl, foe_vec, foe_members, arena, sheet0, sheet1, foe = (
+            base + i * 0x1000000 for i in range(14))
+        m.put(world, 0x200, x30=("Q", theirs), x38=("Q", ours), x88=("Q", arena))
         m.put(ours, 8, x0=("Q", 111))
         m.put(theirs, 8, x0=("Q", 222))
-        m.put(manager, 0x40, x38=("Q", queue))
-        m.put(queue, 0x18, x8=("Q", items), x14=("i", 2))
-        m.put(card, 0x48, x44=("i", 26000014))
-        m.put(items, 16, x0=("Q", base + 0x8000000), x8=("Q", base + 0x9000000))
-        for addr, key in ((base + 0x8000000, 111), (base + 0x9000000, 222)):
-            m.put(addr, 0x54, x0=("Q", m.libg_base), x10=("i", 495), x14=("Q", key), x2c=("i", 9000),
-                  x30=("i", 20000), x38=("Q", card), x48=("I", 2 << 22), x50=("i", 3))
-        out = self.view._own_commands(manager, world, 1, 500, [{}, {"card_id": 26000014}])
-        self.assertEqual([(c["owner"], c["cardId"], c["deckSlot"], c["playNumber"]) for c in out],
-                         [(1, 26000014, 1, 3)])
+        m.put(manager, 0x100, x38=("Q", queue), xa8=("Q", world), xd8=("Q", sheet0), xe0=("Q", sheet1))
+        m.put(queue, 0x18, x8=("Q", items), x14=("i", len(commands)))
+        m.put(card, 0x48, x44=("i", 28000008))
+        m.put(items, 8 * max(1, len(commands)),
+              **{f"x{8 * i:x}": ("Q", base + 0x20000000 + i * 0x1000000) for i in range(len(commands))})
+        for i, (key, tap, number) in enumerate(commands):
+            m.put(base + 0x20000000 + i * 0x1000000, 0x54, x0=("Q", m.libg_base), x10=("i", tap), x14=("Q", key),
+                  x2c=("i", 9000), x30=("i", 20000), x38=("Q", card), x48=("I", 2 << 22), x50=("i", number))
+        m.put(foe, 0x420, x410=("Q", foe_ctrl))
+        m.put(foe_ctrl, 0xB0, x20=("Q", foe), x78=("i", 4200), x80=("i", 1), x98=("i", 8), xa0=("Q", foe_vec))
+        m.put(foe_vec, 0x10, x0=("Q", foe_members), xc=("i", 1))
+        m.put(foe_members, 8, x0=("Q", self.ENEMY))
+        m.put(arena, 0x48, x0=("Q", m.libg_base), x44=("I", 54000010))
+        m.text(arena, 0x48, 0x28, "Arena_L8")
+        m.put(arena, 0x48, x0=("Q", m.libg_base), x44=("I", 54000010), **self.name_fields(m, arena))
+        for sheet, key, trophies in ((sheet0, 222, 8700), (sheet1, 111, 8681)):
+            m.put(sheet, 0x98, x18=("Q", key), x88=("i", trophies))
+        deck = [{}, {"card_id": 26000014}]
+        raw = {"rows": [{"kind": "state", "address": hex(manager)},
+                        {"kind": "world", "own": own, "address": hex(world), "deck": deck,
+                         "player_address": hex(self.PLAYER), "opp_player_address": hex(foe)},
+                        self.row(self.HERO, 5000010, 1, 26000014), self.row(self.ENEMY, 5000011, 0, 26000003)]}
+        frame = {"ok": True, "tick": tick, "players": [{"owner": 1}, {"owner": 0}], "commands": [],
+                 "objects": [{"nativeObjectId": 5000010}, {"nativeObjectId": 5000011}]}
+        return manager, raw, frame
+
+    @staticmethod
+    def name_fields(m, addr):
+        head = m.read_va(addr, 0x48)
+        return {"x28": ("Q", int.from_bytes(head[0x28:0x30], "little")), "x30": ("Q", int.from_bytes(head[0x30:0x38], "little"))}
+
+    def test_cards_of_both_sides_are_read(self):
+        _, raw, frame = self.battle()
+        self.view.extras(raw, frame)
+        self.assertEqual([(c["owner"], c["cardId"], c["deckCardId"], c["deckSlot"], c["playNumber"])
+                          for c in frame["commands"]],
+                         [(1, 28000008, 26000014, 1, 3), (0, 28000008, 0, 1, 5)])
+
+    def test_an_enemy_card_that_landed_is_kept_a_moment(self):
+        """The game drops a card from its queue as it lands: a Zap would be missed by a reading every 5 ticks."""
+        def enemy(tick, commands=()):
+            _, raw, frame = self.battle(tick, commands)
+            self.view.extras(raw, frame)
+            return [c["playNumber"] for c in frame["commands"] if c["owner"] == 0]
+        self.assertEqual(enemy(500, ((222, 490, 5),)), [5])
+        self.assertEqual(enemy(505), [])            # gone before landing: cancelled, never played
+        self.assertEqual(enemy(512), [5])
+        self.assertEqual(enemy(550), [5])
+        self.assertEqual(enemy(551), [])
+        self.assertEqual(enemy(560, ((111, 555, 4),)), [])      # ours is never repeated
+        self.assertEqual(enemy(700, ((222, 690, 6),)), [6])
+        self.assertEqual(enemy(100), [])            # next battle: nothing left of the last one
+
+    def test_trophies_timers_and_arena(self):
+        manager, raw, frame = self.battle()
+        self.view.extras(raw, frame)
+        self.assertEqual([p["trophies"] for p in frame["players"]], [8681, 8700])
+        self.assertEqual([t for t in frame["abilityTimers"] if t["owner"] == 0],
+                         [{"owner": 0, "buttonState": 8, "remainingCooldownMs": 4200, "remainingCharges": 1,
+                           "objectIds": [5000011]}])
+        self.assertEqual(B.arena_of_refs(self.view.arena(manager)), "Arena_L8")
+        self.assertTrue(all("landTick" in o and "secondaryIndex" in o for o in frame["objects"]))
+
+    def test_no_account_number_leaves_the_reader(self):
+        manager, raw, frame = self.battle()
+        self.view.extras(raw, frame)
+        self.assertNotIn("account", json.dumps([frame, self.view.arena(manager)]).lower())
 
     def test_enemy_private_state_stays_unknown(self):
         _, rich = self.build()

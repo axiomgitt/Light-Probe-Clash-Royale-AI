@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import datetime as dt
 import functools
+import hashlib
 import json
 import os
 import shutil
@@ -54,6 +55,10 @@ def _crash_write(text: str) -> None:
 
 import light_launcher as L  # noqa: E402
 import model_catalog as MC  # noqa: E402
+import emotes as EM  # noqa: E402
+import session_rules as SR  # noqa: E402
+import setup_check as SC  # noqa: E402
+import golemsmash_rules  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +99,7 @@ if FROZEN:
     L.NULLS_FRIDA_SERVER = L.SONDE_DIR / "outils" / "frida" / "frida-server"
     L.NULLS_FRIDA_PY = L.SONDE_DIR / "outils" / "frida_env" / "Scripts" / "python.exe"
     L.NULLS_INJECT_JS = AGENT_DIR / "nulls_inject.js"
+    SR.OCR_SCRIPT = AGENT_DIR / "ocr_words.ps1"       # the .exe holds the Python code, not this script
 
 # ---------------------------------------------------------------------------
 # Match history: deck of each result (with evolutions / heroes) and game mode
@@ -163,12 +169,14 @@ def _mode_label(d: dict) -> str:
     arena = None
     for r in d.get("battle_refs") or ():
         if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
-                and str(r.get("name", "")).startswith("Arena_")):
+                and (str(r.get("name", "")).startswith("Arena_") or r.get("name") == "TrainingCamp")):
             arena = str(r["name"]); break
     if arena is None:
         return "Unknown"
     if re.fullmatch(r"Arena_L\d+", arena):
         return "Trophy Road"
+    if arena == "TrainingCamp":
+        return "Training Camp"
     if arena == "Arena_Legendary":
         return "Classic Challenge"
     return arena.replace("_", " ")
@@ -350,20 +358,28 @@ class _DeckBridge:
 WORLD_KEYS = {"cr": L.GAME_CR, "nr": L.GAME_NULLS}
 KEY_OF = {v: k for k, v in WORLD_KEYS.items()}
 WORLD_MAP_PATH = lambda: L.RUNS_DIR / "worlds.json"  # noqa: E731
-BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET)
+BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 DEFAULT_CFG = {
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
     "attest": True, "prep": True, "rich": True, "safe": True,
-    "dev": "auto", "mode": "Hybrid", "auto": True, "matches": 10,
+    "dev": "auto", "mode": "Hybrid", "auto": True, "start_first": False, "matches": 10,
     "stop3": False, "top": False, "sound": True,
     "overlay": False, "overlay_trails": False, "compact": False,
     "human": True, "human_drag": False, "rootless": True,
+    # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
+    "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
+    # Session stop rules on the rating (0 = off). The ladder says what the end screen's +/- number counts.
+    "ladder": "trophies", "drop_from": "peak", "floor_on": False,
+    "tr_down": 0, "tr_up": 0, "tr_cur": 0, "tr_floor": 0, "tr_target": 0,
+    "md_down": 0, "md_up": 0, "md_cur": 0, "md_floor": 0, "md_target": 0,
+    "st_down": 0, "st_up": 0, "st_cur": 0, "st_floor": 0, "st_target": 0,
 }
+_RULE_INTS = {k for k in SR.CFG_KEYS if k[:3] in ("tr_", "md_", "st_")}
 FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 640), (380, 680), (400, 760)
 
 
@@ -588,6 +604,8 @@ class Api:
                         "slots": [{"card": f"Slot {i + 1}", "prob": 0.0, "playable": False} for i in range(4)]}
         self._status = {"ai": False, "adb": False, "probe": False}
         self._status_seq = 0
+        self._rating: dict | None = None      # session stop rules: rating change since PLAY (from the bridge)
+        self._setup: dict | None = None       # last Check setup result
 
         MC.clean_partial(L.MODELE_DIR)  # half-downloaded files from a run that was closed mid-download
         self._scan_models()
@@ -702,6 +720,8 @@ class Api:
             arch, req = "Any / Custom", set()
         else:
             arch, req = L.expected_deck_for_model(info["name"], info["bridge"])
+            if info["bridge"] == L.BRIDGE_GOLEMSMASH:
+                arch, req = self._gs_deck(info.get("path")) or (arch, req)
         if self._active_deck_cids and req:
             if req.issubset(set(self._active_deck_cids)):
                 return {"text": f"✓ Active MuMu deck matches {arch}", "kind": "ok"}
@@ -709,8 +729,93 @@ class Api:
         return {"text": f"✓ Trained deck: {arch}", "kind": "acc"}
 
     # ------------------------------------------------------------------ status
+    def _gs_wants_root(self, info: dict | None = None) -> bool:
+        """GolemSmash v3 and later only play with ADB + root, as their author asks (golemsmash_rules.py)."""
+        m = info if info is not None else getattr(self, "_selected", None)
+        return self._gs_plain_taps(m or {}) and self._cfg["world"] == "cr" and self._gs_needs_root(m.get("path"))
+
+    def _gs_plain_taps(self, info: dict | None = None) -> bool:
+        """Every GolemSmash taps the centre of the tile: the humanized touch settings are for the other models."""
+        m = info if info is not None else getattr(self, "_selected", None)
+        return isinstance(m, dict) and m.get("bridge") == L.BRIDGE_GOLEMSMASH and self._gs_file(m.get("path"))
+
+    _GS_FILES: dict = {}
+    _GS_ROOT: dict = {}
+
+    @classmethod
+    def _gs_needs_root(cls, path) -> bool:
+        try:
+            p = Path(path)
+            st = p.stat()
+            key = (str(p), st.st_size, st.st_mtime_ns)
+            if key not in cls._GS_ROOT:
+                cls._GS_ROOT[key] = golemsmash_rules.needs_root(hashlib.sha256(p.read_bytes()).hexdigest())
+            return cls._GS_ROOT[key]
+        except (OSError, TypeError, ValueError):
+            return True
+
+    @classmethod
+    def _gs_file(cls, path) -> bool:
+        """The app calls every .onnx file GolemSmash. A real one carries its card list under `crforge.metadata`; other files keep the user's reader."""
+        import mmap
+        try:
+            p = Path(path)
+            st = p.stat()
+            key = (str(p), st.st_size, st.st_mtime_ns)
+            if key not in cls._GS_FILES:
+                with p.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    cls._GS_FILES[key] = mm.rfind(b"crforge.metadata") >= 0
+            return cls._GS_FILES[key]
+        except (OSError, TypeError, ValueError):
+            return False
+
+    def _gs_wait_for_root(self, limit_s: float = 120.0) -> str:
+        """MuMu needs up to a minute after its start until ADB and root answer. "ready", "no root" (Android is up, but gives none), "no mumu" or "stopped"."""
+        serial = str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL
+        end, told, refused = time.monotonic() + limit_s, False, 0
+        while not self._cancel_start:
+            if L.adb_connected(serial):
+                try:
+                    out = subprocess.run([str(L.ADB_EXE), "-s", serial, "shell", "getprop sys.boot_completed; su 0 id || su -c id"], capture_output=True, text=True,
+                                         timeout=8, creationflags=L.CREATE_NO_WINDOW).stdout or ""
+                except (OSError, subprocess.SubprocessError):
+                    out = ""
+                if "uid=0" in out:
+                    return "ready"
+                refused += out.strip().startswith("1")
+                if refused >= 5:
+                    return "no root"
+            if time.monotonic() >= end:
+                return "no mumu"
+            if not told:
+                self._log("Waiting for MuMu and its root...", "system")
+                told = True
+            time.sleep(2.0)
+        return "stopped"
+
+    # GolemSmash is trained for one deck: the app shows it and compares it with the active deck
+    GS_CARDS = {"Golem": (26000009, "Golem"), "MiniPekka": (26000018, "Mini P.E.K.K.A"), "Phoenix": (26000087, "Phoenix"), "Bomber": (26000013, "Bomber"),
+                "Fireball": (28000000, "Fireball"), "Zap": (28000008, "Zap"), "AngryBarbarians": (26000043, "Elite Barbarians"), "DarkWitch": (26000048, "Night Witch")}
+
+    @classmethod
+    def _gs_deck(cls, path) -> tuple[str, set] | None:
+        """The deck written in the model file, or None (older files, other cards)."""
+        import mmap
+        try:
+            with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                def value(key: bytes) -> str:
+                    i = mm.rfind(b"\x0a" + bytes([len(key)]) + key + b"\x12") + len(key) + 3
+                    return mm[i + 1:i + 1 + mm[i]].decode("ascii") if i > len(key) + 2 and mm[i] < 128 else ""
+                names, forms = value(b"crforge.deck").split(","), value(b"crforge.deck_slots").split(",")
+            if len(names) != 8 or len(forms) != 8 or not set(names) <= set(cls.GS_CARDS):
+                return None
+            text = ", ".join({"1": "Evo ", "2": "Hero "}.get(k, "") + cls.GS_CARDS[n][1] for n, k in zip(names, forms))
+            return text, {cls.GS_CARDS[n][0] for n in names}
+        except (OSError, TypeError, ValueError, IndexError):
+            return None
+
     def _rootless_on(self) -> bool:
-        return self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True))
+        return self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True)) and not self._gs_wants_root()
 
     def _python_ready(self) -> bool:
         if Path(L.PYTHON_EXE).is_file():
@@ -844,6 +949,9 @@ class Api:
             "filtered": [m["name"] for m in self._filtered_models()],
             "hero": hero,
             "deck": self._deck_banner(),
+            "rating": self._rating,
+            "gs_root": self._gs_wants_root(),      # GolemSmash v3+ is picked: the window shows root and locks Rootless
+            "gs_taps": self._gs_plain_taps(),      # any GolemSmash: the two humanized touch switches are locked
         }
 
     @_safe(lambda: {"ok": False})
@@ -877,6 +985,8 @@ class Api:
     def set_cfg(self, key: str, value) -> dict:
         if key not in DEFAULT_CFG or key in ("world", "compact"):
             return {"ok": False}
+        if (key == "rootless" and self._gs_wants_root()) or (key in ("human", "human_drag") and self._gs_plain_taps()):
+            return {"ok": True, "value": self._cfg[key]}      # no effect on GolemSmash: the setting of the other models stays as it is
         want = type(DEFAULT_CFG[key])
         if value is None or (want is not str and isinstance(value, str)):
             return {"ok": False, "value": self._cfg[key]}
@@ -899,6 +1009,18 @@ class Api:
             return {"ok": False}
         elif key == "deck" and value not in DECKS:
             return {"ok": False}
+        elif key == "emotes" and value not in EM.MODE_NAMES:
+            return {"ok": False}
+        elif key == "emote_btn":
+            value = value.replace(" ", "")
+            if EM.parse_button(value) is None:
+                return {"ok": False, "value": self._cfg[key]}
+        elif key == "ladder" and value not in SR.LADDERS:
+            return {"ok": False}
+        elif key == "drop_from" and value not in ("peak", "start"):
+            return {"ok": False}
+        elif key in _RULE_INTS:
+            value = max(-99999 if key.endswith("_cur") else 0, min(99999, value))
         self._cfg[key] = value
         if key == "bridge":
             self._pick_model(self._selected["name"] if self._selected else None)
@@ -1469,7 +1591,16 @@ class Api:
     def _run_session(self, info: dict, number: int) -> None:
         try:
             c = self._cfg
-            rootless = self._rootless_on()
+            rootless = self._rootless_on() and not self._gs_wants_root(info)
+            if self._gs_wants_root() and not self._gs_wants_root(info):   # another model was picked right after PLAY: the started one counts
+                rootless = self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True))
+            if self._gs_wants_root(info):
+                state = self._gs_wait_for_root()          # MuMu may still be starting: wait, do not change the mode
+                if state != "ready":
+                    if state != "stopped":
+                        self._log("GolemSmash did not start: " + ("it needs root and never plays in Rootless mode. Turn on root in the MuMu settings, restart MuMu and press PLAY again."
+                                  if state == "no root" else "MuMu was not found. Start MuMu and Clash Royale, then press PLAY again."), "err")
+                    return
             if not rootless and not self._ensure_probe_ready():
                 return
             if self._cancel_start:
@@ -1494,8 +1625,26 @@ class Api:
                 cmd.append("--allow-unknown-semantics")
             if c["auto"]:
                 cmd.append("--auto-ui")
+            if c.get("start_first"):
+                cmd.append("--start-battle")
             # Le bridge ne s'arrete sur une serie de defaites que si l'option est cochee dans l'app.
             cmd += ["--stop-after-losses", "3" if c["stop3"] else "0"]
+            if c.get("emotes", "off") != "off":
+                cmd += ["--emotes", c["emotes"], "--emote-button", str(c.get("emote_btn") or EM.DEFAULT_BUTTON)]
+            rc = SR.RuleConfig.from_cfg(c)
+            self._rating = None
+            if rc.floor_on and (rc.floor or rc.target) and not rc.knows_current:
+                self._log(f"[SESSION] Floor / target ignored: fill in your current {SR.LADDERS[rc.ladder][1]} in "
+                          "Setup & settings first.", "warn")
+            if rc.active:
+                cmd += ["--rating-rules", json.dumps(rc.to_dict())]
+                self._rating = {"unit": SR.LADDERS[rc.ladder][1], "net": 0, "peak": 0, "drawdown": 0,
+                                "matches": 0, "unread": 0, "current": rc.current}
+                self._log(f"[SESSION] Stop rules on {SR.LADDERS[rc.ladder][1]}: " + ", ".join(
+                    t for t in (f"up +{rc.up}" if rc.up else "", f"drop {rc.down} from the "
+                                f"{'session best' if rc.drop_from == 'peak' else 'start'}" if rc.down else "",
+                                f"floor {rc.floor}" if rc.floor_on and rc.floor else "",
+                                f"target {rc.target}" if rc.floor_on and rc.target else "") if t), "system")
             env = _child_env()
             env["PYTHONPATH"] = L.FIRSTLIGHT_ROOT
             env["PYTHONIOENCODING"] = "utf-8"
@@ -1574,6 +1723,15 @@ class Api:
             except Exception:
                 pass
             return
+        if line.startswith("RATING = "):
+            self._on_rating(line.split("=", 1)[1].strip())
+            return
+        if line.startswith("AUTO STOP:"):
+            self._log(line, "warn")
+            return
+        if line.startswith("[EMOTE]"):
+            self._log(line, "system")
+            return
         if line.startswith("{") and '"terminated"' in line:
             try:
                 res = json.loads(line)
@@ -1624,6 +1782,116 @@ class Api:
             self._log(line, "err")
         else:
             self._log(line, "raw")
+
+    # ------------------------------------------------------------------ session stop rules
+    def _on_rating(self, payload: str) -> None:
+        """RATING = {...} from the bridge after each match: the +/- read on the end screen and the session total.
+        The bridge itself stops when a rule is met; the app keeps the current rating for the next session."""
+        try:
+            r = json.loads(payload)
+        except Exception:
+            return
+        self._rating = r
+        unit = r.get("unit", "trophies")
+        if r.get("delta") is None:
+            return                           # the bridge logs why it could not read it
+        if r.get("track_current") and r.get("ladder") in SR.LADDERS:
+            key = f"{SR.LADDERS[r['ladder']][0]}_cur"
+            self._cfg[key] = int(r.get("current", self._cfg.get(key, 0)))
+            self._save_prefs()
+        now = f" · now {r['current']}" if r.get("track_current") else ""
+        self._log(f"[SESSION] {unit} {int(r['delta']):+d} · session {int(r.get('net', 0)):+d} · best "
+                  f"{int(r.get('peak', 0)):+d} · drop from best {int(r.get('drawdown', 0))}{now}", "system")
+
+    # ------------------------------------------------------------------ check setup & tests
+    def _venv_tool(self, args: list[str], timeout: float) -> dict | None:
+        """Runs agent/<script> with Light AI's own Python; returns the JSON of its RESULT/SELFTEST line."""
+        env = {**_child_env(), "PYTHONPATH": L.FIRSTLIGHT_ROOT, "PYTHONIOENCODING": "utf-8"}
+        try:
+            r = subprocess.run([str(L.PYTHON_EXE), *args], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout, env=env, cwd=str(L.AGENT_DIR),
+                               creationflags=L.CREATE_NO_WINDOW)
+        except Exception:
+            return None
+        for ln in (r.stdout or "").splitlines():
+            for tag in ("RESULT = ", "SELFTEST = "):
+                if ln.startswith(tag):
+                    try:
+                        return json.loads(ln[len(tag):])
+                    except Exception:
+                        return None
+        tail = (r.stderr or r.stdout or "").strip().splitlines()
+        return {"ok": False, "error": tail[-1][:300] if tail else "no answer"}
+
+    def _screen_args(self) -> list[str]:
+        args = ["--serial", str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL]
+        return args + (["--rootless"] if self._rootless_on() else [])
+
+    @_safe(lambda: {"ok": False, "items": []})
+    def check_setup(self) -> dict:
+        """One click: everything the AI needs, each with a plain fix (setup_check.py). Read-only."""
+        if self._running():
+            return {"ok": False, "items": [], "error": "Stop the AI first"}
+        if not self._python_ready():
+            return {"ok": False, "items": [], "error": "Light AI is not installed yet: run install.bat"}
+        world = self._cfg["world"]
+        self._log("Check setup: looking at MuMu, the game, the model and the PC (read-only)…", "system")
+        items = SC.run(
+            world=world, rootless=self._rootless_on(), serial=str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL,
+            model=self._selected, cfg=self._cfg, python_exe=Path(L.PYTHON_EXE), connected=L.adb_connected,
+            ask=SC.make_adb(str(L.ADB_EXE)),
+            selftest=lambda: self._venv_tool([str(L.AGENT_DIR / "rootless" / "selftest.py"), "--serial",
+                                              str(self._cfg["adb"])], 90),
+            ocr_check=SR.ocr_available)
+        summ = SC.summary(items)
+        text = SC.report(items, world, VERSION, self._rootless_on())
+        self._setup = {"items": items, "summary": summ, "report": text, "t": time.strftime("%H:%M")}
+        for i in items:
+            if i["ok"] is False:
+                self._log(f"Check setup · {i['name']}: {i['detail']} → {i['fix']}", "err")
+            elif i["ok"] is None and i.get("fix"):
+                self._log(f"Check setup · {i['name']}: {i['detail']} → {i['fix']}", "warn")
+        self._log(f"Check setup: {summ['text']}.", "ok" if summ["ok"] else "warn")
+        self._status_seq = 1
+        return {"ok": True, **self._setup}
+
+    @_safe(lambda: {"ok": False})
+    def test_emote(self, btn: str = "") -> dict:
+        """Settings button: opens the emote menu and sends one emote. Use it in a friendly match, not in Training Camp."""
+        if self._running():
+            return {"ok": False, "error": "Stop the AI first"}
+        if btn and btn != self._cfg["emote_btn"]:
+            r = self.set_cfg("emote_btn", btn)
+            if not r.get("ok"):
+                return {"ok": False, "error": "The emote button must look like 86,1770"}
+        b = EM.parse_button(str(self._cfg["emote_btn"]))
+        if b is None:
+            return {"ok": False, "error": "Set the emote button position first"}
+        import random
+        key = random.choice(EM.PICTURES) if self._cfg.get("emotes") == "random" else "goblin_kiss"
+        kx, ky = EM.POINTS_900x2000[key]
+        res = self._venv_tool([str(L.AGENT_DIR / "screen_tools.py"), "tap", *self._screen_args(), "--gap",
+                               str(EM.MENU_OPEN_S + 0.2), "--points", f"{b[0]},{b[1]}", f"{kx},{ky}"], 30) or {}
+        if res.get("ok"):
+            self._log(f"[EMOTE] Test: menu opened at {b[0]},{b[1]}, {EM.LABEL[key]} tapped at {kx},{ky} (900x2000).", "ok")
+        else:
+            self._log(f"[EMOTE] Test failed: {res.get('error', 'no answer')}", "err")
+        return {"ok": bool(res.get("ok")), "error": res.get("error")}
+
+    @_safe(lambda: {"ok": False})
+    def test_rating_read(self, won: bool = True) -> dict:
+        """Settings button: reads the +/- number on the screen shown now (open an end screen first)."""
+        if self._running():
+            return {"ok": False, "error": "Stop the AI first"}
+        res = self._venv_tool([str(L.AGENT_DIR / "screen_tools.py"), "rating", *self._screen_args(),
+                               "--won", "1" if won else "0"], 60) or {}
+        unit = SR.LADDERS.get(self._cfg["ladder"], SR.LADDERS["trophies"])[1]
+        if res.get("ok"):
+            self._log(f"[SESSION] Test read: {unit} {int(res['delta']):+d} (OCR: {res.get('text', '')[:80]})", "ok")
+        else:
+            self._log(f"[SESSION] Test read: no {'win' if won else 'loss'} +/- found "
+                      f"({res.get('error') or res.get('text', '')[:120]})", "warn")
+        return res
 
     # ------------------------------------------------------------------ window
     def _set_title(self) -> None:

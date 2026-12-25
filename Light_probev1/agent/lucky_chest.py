@@ -1,4 +1,4 @@
-"""Detection des animations de coffres Lucky Drop / recompenses (adapte de ZilchAI `lucky_chest.py`).
+"""Detection des animations de coffres Lucky Drop / recompenses.
 
 Fonctionne directement sur les octets RGBA bruts de `MatchAutomator._screen()` quelle que soit
 la resolution MuMu (900x2000, 1080x1920, etc.) sans ecrire de fichier temporaire.
@@ -35,13 +35,14 @@ def _sides_are_plain(pixels: np.ndarray) -> bool:
 
 
 def detect_lucky_chest(w: int, h: int, rgba: bytes | memoryview) -> str | None:
-    """Retourne `'chest'`, `'reward'`, `'purple_backdrop'` ou `None`."""
+    """Retourne `'chest'`, `'reward'`, `'card'`, `'purple_backdrop'` ou `None`."""
     pixels = _downsample_rgba(w, h, rgba)
     if pixels is None or not _sides_are_plain(pixels):
         return None
     red, green, blue = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
     stars = (red > 219) & (green > 196) & (blue > 108) & (red - blue >= 30) & (green - blue >= 24)
-    for scene, offset in (("chest", 0), ("reward", -21)):
+    # "card": the card won, shown with its stars near the top once the chest is open
+    for scene, offset in (("chest", 0), ("reward", -21), ("card", -40)):
         for layout in STAR_LAYOUTS:
             if all(
                 0 <= y + offset - 6 and y + offset + 7 <= SAMPLE_H

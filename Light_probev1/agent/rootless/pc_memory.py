@@ -1663,6 +1663,10 @@ class RawSignatureScanner:
 # Layer 4: PCMemoryReader (Drop-In Compatible with memory_state.Reader)
 # ---------------------------------------------------------------------------
 
+def _is_duel_count(count: int, cap: int) -> bool:
+    return count in (16, 24, 32) and count <= cap <= 64
+
+
 class PCMemoryReader:
     """Direct Windows host-PC RAM observer matching memory_state.Reader's exact contract.
 
@@ -2202,7 +2206,8 @@ class PCMemoryReader:
                 wrow['queue_slots'] = list(struct.unpack(f'<{qn}I', qraw))
 
         evo_off = offs['player_evo_ptr_off']
-        if _u32(player, evo_off + 0x0C) == 8 and _u32(player, evo_off + 0x08) == 8:
+        if (_u32(player, evo_off + 0x0C) == 8 and _u32(player, evo_off + 0x08) == 8
+                or _is_duel_count(_u32(player, evo_off + 0x0C), _u32(player, evo_off + 0x08))):
             eraw = self.proc.read_va(_u64(player, evo_off), 32)
             if eraw is not None:
                 wrow['evolution_progress'] = list(struct.unpack('<8I', eraw))
@@ -2215,7 +2220,14 @@ class PCMemoryReader:
         form_meta_type_off = offs['form_meta_type_off']
         full_card_data_bytes = max(card_id_off + 0x40, forms_off + 0x10)
         deck_buf = self.proc.read_va(_u64(w, 0x88 + own * 8), 0x30)
-        if deck_buf is not None and _u32(deck_buf, 0x2C) == 8 and 8 <= _u32(deck_buf, 0x28) <= 16:
+        # A duel keeps four decks here (32 cards, empty places included). The game copies the deck of the current
+        # round to the first eight places, and the hand counts from there (seen live on 2026-12-25).
+        if deck_buf is not None and (_u32(deck_buf, 0x2C) == 8 and 8 <= _u32(deck_buf, 0x28) <= 16
+                                     or _is_duel_count(_u32(deck_buf, 0x2C), _u32(deck_buf, 0x28))):
+            if _u32(deck_buf, 0x2C) != 8:
+                # The game clock runs through the whole duel. `start`: tick at which the deck of this round began to
+                # be chosen; `wait`: ticks spent choosing (300 at most), then the round starts at start + wait.
+                wrow['duel'] = dict(start=_i32(w, 0x1A8), wait=_i32(w, 0x19C))
             sraw = self.proc.read_va(_u64(deck_buf, 0x20), 64)
             if sraw is not None:
                 slot_ptrs = struct.unpack('<8Q', sraw)
@@ -2268,6 +2280,9 @@ class PCMemoryReader:
                         slot_words=slot_words,
                         card_words=card_words,
                     )
+                    if data_full is not None and len(data_full) >= 0x154:      # niveau et cout de cr_reader.c (172612006)
+                        entry['level_raw'] = _i32(data_full, 0x20)
+                        entry['cost_raw'] = _i32(data_full, 0x150)
                     if evo_hdr is not None:
                         fn = _u32(evo_hdr, 0x0C)
                         fc = _u32(evo_hdr, 0x08)

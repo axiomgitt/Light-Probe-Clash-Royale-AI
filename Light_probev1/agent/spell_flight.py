@@ -1,4 +1,4 @@
-"""Temps de vol exacts des sorts et voyageurs (issu de ZilchAI `il/flight.py`).
+"""Temps de vol exacts des sorts et voyageurs.
 
 Permet d'estimer le tick d'impact d'un sort ou d'une troupe tunnel/aerienne (Mineur, Foreuse,
 Boule de Feu, Fleches, Roquette, Fut a Gobelins, Buche, etc.) en fonction de la distance

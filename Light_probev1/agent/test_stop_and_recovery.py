@@ -19,6 +19,23 @@ import light_launcher as L
 
 
 class ReadWatchTest(unittest.TestCase):
+    def test_another_deck_in_the_same_battle_is_the_next_round_of_a_duel(self):
+        one, two = list(range(26000001, 26000009)), list(range(26000011, 26000019))
+        w = B.ReadWatch()
+        for tick, deck in ((100, one), (105, one[::-1]), (110, two), (115, one), (120, []), (125, two), (130, two)):
+            w.seen(tick, deck)
+            w.check()                                  # same cards, one odd read or no deck: the match goes on
+        w.seen(135, two)
+        with self.assertRaises(B.NextRound):
+            w.check()
+        w = B.ReadWatch()
+        for tick in (3600, 3700):
+            w.seen(tick, one, 0)
+            w.check()
+        w.seen(6, two, 3980)                           # the clock of a new round starts again: not a lost battle
+        with self.assertRaises(B.NextRound):
+            w.check()
+
     def test_failed_reads_end_the_match(self):
         w = B.ReadWatch(0.05)
         w.seen(100)
@@ -97,6 +114,11 @@ class SeriesTest(unittest.TestCase):
         with mock.patch.dict(B._FINISH, {"asked": True}):
             tried, taps, error = self.series("result")
         self.assertEqual((tried, taps, error), (1, 1, None))     # the tap at the start, none for a new battle
+
+    def test_the_rounds_of_a_duel_are_one_match(self):
+        ok = {"terminated": True, "won": True}
+        tried, taps, error = self.series("", [B.NextRound("r2"), B.NextRound("r3"), ok, ok, ok])
+        self.assertEqual((tried, taps, error), (5, 2, None))      # three rounds, then two matches; no tap between rounds
 
     def test_a_bug_in_one_match_does_not_end_the_series(self):
         ok = {"terminated": True, "won": True}

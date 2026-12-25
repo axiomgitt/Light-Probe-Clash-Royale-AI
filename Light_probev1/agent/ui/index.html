@@ -217,6 +217,12 @@ tr.on td{background:var(--srf2)}
 #h-table td.hmod{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .sgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
 .sgrid .col{gap:12px}
+.sulist{list-style:none;margin:6px 0 8px;padding:0;display:flex;flex-direction:column;gap:5px;max-height:320px;overflow:auto}
+.sulist li{display:grid;grid-template-columns:18px 1fr;gap:2px 6px;font-size:12px;line-height:1.35}
+.sulist li b{font-weight:700}.sulist li .d{color:var(--mut);font-weight:400}.sulist li .fx{grid-column:2;color:var(--sec);font-size:11px}
+.sulist .m{font-weight:900;text-align:center}.sulist .ok .m{color:var(--ok)}.sulist .bad .m{color:var(--bad)}.sulist .wn .m{color:var(--warn)}
+.sulist .bad .fx{color:var(--bad)}.sulist .grp{display:block;margin-top:4px;color:var(--sub);font-size:10px;letter-spacing:.6px;text-transform:uppercase}
+.tg select,.tg .rin{margin:0}.rin{width:78px}.rnow{font-size:11.5px;color:var(--acc);margin:4px 0 2px}.rnow:empty{display:none}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(20px);background:#1e2430;border:1px solid var(--line2);border-radius:9px;padding:8px 16px;font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:9}
 .toast.on{opacity:1;transform:translateX(-50%)}
 .dlg{position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;justify-content:center;z-index:20}
@@ -361,10 +367,12 @@ tr.on td{background:var(--srf2)}
             <label class="f">Model<select id="sel-model"></select></label>
             <div class="deck" id="deck">✓ Trained deck: —</div>
             <div class="tg"><span>Auto-play (next match)</span><button class="sw" role="switch" data-sw="auto" aria-checked="true" aria-label="Auto-play"></button></div>
+            <div class="tg" title="Taps Battle when you press PLAY, in the game mode selected in the game"><span>Start the first battle too</span><button class="sw" role="switch" data-sw="start_first" aria-checked="false" aria-label="Start the first battle too"></button></div>
             <div class="tg"><span>Show unit names on board</span><button class="sw" role="switch" data-sw="overlay" aria-checked="false" aria-label="Show unit names on board"></button></div>
             <div class="tg"><span>Show touch trails on board</span><button class="sw" role="switch" data-sw="overlay_trails" aria-checked="false" aria-label="Show touch trails on board"></button></div>
             <div class="tg"><span>Matches to play</span><input type="number" min="1" max="9999" data-num="matches" style="width:78px;margin:0" aria-label="Matches to play"></div>
-            <button class="btn wide" id="prep" style="margin-top:auto">⚡ Prepare probe (MuMu)</button>
+            <button class="btn wide" id="su-play" style="margin-top:auto" title="Looks at MuMu, the game, the model and the PC, and says how to fix what is wrong">✓ Check setup</button>
+            <button class="btn wide" id="prep">⚡ Prepare probe (MuMu)</button>
           </div>
         </div>
       </section>
@@ -410,6 +418,10 @@ tr.on td{background:var(--srf2)}
               <div class="tg"><span>Inference device<small>install.bat installs the processor (CPU) version, fast enough to play. CUDA needs a CUDA build of torch</small></span><div class="seg" data-segk="dev"><button data-v="auto">Auto</button><button data-v="cuda">CUDA</button><button data-v="cpu">CPU</button></div></div>
               <div class="tg"><span>Sampling mode<small>How the policy chooses actions</small></span></div>
               <div class="seg" data-segk="mode" style="margin-bottom:4px"><button data-v="Hybrid">Hybrid</button><button data-v="Deterministic">Deterministic</button><button data-v="Stochastic">Stochastic</button></div></div>
+            <div class="box" id="setupbox"><h3>Check setup <span class="note" id="su-sum">not run yet</span></h3>
+              <div class="note">Looks at MuMu, the game, the model and the PC, and says how to fix what is wrong. Read-only: it changes nothing.</div>
+              <ol class="sulist" id="su-list"></ol>
+              <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="su-copy" disabled title="No account, device or Windows user names in it">Copy report</button><button class="btn acc" id="su-run">✓ Check setup</button></div></div>
           </div>
           <div class="col">
             <div class="box"><h3><span id="set-probe-n">Probe CR</span> <span class="note" id="set-probe">…</span></h3>
@@ -423,15 +435,31 @@ tr.on td{background:var(--srf2)}
             <div class="box"><h3>Session</h3>
               <div class="tg" style="border-top:0"><span>Stop after (matches)<small>Ends the session automatically</small></span><input type="number" min="1" max="9999" data-num="matches" style="width:78px;margin:0"></div>
               <div class="tg"><span>Auto-play (click Play Again)<small>Taps OK &amp; Battle between matches</small></span><button class="sw" role="switch" data-sw="auto"></button></div>
+              <div class="tg"><span>Start the first battle too<small>PLAY taps Battle on the home page, in the game mode selected there (ladder, challenge...)</small></span><button class="sw" role="switch" data-sw="start_first"></button></div>
               <div class="tg" id="rl-row2"><span>Rootless mode (Windows RAM)<small>Clash Royale only · ON = no root, no ADB · OFF = ADB + root</small></span><button class="sw" role="switch" data-sw="rootless"></button></div>
               <div class="tg"><span>Humanized touches<small>Natural pressure, finger jitter &amp; strokes</small></span><button class="sw" role="switch" data-sw="human"></button></div>
               <div class="tg"><span>Mixed curved drags<small>Occasional curved drag-and-drop (25%)</small></span><button class="sw" role="switch" data-sw="human_drag"></button></div>
               <div class="tg"><span>Stop on 3-loss streak<small>Safety brake after 3 losses in a row</small></span><button class="sw" role="switch" data-sw="stop3"></button></div>
               <div class="tg"><span>Keep window on top<small>Pin Light AI above MuMu</small></span><button class="sw" role="switch" data-sw="top"></button></div>
               <div class="tg"><span>Sound on match end<small>Notification after a game</small></span><button class="sw" role="switch" data-sw="sound"></button></div></div>
+            <div class="box"><h3>Session · stop rules <span class="note" id="r-note">off</span></h3>
+              <div class="tg" style="border-top:0"><span>Count<small>What the end screen's +/- number is</small></span><select data-sel="ladder" style="width:150px"><option value="trophies">Trophies</option><option value="medals">Medals (Path of Legends)</option><option value="steps">League steps</option></select></div>
+              <div class="tg"><span>Stop if it drops by<small>0 = off</small></span><input type="number" min="0" max="99999" class="rin" style="width:78px;margin:0" data-rule="down"></div>
+              <div class="tg"><span>Measure the drop from<small>Best = from the best point of this session</small></span><div class="seg" data-segk="drop_from"><button data-v="peak">Best</button><button data-v="start">Start</button></div></div>
+              <div class="tg"><span>Stop if it rises by<small>0 = off</small></span><input type="number" min="0" max="99999" class="rin" style="width:78px;margin:0" data-rule="up"></div>
+              <div class="tg"><span>Floor protection<small>Uses your current number below</small></span><button class="sw" role="switch" data-sw="floor_on"></button></div>
+              <div class="tg"><span>Current<small>Updated after every match</small></span><input type="number" min="-99999" max="99999" class="rin" style="width:78px;margin:0" data-rule="cur"></div>
+              <div class="tg"><span>Never drop below<small>Stops before a loss could go under · 0 = off</small></span><input type="number" min="0" max="99999" class="rin" style="width:78px;margin:0" data-rule="floor"></div>
+              <div class="tg"><span>Stop on reaching<small>New arena / league · 0 = off</small></span><input type="number" min="0" max="99999" class="rin" style="width:78px;margin:0" data-rule="target"></div>
+              <div class="rnow" id="r-now"></div>
+              <div class="tg"><span>Test the reading<small>Open a won battle's end screen in MuMu first (Windows OCR)</small></span><button class="btn" id="r-test" style="white-space:nowrap">Test read</button></div></div>
+            <div class="box"><h3>Emotes <span class="note" id="em-note">off</span></h3>
+              <div class="tg" style="border-top:0"><span>Emote mode<small id="em-desc">No emotes</small></span><div class="seg" data-segk="emotes"><button data-v="off">Off</button><button data-v="nice_low">Few</button><button data-v="nice_medium">Friendly</button><button data-v="random">Random</button></div></div>
+              <div class="tg"><span>Emote button (x,y)<small>The speech bubble with the menu closed, on a 900×2000 screen</small></span><input type="text" class="mono" data-txt="emote_btn" placeholder="86,1770" style="width:110px;margin:0"></div>
+              <div class="tg"><span>Test emote<small>Opens the menu and sends one emote. Try it in a friendly battle, not in Training Camp.</small></span><button class="btn" id="em-test" style="white-space:nowrap">Test</button></div></div>
           </div>
         </div>
-        <div class="note" style="padding-top:8px">Light AI <span id="ver"></span> · Credits: Buttercup by B) · GolemSmash · cr-rl-public · CRForge · SF-Net by Clash AI · rootless reader and helpers from ZilchAI</div>
+        <div class="note" style="padding-top:8px">Light AI <span id="ver"></span> · Credits: Buttercup by B) · GolemSmash · cr-rl-public · Plan C by Superbaaaaber · CRForge</div>
       </section>
     </div>
   </main>
@@ -497,17 +525,39 @@ function renderModelSelect(){const sel=$("sel-model"),key=S.filtered.join("|");
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,modelLabel)}
   if(S.selected&&sel.value!==S.selected)sel.value=S.selected}
 function applyCfg(){const c=S.cfg;
-  document.querySelectorAll("[data-sw]").forEach(b=>b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[b.dataset.sw]));
+  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=gsLocked(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!lk);b.disabled=lk;b.style.opacity=lk?".45":"";b.title=lk?(k==="rootless"?"This GolemSmash only plays with root (rule of its author)":"GolemSmash always uses plain taps (rule of its author)"):""});
   document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num]});
   document.querySelectorAll("[data-txt]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.txt]});
   document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v)));
   $("sel-bridge").value=c.bridge;$("sel-deck").value=c.deck;
+  document.querySelectorAll("[data-sel]").forEach(s=>{if(document.activeElement!==s)s.value=c[s.dataset.sel]});
+  const rp=rulePrefix();document.querySelectorAll("[data-rule]").forEach(i=>{if(document.activeElement!==i)i.value=c[rp+"_"+i.dataset.rule]??0});
+  const on=c[rp+"_down"]||c[rp+"_up"]||(c.floor_on&&(c[rp+"_floor"]||c[rp+"_target"]));
+  const needCur=c.floor_on&&(c[rp+"_floor"]||c[rp+"_target"])&&!c[rp+"_cur"]&&c.ladder!=="steps";
+  setText("r-note",needCur?"fill in Current":on?"on":"off");$("r-note").style.color=needCur?"var(--warn)":on?"var(--ok)":"";
+  setText("em-note",c.emotes==="off"?"off":"on");$("em-note").style.color=c.emotes==="off"?"":"var(--ok)";
+  setText("em-desc",{off:"No emotes",nice_low:"2 to 4 a match: the 2nd emote of the 2nd row of your emote menu. Put a nice one there",nice_medium:"About 10 a match: friendly phrases, and the 2nd emote of the 2nd row of your menu. Put a nice one there",random:"About 10 a match, drawn from the 8 pictures of your emote menu (first page). No phrases"}[c.emotes]||"");
   setText("cfgchip",`${c.dev} · ${c.mode}`);applyReader()}
+const rulePrefix=()=>({trophies:"tr",medals:"md",steps:"st"}[S.cfg.ladder]||"tr");
+/* ---------- check setup ---------- */
+function renderSetup(r){const l=$("su-list");if(!r||!r.items){l.innerHTML="";return}
+  let grp="";l.innerHTML=r.items.map(i=>{const k=i.ok===true?"ok":i.ok===false?"bad":"wn",g=i.group!==grp?`<span class="grp">${esc(i.group)}</span>`:"";grp=i.group;
+    return `<li class="${k}"><span class="m">${i.ok===true?"✓":i.ok===false?"✕":"!"}</span><span>${g}<b>${esc(i.name)}</b> <span class="d">${esc(i.detail)}</span></span>${i.fix&&i.ok!==true?`<span class="fx">${esc(i.fix)}</span>`:""}</li>`}).join("");
+  const s=r.summary||{};setText("su-sum",`${s.text||""} · ${r.t||""}`);$("su-sum").style.color=s.bad?"var(--bad)":s.warn?"var(--warn)":"var(--ok)";
+  $("su-copy").disabled=!r.report;S.setupReport=r.report||""}
+async function runSetup(btns){btns.forEach(b=>{b.disabled=true;b.dataset.o=b.textContent;b.textContent="⏳ Checking…"});
+  const r=await call("check_setup");btns.forEach(b=>{b.disabled=false;b.textContent=b.dataset.o});
+  if(!r)return;if(r.error){toast(r.error);return}renderSetup(r);
+  const s=r.summary||{};toast(s.bad?`${s.bad} problem${s.bad>1?"s":""} to fix: see Setup & settings`:s.warn?"Ready, with warnings":"Everything is ready");
+  if(s.bad&&S.page!=="settings")showPage("settings")}
 /* Rootless only exists for Clash Royale: every label follows the reader really in use */
-const rootless=()=>S.world==="cr"&&!!S.cfg.rootless;
+const rootless=()=>S.world==="cr"&&!!S.cfg.rootless&&!S.gsRoot;
+/* Rules of the GolemSmash author: plain taps for every version, ADB + root from v3 on. The switches of the other models are shown off and locked */
+const gsLocked=k=>k==="rootless"?!!S.gsRoot:(k==="human"||k==="human_drag")&&!!S.gsTaps;
 const probeName=()=>rootless()?"Rootless reader":W[S.world].probe;
 function applyReader(){const c=S.cfg,rl=rootless();
   setText("tag-adb",rl?"Rootless":"ADB "+c.adb);setText("tag-port",rl?"MuMu touch":"Probe port "+c.port);
+  $("rl-row").firstElementChild.textContent=S.gsRoot?"Rootless: off for GolemSmash":"Rootless (RAM)";
   setText("probe-n",probeName());setText("set-probe-n",probeName());
   setText("prep2",rl?"⚡ Check MuMu":"⚡ Prepare probe");$("prep").dataset.n=rl?"⚡ Check MuMu (Rootless)":"⚡ Prepare probe (MuMu)";
   ["rl-row","rl-row2"].forEach(i=>{$(i).hidden=S.world!=="cr";$(i).style.display=S.world==="cr"?"":"none"})}
@@ -540,7 +590,7 @@ function confirmUninstall(e){
 /* the folder can change outside Light AI (files deleted, copied in): rescan each time the page opens */
 async function refreshModelsPage(){const m=await call("models");if(Array.isArray(m))S.models=m;await loadCatalog();renderModels();loop()}
 async function loadCatalog(){const c=await call("model_catalog");if(Array.isArray(c)){S.catalog=c;renderCatalog()}}
-const BRIDGES_UI=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"]];
+const BRIDGES_UI=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Plan C","PlanCSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"]];
 function dlRow(e,d,busy){let st,act,prog="";const mine=busy&&d.id===e.id;
   if(mine){const pc=d.total?Math.floor(100*d.got/d.total):0;
     st="";act=`<button class="btn" id="dl-cancel">Cancel</button>`;prog=`<div class="prog"><span class="bar"><i style="width:${pc}%"></i></span><span class="mono note">${pc}%</span></div>`}
@@ -719,7 +769,10 @@ function applyFull(r){
   // hero model
   if(r.hero){setText("hmodel",`Bridge ${r.hero.bridge} · Model ${r.hero.model} · ${r.hero.mb} MB`);setText("hhist",r.hero.hist)}else{setText("hmodel","No model selected · import a model in Models & Bridges");setText("hhist","")}
   const dk=$("deck");dk.textContent=r.deck.text;dk.className="deck "+r.deck.kind;
+  const rt=r.rating;setText("r-now",rt?`This session: ${rt.net>=0?"+":""}${rt.net} ${rt.unit} · best ${rt.peak>=0?"+":""}${rt.peak} · ${rt.matches} read${rt.unread?` · ${rt.unread} unread`:""}`:"");
+  if(rt&&rt.track_current&&S.cfg.ladder===rt.ladder&&S.cfg[rulePrefix()+"_cur"]!==rt.current){S.cfg[rulePrefix()+"_cur"]=rt.current;applyCfg()}
   // models select
+  if(!!r.gs_root!==!!S.gsRoot||!!r.gs_taps!==!!S.gsTaps){S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;applyCfg()}
   const fk=r.filtered.join("|");if(fk!==S.filtered.join("|")||r.selected!==S.selected){S.filtered=r.filtered;S.selected=r.selected;if(S.page==="models")renderModels()}
   renderModelSelect();
   // neural
@@ -765,8 +818,15 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.id==="compact"||t.id==="c-full")return setCompact(t.id==="compact");
   if(t.id==="prep"||t.id==="prep2"){await call("prepare_probe");return loop()}
   if(t.id==="testadb"){t.disabled=true;const r=await call("test_adb");t.disabled=false;if(r)toast(r.ok?"MuMu connected":"MuMu not ready — see Session activity");return loop()}
+  if(t.id==="su-run"||t.id==="su-play"){await runSetup([$("su-run"),$("su-play")]);return loop()}
+  if(t.id==="su-copy"){try{await navigator.clipboard.writeText(S.setupReport||"");toast("Report copied")}catch(_){toast("Copy failed")}return}
+  if(t.id==="em-test"){t.disabled=true;const bx=(document.querySelector('[data-txt="emote_btn"]').value||"").trim(),r=await call("test_emote",bx);t.disabled=false;
+    if(r&&r.ok&&bx)S.cfg.emote_btn=bx;applyCfg();toast(r&&r.ok?"Emote sent: check MuMu":(r&&r.error)||"Emote test failed");return loop()}
+  if(t.id==="r-test"){t.disabled=true;const o=t.textContent;t.textContent="Reading…";const r=await call("test_rating_read",true);t.disabled=false;t.textContent=o;
+    toast(r&&r.ok?`Read ${r.delta>0?"+":""}${r.delta}`:(r&&r.error)||"No +/- number found: see Session activity");return loop()}
   if(t.id==="clr"){$("logl").innerHTML="";S.logCount=0;return setText("logn","0")}
   if(t.id==="copy"){const txt=[...$("logl").children].map(li=>li.textContent).join("\n");try{await navigator.clipboard.writeText(txt);toast("Log copied")}catch(_){toast("Copy failed")}return}
+  if(t.dataset.sw&&gsLocked(t.dataset.sw))return;
   if(t.dataset.sw)return setCfg(t.dataset.sw,!S.cfg[t.dataset.sw]);
   const sg=t.closest("[data-segk]");if(sg&&t.dataset.v)return setCfg(sg.dataset.segk,t.dataset.v);
   if(t.dataset.f){S.hfilter=t.dataset.f;$("hfilter").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b===t));return renderHistory()}
@@ -800,6 +860,8 @@ document.addEventListener("change",async e=>{const t=e.target;
   if(t.id==="sel-bridge")return setCfg("bridge",t.value);
   if(t.id==="sel-deck")return setCfg("deck",t.value);
   if(t.dataset.num){const v=parseInt(t.value,10);if(!Number.isFinite(v)){applyCfg();return toast("Enter a number")}return setCfg(t.dataset.num,v)}
+  if(t.dataset.rule){const v=parseInt(t.value,10);if(!Number.isFinite(v)){applyCfg();return toast("Enter a number")}return setCfg(rulePrefix()+"_"+t.dataset.rule,v)}
+  if(t.dataset.sel)return setCfg(t.dataset.sel,t.value);
   if(t.dataset.txt)return setCfg(t.dataset.txt,t.value.trim())});
 document.addEventListener("keydown",e=>{if(e.key==="F5"){e.preventDefault();if(!e.repeat)toggle()}
   else if(e.ctrlKey&&(e.key==="1"||e.key==="2")){e.preventDefault();setWorld(e.key==="1"?"cr":"nr")}
@@ -811,7 +873,7 @@ document.addEventListener("contextmenu",e=>{if(!e.target.closest("input,ol"))e.p
 async function boot(){if(api)return;api=window.pywebview.api;let r=null;
   for(let i=0;i<5&&!(r&&r.cfg);i++){r=await call("init");if(!(r&&r.cfg))await new Promise(z=>setTimeout(z,600))}
   if(!(r&&r.cfg)){toast("Backend not responding — restart Light AI");return}
-  S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; setText("ver","v"+(r.version||""));
+  S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; setText("ver","v"+(r.version||""));
   fillSelect($("sel-bridge"),r.bridges,r.cfg.bridge);fillSelect($("sel-deck"),r.decks,r.cfg.deck);
   applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop();pollDownload()}
 slotsInit();segs("c-exb0");segs("c-exb1");showPage("play");

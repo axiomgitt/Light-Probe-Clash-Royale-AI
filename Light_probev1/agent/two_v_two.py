@@ -1,4 +1,4 @@
-"""Normalisation 2v2 -> 1v1 pour les modeles entraines en 1v1 (issu de ZilchAI `two_v_two.py`).
+"""Normalisation 2v2 -> 1v1 pour les modeles entraines en 1v1.
 
 Fusionne les deux tours du Roi par equipe, conserve la main du joueur local, agrege l'elixir
 et les capacites adverses, et remappe les proprietaires d'entites sur `0` / `1`.

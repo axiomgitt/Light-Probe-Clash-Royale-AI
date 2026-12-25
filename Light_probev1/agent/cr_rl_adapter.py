@@ -370,6 +370,25 @@ class CrRlSession:
                     out[i] = v
         return out.astype(np.float16)
 
+    # Three choices a newer model of the same family makes its own way (planc_adapter.py)
+    def _legal_cells(self, obs: Any, hand_slot: int, author_mask: np.ndarray) -> np.ndarray:
+        """Legal tiles [576] (view cells) for the chosen card: the author's placement table."""
+        return author_mask
+
+    def _pick_card(self, pol_masked: torch.Tensor) -> int:
+        """0 wait, 1-4 hand, 5+ ability, from the masked logits [1, 5+K]."""
+        if self.sample:
+            probs = torch.softmax(pol_masked / max(0.05, self.temperature), dim=-1)
+            return int(torch.multinomial(probs, 1).item())
+        return int(pol_masked.argmax(dim=-1).item())
+
+    def _pick_cell(self, place: torch.Tensor) -> int:
+        """Tile (view cell 0..575) from the masked placement logits [576]."""
+        if self.sample:
+            p_probs = torch.softmax(place / max(0.05, self.temperature), dim=-1)
+            return int(torch.multinomial(p_probs, 1).item())
+        return int(place.argmax(dim=-1).item())
+
     def decide(self, obs: Any, force_act: bool = False) -> Any:
         from native_runner.contracts import ActionKind, ActionV1, TargetKind
 
@@ -570,11 +589,7 @@ class CrRlSession:
             temp = max(0.05, self.temperature) if self.sample else 1.0
             viz_probs = torch.softmax(pol_masked / temp, dim=-1)[0].detach().cpu().tolist()
             native_probs = torch.softmax(pol_masked, dim=-1)[0].detach().cpu().tolist()  # temperature 1 (modele brut)
-            if self.sample:
-                probs = torch.softmax(pol_masked / max(0.05, self.temperature), dim=-1)
-                sel = int(torch.multinomial(probs, 1).item())
-            else:
-                sel = int(pol_masked.argmax(dim=-1).item())
+            sel = self._pick_card(pol_masked)
             # Capacite : la temperature basse (Hybride) ou le meilleur coup ecrasent sa probabilite
             # a 0. On la tire donc avec la VRAIE probabilite du modele (temperature 1) ; les cartes et
             # les positions gardent la temperature choisie. Rien n'est force : a 0 % elle ne sort jamais.
@@ -607,13 +622,10 @@ class CrRlSession:
                 sel_t = torch.tensor([sel], device=self.dev, dtype=torch.long)
                 place = self.net.place_logits(out, sel_t).float()[0]
                 hid = int(hand_id[sel - 1])
-                pm = torch.as_tensor(self.loaded.place_flat[self.loaded.card_cls[hid], p, tstate], device=self.dev)
+                cells = self._legal_cells(obs, sel - 1, self.loaded.place_flat[self.loaded.card_cls[hid], p, tstate])
+                pm = torch.as_tensor(cells, device=self.dev)
                 place = place.masked_fill(~pm, -1e9)
-                if self.sample:
-                    p_probs = torch.softmax(place / max(0.05, self.temperature), dim=-1)
-                    cell = int(torch.multinomial(p_probs, 1).item())
-                else:
-                    cell = int(place.argmax(dim=-1).item())
+                cell = self._pick_cell(place)
 
                 cx, cy_view = cell % 18, cell // 18
                 row_world = cy_view if p == 0 else (31 - cy_view)

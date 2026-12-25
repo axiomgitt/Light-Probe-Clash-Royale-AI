@@ -1,4 +1,4 @@
-"""Sonde UI & popups hors-combat (adapte de ZilchAI `ui_nav.py` / `ui_catalog.py`).
+"""Sonde UI & popups hors-combat.
 
 Utilise `outils/light_tools/popup_probe_x86_64` (lecture seule) et `uiautomator` en fallback
 pour detecter :

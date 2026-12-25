@@ -1,7 +1,7 @@
 """SF-Net ("Standard Free Version") adapter for Light AI.
 
 This file only turns a Light reader frame into the model's input. The network, its tokenizer and the weights are
-their author's work (Clash AI), not covered by Light AI's licence. The code is in third_party/sfnet, shared with the
+their author's work, not covered by Light AI's licence. The code is in third_party/sfnet, shared with the
 author's agreement; the weights are not included and go in modele.
 
 What the model gets (SEE_ENEMY, as in its training; a human player sees neither of the first two):
@@ -146,7 +146,7 @@ def _key_id(key: Any) -> int:
 class SfNetSession:
     """Drop-in replacement for PolicySessionV4 (start_episode / decide / end_episode)."""
 
-    decision_ticks = 1     # show every game tick (0.05 s), like Clash AI's own app; the model picks its own decision ticks
+    decision_ticks = 1     # show every game tick (0.05 s), like the author's own app; the model picks its own decision ticks
 
     def __init__(self, loaded: SfNetLoaded, owner: int, seed: int | None = None) -> None:
         import name_maps

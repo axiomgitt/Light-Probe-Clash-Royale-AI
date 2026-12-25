@@ -1,4 +1,4 @@
-"""Resume automatique et export d'analyse de combat pour Light AI (inspire de ZilchAI `replay_analysis.py` + `win_swing.py`).
+"""Resume automatique et export d'analyse de combat pour Light AI.
 
 Genere dans chaque dossier de partie (`agent/runs/<session>/match_XX/`) :
 - `summary.json` : metriques cles (resultat, elixir moyen, temps bloque a 10 d'elixir,

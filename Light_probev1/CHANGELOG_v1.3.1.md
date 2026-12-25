@@ -2,7 +2,7 @@
 
 ## New
 
-- SF-Net bridge: Light AI can run the SF-Net model by Clash AI, on Clash Royale and Null's Royale. Its code is shared with its author's agreement; the weights are not included.
+- SF-Net bridge: Light AI can run the SF-Net model, on Clash Royale and Null's Royale. Its code is shared with its author's agreement; the weights are not included.
 - SF-Net was trained with information a human player does not see: the exact enemy elixir, and enemy cards just before they land. Only the SF-Net bridge uses them.
 - Readers: unit state, level, heading and status, ability timers, and cards on their way.
 

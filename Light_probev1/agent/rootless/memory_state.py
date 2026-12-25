@@ -249,24 +249,24 @@ class Reader:
             self.stream_verified=True
         elif verify_helpers:
             _verify_remote_helper(
-                'royalmind_memory_probe',
-                helper_source('royalmind_memory_probe',abi),
+                'light_memory_probe',
+                helper_source('light_memory_probe',abi),
                 'Memory observer helper',
                 'Memory observer missing. Update the app and install observers from Setup.',
             )
             if self.early_deployments:
-                local=helper_source('royalmind_state_queue_probe',abi) if abi=='arm64-v8a' else Path('runtime/deployment-timing/state_queue_probe')
-                if not local.exists():local=helper_source('royalmind_state_queue_probe',abi)
+                local=helper_source('light_state_queue_probe',abi) if abi=='arm64-v8a' else Path('runtime/deployment-timing/state_queue_probe')
+                if not local.exists():local=helper_source('light_state_queue_probe',abi)
                 _verify_remote_helper(
-                    'royalmind_state_queue_probe',
+                    'light_state_queue_probe',
                     local,
                     'Early deployment helper',
                     'Early deployment helper missing. Update the app and install observers from Setup.',
                 )
             if self.combat_fields:
                 _verify_remote_helper(
-                    'royalmind_combat_probe',
-                    helper_source('royalmind_combat_probe',abi),
+                    'light_combat_probe',
+                    helper_source('light_combat_probe',abi),
                     'Combat observer',
                     'Combat observer missing. Update the app and install observers from Setup.',
                 )
@@ -360,9 +360,9 @@ class Reader:
     def _command(self,mode,address=None,*,deadline=None):
         if mode not in ('scan','read','world','worldscan','state','statefind','worldstate','vector'): raise ValueError('Bad mode')
         args='stateq' if mode=='state' and self.early_deployments else mode
-        helper='royalmind_state_queue_probe' if mode=='state' and self.early_deployments else 'royalmind_memory_probe'
+        helper='light_state_queue_probe' if mode=='state' and self.early_deployments else 'light_memory_probe'
         if mode=='state' and self.combat_fields:
-            args='statec';helper='royalmind_combat_probe'
+            args='statec';helper='light_combat_probe'
         if address is not None:
             args+=' '+hex(int(address,16))
             if mode in ('world','worldscan','state','statefind','worldstate'): args+=' '+str(self.own)

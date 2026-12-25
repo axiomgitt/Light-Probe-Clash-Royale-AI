@@ -1,4 +1,4 @@
-"""Degats exacts des sorts sur les tours (adapte de ZilchAI `tower_spells.py`, build 16.635.8 + S90).
+"""Degats exacts des sorts sur les tours (build 16.635.8 + S90).
 
 Permet de verifier si Flèches (`Arrows`) ou Boule de Neige (`Snowball`) termine une tour
 ennemie selon son niveau exact et si la case cible touche bien la tour.

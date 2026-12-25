@@ -150,7 +150,12 @@ Only in the ordinary view (`READ_EXTRAS`; off in `nulls_reader.c`, whose offsets
 Build (NDK 27.3):
 
 ```
-%LOCALAPPDATA%\Android\Sdk\ndk\<version>\toolchains\llvm\prebuilt\windows-x86_64\bin\x86_64-linux-android24-clang.cmd -O2 -o out\<tool> <source>.c
+%LOCALAPPDATA%\Android\Sdk\ndk\<version>\toolchains\llvm\prebuilt\windows-x86_64\bin\x86_64-linux-android24-clang.cmd -O2 -o out\<tool> <source>.c -lm
 ```
+
+Duels (several decks): the deck list holds 16, 24 or 32 cards, the first eight are those of the current round. The game
+clock goes on from one round to the next: `world+0x1a8` is the tick where the deck choice began, `world+0x19c` the ticks
+spent choosing, and the round starts at their sum. The reader takes it off every tick it sends, adds `duelRound`, and
+answers with an error while a deck is being chosen.
 
 Then `adb push out\<tool> /data/local/tmp/`, `chmod 755`, run as `su 0`.

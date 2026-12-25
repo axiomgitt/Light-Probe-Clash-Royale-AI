@@ -36,6 +36,7 @@ static const uintptr_t kTypeSixVtable = 0x01cac6f0;
 
 #define MAX_OBJECTS 256
 #define MAX_DECK 12
+#define DUEL_LIST_CAP 64
 #define MAX_HAND 6
 #define MAX_CYCLE 12
 #define MAX_REGIONS 16384
@@ -73,6 +74,8 @@ static uint64_t g_generation = 0;
 static uint64_t g_captures = 0;
 static int32_t g_last_tick = -1;
 static uint64_t g_last_tick_ms = 0;
+static uintptr_t g_round_manager = 0;   // manche de duel en cours (-1 hors duel) et son combat
+static int32_t g_round = -1;
 static int g_ended = 0;
 static uint64_t g_unready = 0;
 
@@ -514,7 +517,34 @@ static int read_vec(uintptr_t object, size_t offset, int32_t max, struct Vec *ou
   return 1;
 }
 
-struct Player { uintptr_t player, identity, deck; uint32_t acc_hi, acc_lo; int32_t elixir; struct Vec hand, cycle, slots; };
+struct Player { uintptr_t player, identity, deck; uint32_t acc_hi, acc_lo; int32_t elixir; struct Vec hand, cycle, slots; int duel; };
+
+// Duel (2 decks et plus) : la liste contient les decks de toutes les manches (8 places chacun) et le jeu copie
+// celui de la manche en cours dans les huit premieres. La main compte a partir de la. Vu en direct le 2026-12-25.
+static int is_duel_count(int32_t count) { return count == 16 || count == 24 || count == 32; }
+
+static int read_deck(struct Player *p) {
+  if (!read_vec(p->deck, 0x20, DUEL_LIST_CAP, &p->slots)) return 0;
+  p->duel = is_duel_count(p->slots.count);
+  if (p->duel) p->slots.count = 8;
+  else if (p->slots.count > MAX_DECK) return 0;
+  return 1;
+}
+
+// L'horloge du jeu continue d'une manche a l'autre, alors que les modeles comptent depuis le debut du combat.
+// monde +0x1a8 = tick ou le choix du deck de la manche a commence, +0x19c = ticks passes a choisir (300 au plus).
+// La manche commence a la somme des deux ; `base` est retire de tous les ticks envoyes. Meme regle que
+// `duel_clock` dans agent/rootless/rootless_probe.py.
+struct DuelClock { int32_t round, base; int pause; };
+static struct DuelClock duel_clock(uintptr_t world, const struct Player *p, int32_t tick) {
+  struct DuelClock none = {-1, 0, 0};
+  if (!p->duel || !readable(world + 0x19c, 0x10)) return none;
+  const int32_t start = r_s32(world + 0x1a8), wait = r_s32(world + 0x19c);
+  if (start < 0 || start > tick || wait < 0 || wait > 2000) return none;
+  struct DuelClock c = {start, start + wait, wait == 0 || tick - start <= wait};
+  return c;
+}
+static int32_t round_tick(int32_t tick, int32_t base) { return tick > 0 ? tick - base : tick; }
 
 static int read_player(uintptr_t world, int owner, struct Player *p) {
   memset(p, 0, sizeof(*p));
@@ -529,7 +559,7 @@ static int read_player(uintptr_t world, int owner, struct Player *p) {
   // chute de ~40000 puis remonte au rythme normal jusqu'au plafond.
   // +0x148 vaut 10 (plafond) et +0x150 est l'horloge du match en ms.
   p->elixir = r_s32(p->player + 0x360);
-  return read_vec(p->deck, 0x20, MAX_DECK, &p->slots) &&
+  return read_deck(p) &&
          read_vec(p->player, 0x268, MAX_HAND, &p->hand) &&
          read_vec(p->player, 0x278, MAX_CYCLE, &p->cycle);
 }
@@ -650,6 +680,7 @@ static int32_t read_evo_progress(const struct Player *p, int own, int32_t *out, 
   if (p == NULL || p->player == 0 || !readable(p->player + off, 0x10)) return -1;
   uintptr_t data = r64(p->player + off);
   int32_t count = r_s32(p->player + off + 0xc);
+  if (is_duel_count(count)) count = 8;
   if (count < 0 || count > max_n || (count > 0 && (data == 0 || !readable(data, (size_t)count * 4)))) return -1;
   for (int32_t i = 0; i < count; ++i) {
     out[i] = r_s32(data + (size_t)i * 4);
@@ -1584,16 +1615,17 @@ static void emit_player_rich_json(struct Buf *b, int owner, int own, const struc
 // Null's a d'autres offsets : voir make_nulls_reader.py.
 #define READ_EXTRAS 1
 
-static void emit_object_extras(struct Buf *b, uintptr_t o, uint32_t native_id) {
+static void emit_object_extras(struct Buf *b, uintptr_t o, uint32_t native_id, int32_t base) {
   if (!READ_EXTRAS || !readable(o, 0x14c)) return;
-  bput(b, ",\"z\":%d,\"previousZ\":%d,\"landTick\":%d", r_s32(o + 0xb0), r_s32(o + 0xb4), r_s32(o + 0xcc));
+  bput(b, ",\"z\":%d,\"previousZ\":%d,\"landTick\":%d", r_s32(o + 0xb0), r_s32(o + 0xb4),
+       round_tick(r_s32(o + 0xcc), base));
   if (native_id / 1000000u == 5u) {
     bput(b, ",\"headingX\":%d,\"headingY\":%d,\"stateRaw\":%d,\"levelRaw\":%d,\"tags\":%llu",
          r_s32(o + 0x120), r_s32(o + 0x124), r_s32(o + 0x144), r_s32(o + 0x148), (unsigned long long)r64(o + 0xd8));
   }
 }
 
-static void emit_commands(struct Buf *b, uintptr_t m, int tick, const struct Player *players) {
+static void emit_commands(struct Buf *b, uintptr_t m, int tick, int32_t base, const struct Player *players) {
   bput(b, ",\"commands\":");
   uintptr_t list = READ_EXTRAS ? r64(m + 0x38) : 0;
   uintptr_t data = list ? r64(list + 0x08) : 0;
@@ -1613,7 +1645,7 @@ static void emit_commands(struct Buf *b, uintptr_t m, int tick, const struct Pla
     uint32_t source = r32(c + 0x28);
     if (source / 1000000u == 5u) {
       bput(b, "%s{\"kind\":\"ability\",\"owner\":%d,\"tapTick\":%d,\"sourceObjectId\":%u}",
-           emitted++ ? "," : "", owner, tap, source);
+           emitted++ ? "," : "", owner, round_tick(tap, base), source);
       continue;
     }
     int32_t x = r_s32(c + 0x2c), y = r_s32(c + 0x30), seq = r_s32(c + 0x50);
@@ -1627,7 +1659,7 @@ static void emit_commands(struct Buf *b, uintptr_t m, int tick, const struct Pla
     if (slot >= 0 && slot < p->slots.count && p->slots.data) deck_id = card_id_of(r64(p->slots.data + (size_t)slot * 8));
     bput(b, "%s{\"kind\":\"play\",\"owner\":%d,\"tapTick\":%d,\"cardId\":%d,\"deckCardId\":%d,\"deckSlot\":%d,"
             "\"cardParameter\":%u,\"x\":%d,\"y\":%d,\"playNumber\":%d}",
-         emitted++ ? "," : "", owner, tap, id, deck_id, slot, param, x, y, seq);
+         emitted++ ? "," : "", owner, round_tick(tap, base), id, deck_id, slot, param, x, y, seq);
   }
   bput(b, "]");
 }
@@ -1814,8 +1846,21 @@ static int observe_into(struct Buf *b, int rich) {
 
   int ended = finalized;
   int winner = (finalized && (result_raw == 0 || result_raw == 1)) ? result_raw : -1;
+  const struct DuelClock clock = duel_clock(world, &players[local], tick);
   uint64_t gen;
-  pthread_mutex_lock(&g_lock); gen = g_generation; pthread_mutex_unlock(&g_lock);
+  pthread_mutex_lock(&g_lock);
+  if (g_round_manager == m && g_round != clock.round) g_generation++;     // nouvelle manche : comme un nouveau combat
+  g_round_manager = m; g_round = clock.round;
+  gen = g_generation;
+  if (clock.pause && !ended && tick > g_last_tick) { g_last_tick = tick; g_last_tick_ms = now_ms(); }
+  pthread_mutex_unlock(&g_lock);
+  if (clock.pause && !ended) {
+    bput(b, "{\"ok\":false,\"error\":\"duel: the deck of the next round is being chosen\"}");
+    return 0;
+  }
+  const int32_t shown_tick = round_tick(tick, clock.base);
+  char duel_json[64] = "";
+  if (clock.round >= 0) snprintf(duel_json, sizeof(duel_json), "\"duelRound\":%d,\"duelPause\":false,", clock.round);
 
   if (rich) {
     bput(b, "{\"ok\":true,\"schema\":\"native-rich-telemetry.v3\",\"generation\":%llu,\"stateEpoch\":%llu,"
@@ -1828,18 +1873,18 @@ static int observe_into(struct Buf *b, int rich) {
             "\"epochFirstSequence\":1,\"oldestRetainedSequence\":1,\"nextSequence\":1,\"overflowCount\":0,"
             "\"sequenceGapBeforeOldest\":false,\"rejectedCaptureCount\":0,\"complete\":true,"
             "\"events\":[]},\"players\":[",
-         (unsigned long long)gen, (unsigned long long)gen, tick, PROVENANCE_JSON, CAPABILITIES_JSON,
-         (unsigned long long)gen, (unsigned long long)gen, tick);
+         (unsigned long long)gen, (unsigned long long)gen, shown_tick, PROVENANCE_JSON, CAPABILITIES_JSON,
+         (unsigned long long)gen, (unsigned long long)gen, shown_tick);
   } else {
     char result_json[32] = "null", winner_json[32] = "null";
     if (finalized) {
       snprintf(result_json, sizeof(result_json), "%d", result_raw);
       if (winner >= 0) snprintf(winner_json, sizeof(winner_json), "%d", winner);
     }
-    bput(b, "{\"ok\":true,\"generation\":%llu,\"stateEpoch\":%llu,\"tick\":%d,\"steps\":%llu,\"ended\":%s,"
+    bput(b, "{\"ok\":true,\"generation\":%llu,\"stateEpoch\":%llu,\"tick\":%d,%s\"steps\":%llu,\"ended\":%s,"
             "\"finalized\":%s,\"worldResult\":%s,\"worldResultRaw\":%d,\"winner\":%s,\"crownsRaw\":[%d,%d],"
             "\"snapshotHandles\":0,\"count\":%d,\"queuedCommands\":-1,\"players\":[",
-         (unsigned long long)gen, (unsigned long long)gen, tick, (unsigned long long)g_captures,
+         (unsigned long long)gen, (unsigned long long)gen, shown_tick, duel_json, (unsigned long long)g_captures,
          ended ? "true" : "false", finalized ? "true" : "false",
          result_json, result_raw, winner_json,
          crowns[local], crowns[1 - local], count);
@@ -2075,7 +2120,7 @@ static int observe_into(struct Buf *b, int rich) {
            hp_json, mhp_json, kind, dgid_json, name_json, shield_json, mshield_json,
            projectile_json, zone_json,
            deploy_known && deploy.deploying ? "true" : "false", deploy_remaining, deploy_time);
-      emit_object_extras(b, o, native_id);
+      emit_object_extras(b, o, native_id, clock.base);
       bput(b, "}");
     }
     const uint32_t sealed[] = {native_id, (uint32_t)owner, (uint32_t)card, dgid, (uint32_t)x, (uint32_t)y, (uint32_t)hp,
@@ -2088,7 +2133,7 @@ static int observe_into(struct Buf *b, int rich) {
          count > MAX_OBJECTS ? "true" : "false");
   } else {
     bput(b, "],\"returned\":%d,\"truncated\":%s", returned, count > MAX_OBJECTS ? "true" : "false");
-    emit_commands(b, m, tick, players);
+    emit_commands(b, m, tick, clock.base, players);
     emit_ability_timers(b, players, objects, limit);
     bput(b, "}");
   }

@@ -1,4 +1,4 @@
-"""Horloge d'arrivee des ticks serveur (issu de ZilchAI `turn_clock.py`).
+"""Horloge d'arrivee des ticks serveur.
 
 Suit l'arrivee des paquets serveur via `outils/light_tools/turn_clock_x86_64` sur MuMu et
 calcule le timestamp `at_us` optimal pour `fast_tap` (`at <us> stroke ...`) afin d'eliminer

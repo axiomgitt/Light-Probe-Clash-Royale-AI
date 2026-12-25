@@ -9,6 +9,7 @@ Remplace `Touch` / `FastTap` dans `light_bridge.py` :
 """
 from __future__ import annotations
 
+import collections
 import functools
 import json
 import os
@@ -21,6 +22,12 @@ from typing import Any
 from .mumu_ipc import MuMuIpcClient, find_mumu_ipc_dll
 
 HERE = Path(__file__).resolve().parent.parent  # agent/
+
+# Pose d'une carte : (attente en plus entre les deux touchers, duree minimale de chaque toucher), en ms.
+# Le premier reglage est celui de fast_tap (root) : 16 / 8 / 16 ms, 0,3 % de poses perdues sur 4 581. Le dernier est
+# l'ancien reglage du mode Rootless, environ 45 ms plus lent. On passe au suivant si le jeu perd des touchers.
+PLAY_TIMINGS = ((0, 16), (16, 20), (32, 24))
+LOST_WINDOW, LOST_MAX = 12, 2         # 2 poses perdues sur les 12 dernieres : touchers plus lents
 
 DEFAULT_MUMU_DIRS = (
     r"C:\Program Files\Netease\MuMuPlayer\nx_main",
@@ -103,6 +110,9 @@ class IpcTouch:
         self.pause_ms = int(pause_ms)
         self.log: list[dict] = []
         self.last_play: float = 0.0
+        self.timing = len(PLAY_TIMINGS) - 1 if os.environ.get("LIGHT_IPC_TIMING", "").lower() == "safe" else 0
+        self._results: collections.deque = collections.deque(maxlen=LOST_WINDOW)
+        self._counts = (0, 0)
         self._overlay_trails_buf: list[dict] = []
         self._human = self._init_humanizer()
         self._hover_enabled = os.environ.get("LIGHT_HUMAN_HOVER", "1") != "0"
@@ -267,6 +277,11 @@ class IpcTouch:
         time.sleep(0.022)
         self._client.touch_up()
 
+    def _hold(self, point: tuple[int, int], hold_ms: float) -> None:
+        self._client.touch_down(*self._scale_xy(*point))
+        time.sleep(hold_ms / 1000.0)
+        self._client.touch_up()
+
     def raw_tap(self, x: int, y: int) -> None:
         self.tap(int(x), int(y))
 
@@ -300,12 +315,29 @@ class IpcTouch:
             time.sleep(0.016)
         self._client.touch_up()
 
+    def new_round(self) -> None:
+        """Next round of a duel: a card tapped as the last one ended was not lost by the touches."""
+        self._results.clear()
+        self._counts = (0, 0)
+
+    def note_results(self, confirmed: int, lost: int) -> None:
+        """Compteurs du match (poses confirmees, poses perdues) : des poses perdues ralentissent les touchers."""
+        before = self._counts if confirmed >= self._counts[0] and lost >= self._counts[1] else (0, 0)   # nouveau match
+        self._counts = (confirmed, lost)
+        self._results.extend([0] * (confirmed - before[0]) + [1] * (lost - before[1]))
+        if sum(self._results) >= LOST_MAX and self.timing < len(PLAY_TIMINGS) - 1:
+            self.timing += 1
+            self._results.clear()
+            print(f"[TOUCH-IPC] cards were lost: slower touches from now on (level {self.timing})", flush=True)
+
     @_guarded
-    def play(self, owner: int, hand_index: int, col: int, row: int, *, use_swipe: bool = True) -> dict:
+    def play(self, owner: int, hand_index: int, col: int, row: int, *, use_swipe: bool = True,
+             offset: tuple[float, float] | None = None) -> dict:
         card = self.geometry.card_point(hand_index)
-        arena = self.geometry.arena_point(col, row, owner)
+        arena = self.geometry.arena_point(col, row, owner, offset)
         record = {"card": card, "arena": arena, "hand_index": hand_index, "cell": (col, row),
                   "dry_run": self.dry_run, "mode": ("ipc_drag" if use_swipe else "ipc_human")}
+        extra_gap_ms, hold_ms = PLAY_TIMINGS[self.timing]
         used_strokes = None
         if not self.dry_run and self._client is not None:
             if self._human is not None:
@@ -324,11 +356,10 @@ class IpcTouch:
                 else:
                     strokes = self._human.play(card, arena, self._card_size(), self._tile_size())
                     for s_idx, st in enumerate(strokes):
-                        if s_idx > 0:
-                            # Laisse >= 32 ms (2 frames a 60 FPS) apres le tap carte pour que Clash Royale
-                            # enregistre bien la selection avant le tap sur l'arene.
-                            time.sleep(0.032)
-                        self._ipc_stroke(st)
+                        if s_idx > 0 and extra_gap_ms:
+                            time.sleep(extra_gap_ms / 1000.0)
+                        self._ipc_stroke(st, min_hold_ms=hold_ms)
+                    record["timing"] = self.timing
                     record["mode"] = "ipc_human"
                     used_strokes = strokes
             else:
@@ -336,9 +367,10 @@ class IpcTouch:
                     self._swipe(card[0], card[1], arena[0], arena[1], 160)
                     record["mode"] = "ipc_drag"
                 else:
-                    self._tap(card[0], card[1])
-                    time.sleep(0.010)
-                    self._tap(arena[0], arena[1])
+                    self._hold(card, hold_ms)
+                    time.sleep((8 + extra_gap_ms) / 1000.0)
+                    self._hold(arena, hold_ms)
+                    record["timing"] = self.timing
                     record["mode"] = "ipc_tap"
             self.last_play = time.monotonic()
             self._emit_touch_overlay(record["mode"], card, arena, used_strokes)

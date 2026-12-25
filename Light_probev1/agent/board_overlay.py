@@ -357,7 +357,7 @@ class Overlay:
 
 def main() -> int:
     # Verrou Windows anti-doublon : une seule instance d'overlay a la fois.
-    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ZilchAI_BoardOverlay_SingleInstance")
+    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\LightAI_BoardOverlay_SingleInstance")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         return 0
     if not FLAG_FILE.exists() and not TRAILS_FLAG_FILE.exists():

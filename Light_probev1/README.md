@@ -32,9 +32,14 @@ For any other model, use **+ Import model** or put the file in `modele/`. Light 
 | Model | Where | Deck |
 | --- | --- | --- |
 | Light (Graveyard) | huggingface.co/axiomgitt/clash-royale-graveyard-ai | Graveyard |
-| GolemSmash v1 / v2 | huggingface.co/willyy5/GolemSmash | Golem, also plays other decks |
+| GolemSmash v1 / v2 | huggingface.co/willyy5/GolemSmash | Golem, Hero Mini P.E.K.K.A, Phoenix, Bomber, Fireball, Evo Zap, Evo Elite Barbarians, Night Witch. Made for this deck only |
+| Plan C (Entity V2) | by Superbaaaaber, install it from *Models & Bridges* | Graveyard Poison |
+| Kylmaro Plan C | Plan C trained further, install it from *Models & Bridges* | Evo Furnace / Hero E-Wiz |
 | Buttercup by B) | huggingface.co/beeahk/buttercup-clash-royale-ai-model | Elite Barbarians / Battle Ram |
 | cr-rl / PPO | github.com/Superbaaaaber/cr-rl-public (releases) | General |
+
+**GolemSmash** follows the rules of its author: always plain taps, and from v3 on ADB + root only (Rootless is switched off
+while it is selected). Your settings for the other models do not change.
 
 A model marked *old format* was made for another version of the network and cannot be loaded.
 
@@ -80,10 +85,10 @@ It takes about 0.5 MB per battle. You can delete the file at any time when Light
 
 ```
 cd agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc
 ```
 
 ## Licence and credits
 
 MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/Light_probev1/CREDITS.md): other parts keep their own licences.
-Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · FirstLight CR · CRForge · TowerBench ·
+Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · CRForge · TowerBench ·

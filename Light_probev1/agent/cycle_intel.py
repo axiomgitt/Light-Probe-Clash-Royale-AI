@@ -1,6 +1,6 @@
 """Suivi exact du cycle adverse (permutations sur 8 cartes) et decodage de tags joueur.
 
-Adapte des modules `cycle_tracker.py` et `opponent_intel.py` de ZilchAI, sans dependance
+Sans dependance
 externe ni appel reseau obligatoire.
 """
 from __future__ import annotations

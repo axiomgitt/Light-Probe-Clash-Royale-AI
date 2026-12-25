@@ -1,6 +1,6 @@
 """Tables de decodage d'unites, effets, tags 64 bits, variables et cartes (build 160635xxx).
 
-Lit les tables statiques dans `agent/data/` (recuperees de ZilchAI) pour decoder les champs
+Lit les tables statiques dans `agent/data/` pour decoder les champs
 emis par `probe/cr_reader.c` (`tags`, `stateRaw`, `dataGlobalId`, `buffGlobalId`, `cardId`).
 """
 from __future__ import annotations

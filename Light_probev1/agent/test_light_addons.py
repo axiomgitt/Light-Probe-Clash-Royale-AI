@@ -1,4 +1,4 @@
-"""Tests unitaires pour les modules recuperes de ZilchAI et integres dans Light AI."""
+"""Tests unitaires pour les modules ajoutes a Light AI."""
 from __future__ import annotations
 
 import sys
@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-class TestZilchAIAddons(unittest.TestCase):
+class TestLightAddons(unittest.TestCase):
     def test_fast_freeze(self) -> None:
         import fast_freeze
         self.assertTrue(fast_freeze.install())

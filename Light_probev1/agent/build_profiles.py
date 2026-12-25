@@ -1,6 +1,6 @@
 """Profils de builds Clash Royale (offsets manager_rva, sha256, vtables x86_64 et arm64).
 
-Recupere depuis ZilchAI `mac_profile.py` : inclut les builds `160635001`..`160635013`
+Inclut les builds `160635001`..`160635013`
 ainsi que la mise a jour **`172612006`** (prete pour la prochaine version de Clash Royale).
 """
 from __future__ import annotations

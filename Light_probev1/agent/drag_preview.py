@@ -1,4 +1,4 @@
-"""Pre-selection securisee en main pendant les WAIT (adapte de ZilchAI `drag_preview.py`).
+"""Pre-selection securisee en main pendant les WAIT.
 
 Ne deplace JAMAIS une carte au-dessus de l'arene (zero risque de lacher une carte par accident) :
 pre-selectionne simplement la carte candidate dans la main apres `min_confirmations` WAITs

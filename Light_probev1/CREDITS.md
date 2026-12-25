@@ -7,7 +7,8 @@ Light AI's own code is under the MIT licence (`LICENSE`). These parts come from 
 | `native_runner/` | FirstLight CR, github.com/Jaasssoooonnnnn/FirstLight_CR (modified) | Apache-2.0 (`native_runner/LICENSE`) |
 | `cr_ai/` | cr-rl-public, github.com/Superbaaaaber/cr-rl-public | MIT (`cr_ai/LICENSE`) |
 | `buttercup/` | **Buttercup by B)** | Buttercup Attribution License (`buttercup/LICENSE`) |
-| `third_party/golemsmash/` | GolemSmash by willyy5 | MIT |
+| `third_party/golemsmash/`, `agent/golemsmash_adapter.py`, `agent/golemsmash_micro_v2.py`, `agent/pig_answers.py` and their tables | GolemSmash by willyy5 | MIT |
+| `agent/planc_net/` | Plan C (Entity V2) interface package by Superbaaaaber | MIT (`agent/planc_net/LICENSE`, `licenses/PlanC-MIT.txt`). The author's current repository, github.com/Superbaaaaber/Attention-is-all-you-in-ClashRoyale-need, now uses another licence, "MIT + NO CLAUDE" (MITNC-1.0): read it before you reuse that version. The weights are not included. |
 | Some card data in `agent/data/light_tables/` | CRForge, github.com/voonhous/crforge | Apache-2.0 (text in `native_runner/LICENSE`, notice in `agent/data/light_tables/NOTICE-crforge`) |
 
 Clash Royale, its card names and its artwork belong to Supercell. Light AI is not affiliated with or endorsed by Supercell.

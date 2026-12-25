@@ -150,7 +150,7 @@ def add_battle(archive, folder, prefix="", battle_label=None,include_screenshots
     display_label=REPLAY_LABEL if battle_label is None else battle_label
     if not isinstance(display_label,str) or not 1<=len(display_label)<=80 or any(ord(c)<32 for c in display_label):
         raise ValueError('Replay labels must be a short single line.')
-    summary = dict(format="royalmind-ai-analysis/1",
+    summary = dict(format="light-ai-analysis/1",
                    opponent_name=OPPONENT_NAME,opponent_name_source='display_alias',
                    battle_label=display_label,label_source='owner_custom_label',
                    actual_game_mode=mode['id'],actual_game_mode_label=mode['label'],mode_evidence=mode['evidence'],trophy_change=report.get('trophy_change'),

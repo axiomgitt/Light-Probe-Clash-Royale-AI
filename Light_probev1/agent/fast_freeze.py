@@ -1,4 +1,4 @@
-"""Accelerateur de gel d'observations pour `native_runner.contracts._freeze` (issu de ZilchAI `il/speed.py`).
+"""Accelerateur de gel d'observations pour `native_runner.contracts._freeze`.
 
 Remplace la boucle recursive generique par un chemin rapide pour les types primitifs, dicts,
 listes et tuples, tout en deleguant les types exotiques (Enum, NamedTuple, etc.) a l'original.

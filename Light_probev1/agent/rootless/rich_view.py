@@ -16,6 +16,8 @@ TARGET_COMP_VT, BUFF_COMP_VT = 0x1CB3108, 0x1CB3090
 BUTTONS = ("invalid/no match", "ChampionAbsent", "Ready", "ChampionDeploying", "LimitedAvailability", "ERR_START",
            "AllChargesConsumed", "ChampionPending", "OnCooldown", "NotEnoughElixir", "ChampionCasting", "Disabled",
            "TemporarilyUnavailable", "NoYetAvailable", "ERR_MAX")
+LANDING_TICKS = 20                # une carte arrive 20 ticks apres le toucher
+LANDED_KEPT = 40                  # une carte adverse arrivee reste dans `commands` ce nombre de ticks
 FOLLOW_LABELS = ("ground", "caster", "hit_target", "attachment_3", "attachment_4")
 
 _AUTH = ("nativeObjectId", "dataGlobalId", "targetEntityKey", "shield.current", "shield.max", "attackSequenceStage",
@@ -51,6 +53,11 @@ def _u64(b: bytes, off: int) -> int:
     return struct.unpack_from("<Q", b, off)[0]
 
 
+def _s32(value: int) -> int:
+    value = int(value) & 0xFFFFFFFF
+    return value - (1 << 32) if value & 0x80000000 else value
+
+
 class RichView:
     """Complete l'observation ordinaire et construit la vue riche du meme instant."""
 
@@ -58,6 +65,9 @@ class RichView:
         self.proc = reader.proc
         self.base = int(self.proc.libg_base)
         self._static: dict[tuple[str, int], Any] = {}     # fiches de cartes : elles ne changent pas pendant un match
+        self._enemy_plays: dict[tuple[int, int], dict] = {}     # cartes adverses vues dans la file
+        self._seen_tick = 0
+        self.tick_base = 0          # game ticks before the current round of a duel
 
     # ------------------------------------------------------------------ aides de lecture
     def _read(self, addr: int, size: int) -> bytes | None:
@@ -251,7 +261,7 @@ class RichView:
             gid = int(words[14]) if len(words) > 14 else 0          # +0x40, comme cr_reader.c
         obj.update(slot=slot, targetX=_i32(block, 0xA8), targetY=_i32(block, 0xAC), objectIndex=_i32(block, 0xB8),
                    secondaryIndex=_i32(block, 0xBC), dataGlobalId=gid, kind=self._kind(vt, card, x, y, oid, has_hp),
-                   z=_i32(block, 0xB0), previousZ=_i32(block, 0xB4), landTick=_i32(block, 0xCC),
+                   z=_i32(block, 0xB0), previousZ=_i32(block, 0xB4), landTick=self._round_tick(_i32(block, 0xCC)),
                    projectile=None, zone=None, deploying=False, deployRemainingMs=None, deployTimeMs=None)
         if oid // 1000000 == 5:
             obj.update(headingX=_i32(block, 0x120), headingY=_i32(block, 0x124))
@@ -362,40 +372,135 @@ class RichView:
             out.append(entry)
         return out
 
-    def _own_commands(self, manager: int, world: int, own: int, tick: int, deck: list) -> list[dict]:
-        """Nos cartes et capacites entre le toucher et leur arrivee (20 ticks).
+    # ------------------------------------------------------------------ les deux joueurs, comme le lecteur root
+    def _account_keys(self, world: int) -> list[bytes | None]:
+        """Cle de chaque camp (8 octets), pour savoir a qui est une commande ou une fiche. Jamais transmise."""
+        idents = self._read(world + 0x30, 16)
+        return [self._read(p, 8) for p in struct.unpack("<2Q", idents)] if idents else [None, None]
 
-        La file du jeu contient aussi les commandes adverses : elles sont ignorees, un joueur ne les voit pas.
-        """
-        ident = self._read(world + 0x30 + own * 8, 8)
-        key = self._read(_u64(ident, 0), 8) if ident else None
+    def _commands(self, manager: int, keys: list, own: int, tick: int, deck: list) -> list[dict]:
+        """Cartes et capacites des deux camps entre le toucher et leur arrivee (20 ticks), comme `cr_reader`."""
         head = self._read(manager + 0x38, 8)
         vec = self._read(_u64(head, 0), 0x18) if head else None
-        if key is None or vec is None or not 0 < _i32(vec, 0x14) <= 64:
+        if vec is None or None in keys or keys[0] == keys[1] or not 0 < _i32(vec, 0x14) <= 64:
             return []
         count = _i32(vec, 0x14)
         raw = self._read(_u64(vec, 8), count * 8)
         out = []
         for ptr in struct.unpack(f"<{count}Q", raw) if raw else ():
             c = self._read(ptr, 0x54)
-            if c is None or not self.proc.is_game_ptr(_u64(c, 0)) or c[0x14:0x1C] != key:
+            if c is None or not self.proc.is_game_ptr(_u64(c, 0)) or c[0x14:0x1C] not in keys:
                 continue
+            owner = keys.index(c[0x14:0x1C])
             tap, source = _i32(c, 0x10), _u32(c, 0x28)
             if abs(tap - tick) > 60:
                 continue
             if source // 1000000 == 5:
-                out.append({"kind": "ability", "owner": own, "tapTick": tap, "sourceObjectId": source})
+                out.append({"kind": "ability", "owner": owner, "tapTick": tap, "sourceObjectId": source})
                 continue
             x, y, number, param = _i32(c, 0x2C), _i32(c, 0x30), _i32(c, 0x50), _u32(c, 0x48)
             card = self._read(_u64(c, 0x38) + 0x44, 4) if _u64(c, 0x38) else None
             if card is None or not (0 <= x <= 18000 and 0 <= y <= 32000 and 1 <= number <= 1000):
                 continue
             slot = ((param >> 22) & 15) - 1
-            in_deck = deck[slot] if 0 <= slot < len(deck) else None
-            out.append({"kind": "play", "owner": own, "tapTick": tap, "cardId": _i32(card, 0),
+            in_deck = deck[slot] if owner == own and 0 <= slot < len(deck) else None      # le deck adverse n'est pas lisible
+            out.append({"kind": "play", "owner": owner, "tapTick": tap, "cardId": _i32(card, 0),
                         "deckCardId": int((in_deck or {}).get("card_id") or 0), "deckSlot": slot,
                         "cardParameter": param, "x": x, "y": y, "playNumber": number})
         return out
+
+    def _round_tick(self, tick: int) -> int:
+        return tick - self.tick_base if tick > 0 else tick
+
+    def _keep_landed(self, commands: list[dict], own: int, tick: int) -> list[dict]:
+        """Le jeu retire une carte de sa file en la posant. Celles de l'adversaire restent LANDED_KEPT ticks de plus :
+        un sort instantane (Zap) n'apparait jamais sur le plateau, et une lecture tous les 5 ticks le manquerait."""
+        if tick < self._seen_tick:                  # nouveau match
+            self._enemy_plays = {}
+        self._seen_tick = tick
+        now = set()
+        for c in commands:
+            if c["kind"] == "play" and c["owner"] != own:
+                key = (c["tapTick"], c["playNumber"])
+                now.add(key)
+                self._enemy_plays[key] = c
+        kept = []
+        for key, c in list(self._enemy_plays.items()):
+            if tick > key[0] + LANDING_TICKS + LANDED_KEPT:
+                del self._enemy_plays[key]
+            elif key not in now and tick >= key[0] + LANDING_TICKS:      # plus tot : commande annulee, pas jouee
+                kept.append(c)
+        return commands + kept
+
+    def _timers(self, player: int, owner: int) -> list[dict]:
+        """Boutons de capacite d'un joueur (meme lecture que `emit_ability_timers` de cr_reader.c)."""
+        ptrs = self._read(player + 0x410, 16)
+        out = []
+        for ctrl in struct.unpack("<2Q", ptrs) if ptrs else ():
+            c = self._read(ctrl, 0xB0)
+            if c is None or _u64(c, 0x20) != player:
+                continue
+            vec = self._read(_u64(c, 0xA0), 0x10)
+            n = _i32(vec, 0x0C) if vec else -1
+            members = self._read(_u64(vec, 0), n * 8) if 0 < n <= 16 else b"" if n == 0 else None
+            if members is None:
+                continue
+            refs = [self._ref(p)[0] for p in struct.unpack(f"<{n}Q", members)]
+            out.append({"owner": owner, "buttonState": _i32(c, 0x98), "remainingCooldownMs": _i32(c, 0x78),
+                        "remainingCharges": _i32(c, 0x80), "objectIds": [r[2] for r in refs if r and r[0] == owner]})
+        return out
+
+    def _trophies(self, manager: int, keys: list) -> list[int | None]:
+        """Trophees des deux joueurs au debut du combat ; None si la fiche n'est pas surement la sienne."""
+        out: list[int | None] = [None, None]
+        ptrs = self._read(manager + 0xD8, 16)
+        for ptr in struct.unpack("<2Q", ptrs) if ptrs else ():
+            info = self._read(ptr, 0x98) if not ptr & 7 else None
+            if info is not None and info[0x18:0x20] in keys:
+                value = _i32(info, 0x88)
+                out[keys.index(info[0x18:0x20])] = value if 0 <= value <= 100000 else None
+        return out
+
+    def arena(self, manager: int) -> list[dict]:
+        """Arene du combat, au format de la commande `battle-info` de cr_reader : elle donne aussi le mode de jeu."""
+        head = self._read(manager + 0xA8, 8)
+        world = self._read(_u64(head, 0), 0x200) if head else None
+        for sub, ptr in enumerate(struct.unpack("<64Q", world) if world else ()):
+            data = self._read(ptr, 0x48) if not ptr & 7 else None
+            if data is None or not self.proc.is_game_ptr(_u64(data, 0)):
+                continue
+            name = self._name(ptr + 0x28)
+            if name and (name.startswith("Arena_") or name == "TrainingCamp"):
+                return [{"root": "manager", "off": 0xA8, "sub": sub * 8, "name": name, "gid": _u32(data, 0x44)}]
+        return []
+
+    def extras(self, raw_state: dict, ordinary: dict) -> None:
+        """Ce que le lecteur root met dans la vue ordinaire et que la lecture de base n'a pas."""
+        rows = [r for r in raw_state.get("rows") or () if isinstance(r, dict)]
+        world = next((r for r in rows if r.get("kind") == "world"), None)
+        state = next((r for r in rows if r.get("kind") == "state"), None)
+        if not world or not state or not world.get("address") or not state.get("address"):
+            return
+        units = [r for r in rows if r.get("candidate")]
+        self._index(units)
+        words = {int(r["words"][0]): r["words"] for r in units}
+        for o in ordinary["objects"]:               # tick et numero de pose : sans eux, une carte serait comptee deux fois
+            w = words.get(o["nativeObjectId"]) or ()
+            if len(w) > 49:
+                o["secondaryIndex"], o["landTick"] = _s32(w[45]), self._round_tick(_s32(w[49]))
+        own, tick, manager = int(world["own"]), int(ordinary["tick"]), int(state["address"], 16)
+        keys = self._account_keys(int(world["address"], 16))
+        tick += self.tick_base                      # the commands in memory carry the clock of the game
+        commands = self._keep_landed(self._commands(manager, keys, own, tick, world.get("deck") or []), own, tick)
+        ordinary["commands"] = [{**c, "tapTick": self._round_tick(c["tapTick"])} for c in commands]
+        timers = []
+        for owner, field in ((own, "player_address"), (1 - own, "opp_player_address")):
+            if world.get(field):
+                timers += self._timers(int(world[field], 16), owner)
+        ordinary["abilityTimers"] = timers
+        trophies = self._trophies(manager, keys) if None not in keys else [None, None]
+        for p in ordinary["players"]:
+            p["trophies"] = trophies[int(p["owner"])]
 
     # ------------------------------------------------------------------ assemblage
     def build(self, raw_state: dict, ordinary: dict) -> dict:
@@ -421,15 +526,7 @@ class RichView:
             ordinary["players"][0].setdefault("evolutionProgress", [0] * 8)
             if len(ordinary["players"][0]["evolutionProgress"]) == 8:
                 ordinary["players"][0]["evolutionProgress"][entry["deckSlot"]] = entry["progress"]
-        ordinary["abilityTimers"] = [
-            {"owner": own, "buttonState": a["buttonState"], "remainingCooldownMs": a["remainingCooldownMs"],
-             "remainingCharges": a["remainingChargesRaw"], "objectIds": [k[2] for k in a["championEntityKeys"]]}
-            for a in abilities or ()]
         tick = int(ordinary["tick"])
-        state = next((r for r in raw_state["rows"] if r.get("kind") == "state"), None)
-        if state and state.get("address") and world.get("address"):
-            ordinary["commands"] = self._own_commands(int(state["address"], 16), int(world["address"], 16), own, tick,
-                                                      world.get("deck") or [])
         events = {"ok": True, "schema": "native-combat-events.v1", "generation": 1, "stateEpoch": 1,
                   "observationTick": tick, "capacity": 1024, "hookSetAttested": False, "hookSetInstalled": False,
                   "capability": {"status": "unavailable", "source": "out-of-process", "validation": "no-step-hook",

@@ -137,7 +137,9 @@ pat = re.compile("|".join(re.escape(a) for a, _ in OBJ))
 m = dict(OBJ)
 out = pat.sub(lambda mo: m[mo.group(0)], out)
 # --- complements de vue : offsets NR16.635 (documentes dans third_party/sfnet/data/client_sources_v7.json)
-rep('r_s32(o + 0xb0), r_s32(o + 0xb4), r_s32(o + 0xcc));', 'r_s32(o + 0x8c), r_s32(o + 0x90), r_s32(o + 0xa8));')
+rep('r_s32(o + 0xb0), r_s32(o + 0xb4),\n       round_tick(r_s32(o + 0xcc), base));', 'r_s32(o + 0x8c), r_s32(o + 0x90),\n       round_tick(r_s32(o + 0xa8), base));')
+# Duels: where Null's keeps the round clock is not known, so they stay refused there.
+rep('p->duel = is_duel_count(p->slots.count);', 'p->duel = 0;')
 rep('r_s32(o + 0x120), r_s32(o + 0x124), r_s32(o + 0x144), r_s32(o + 0x148), (unsigned long long)r64(o + 0xd8));',
     'r_s32(o + 0xf8), r_s32(o + 0xfc), r_s32(o + 0x11c), r_s32(o + 0x120), (unsigned long long)r64(o + 0xb0));')
 rep("    int32_t x = r_s32(c + 0x2c), y = r_s32(c + 0x30), seq = r_s32(c + 0x50);",

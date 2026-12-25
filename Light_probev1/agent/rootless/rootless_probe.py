@@ -26,6 +26,7 @@ def _bridge_error(msg: str) -> Exception:
     return cls(msg) if cls is not None else RuntimeError(msg)
 
 
+MIRROR_ID = 28000006
 SEARCH_MAX_S = 75.0             # a search of the battle never runs longer (pc_memory.HOST_RAM_ATTEMPT_MAX_SECONDS)
 READ_FAILS_MAX = 6              # failed reads in a row before the battle is searched again
 
@@ -116,6 +117,19 @@ def friendly_error(err: BaseException) -> str:
     return f"Rootless reader error: {text}"
 
 
+class DuelPause(Exception):
+    """Between two rounds of a duel: nothing to play."""
+
+
+def duel_clock(duel: dict | None, tick: int) -> dict[str, Any]:
+    """The models count from the start of a battle, but the game clock goes on through a duel: `base` is taken off so
+    that every round starts at 0. Without it, they believed rounds 2 and 3 were over and stopped playing."""
+    start, wait = (int(duel["start"]), int(duel["wait"])) if duel else (-1, 0)
+    if start < 0 or start > tick or not 0 <= wait <= 2000:
+        return {"round": None, "base": 0, "pause": False}
+    return {"round": start, "base": start + wait, "pause": wait == 0 or tick - start <= wait}
+
+
 class RootlessProbe:
     """Drop-in sans root pour `light_bridge.Probe`, lisant directement la RAM Windows de MuMu."""
 
@@ -141,6 +155,7 @@ class RootlessProbe:
         self._last_note_at: float = 0.0
         self._enemy_view: Any = None
         self._enemy_gen: int = -1
+        self._deck_key: tuple = ()
         try:
             self._attach()
         except Exception as err:
@@ -262,7 +277,13 @@ class RootlessProbe:
         return {"ok": True, "attestation": att, **att}
 
     def battle_info(self) -> dict[str, Any]:
-        return {"ok": True, "mode": "rootless", "names": []}
+        refs = []
+        if self._rich is not None and self._state_addr is not None:
+            try:
+                refs = self._rich.arena(int(self._state_addr, 16))
+            except Exception as err:
+                self._note(f"arena not read: {type(err).__name__}: {err}")
+        return {"ok": True, "mode": "rootless", "names": [], "refs": refs}
 
     def request(self, command: str, tries: int = 3) -> dict[str, Any]:
         """Compatible avec l'interface `Probe.request(command, tries=...)` de `light_bridge.py`."""
@@ -300,6 +321,8 @@ class RootlessProbe:
         finalized = bool(w.get("finalized_candidate") == 1)
         result_raw = int(w.get("result_candidate") or 0)
         ended = finalized or result_raw != 0
+        duel = duel_clock(w.get("duel"), tick)
+        tick -= duel["base"]
 
         elixir_raw = int(w.get("elixir_raw_candidate") or 0)
         elixir = round(elixir_raw / 10000.0, 3)
@@ -314,12 +337,21 @@ class RootlessProbe:
                 continue
             cid = int(c.get("card_id") or 0)
             sw = c.get("slot_words") or [0, 0]
+            form, cost = int(sw[1]) if len(sw) > 1 else 0, _card_cost(cid)
+            level, game_cost = c.get("level_raw"), c.get("cost_raw")
+            param = form
+            if self._rich is not None and isinstance(level, int) and isinstance(game_cost, int) and 0 <= game_cost <= 15:
+                # comme card_packed_of de cr_reader.c : cout, emplacement, niveau, forme
+                param = game_cost << 28 | (idx + 1) << 22 | (level & 0x1F) << 11 | (1 if form & 1 else form & 2)
+                if game_cost > 0 and cid != MIRROR_ID:
+                    cost = game_cost                  # le cout du jeu, juste meme apres un equilibrage
             deck_out.append({
                 "deckSlot": idx,
                 "cardId": cid,
-                "cost": _card_cost(cid),
-                "form": int(sw[1]) if len(sw) > 1 else 0,
-                "cardParameter": int(sw[1]) if len(sw) > 1 else 0,
+                "commandCardId": cid,
+                "cost": cost,
+                "form": form,
+                "cardParameter": param,
             })
 
         hand_out = []
@@ -330,6 +362,7 @@ class RootlessProbe:
                     "handIndex": h_idx,
                     "deckSlot": d_idx,
                     "cardId": entry["cardId"],
+                    "commandCardId": entry["cardId"],
                     "cost": entry["cost"],
                     "cardParameter": entry["cardParameter"],
                 })
@@ -474,6 +507,7 @@ class RootlessProbe:
                 })
 
         return {
+            **({"duelRound": duel["round"], "duelPause": duel["pause"]} if duel["round"] is not None else {}),
             "ok": True,
             "tick": tick,
             "ended": ended,
@@ -593,6 +627,9 @@ class RootlessProbe:
         try:
             raw_st = self._reader.command("state", addr)
             out = self._convert_state(raw_st)
+            if out.get("duelPause") and not out.get("ended"):
+                self._read_fails = 0
+                raise DuelPause("duel: the deck of the next round is being chosen")
             # Auto-detecte le camp local (0 ou 1) si la main ou le deck n'etait pas complet
             me = out["players"][0]
             if len(me.get("deck") or ()) != 8 or len(me.get("hand") or ()) < 3:
@@ -609,7 +646,19 @@ class RootlessProbe:
                         self._reader.own = side       # the other side is no better: do not stay on it
             if not out.get("ended") and len(me.get("deck") or ()) != 8:
                 raise _bridge_error("own deck not ready yet")
+            deck_key = (addr, frozenset(int(c["cardId"]) for c in me.get("deck") or ()))
+            if not out.get("ended") and deck_key != self._deck_key:
+                if self._deck_key and self._deck_key[0] == addr:
+                    self._generation += 1         # next round of a duel: what the enemy showed before is over
+                    out["generation"] = self._generation
+                self._deck_key = deck_key
             self._read_fails = 0
+            if self._rich is not None and not out.get("ended"):
+                self._rich.tick_base = self._duel_base(raw_st, out)
+                try:
+                    self._rich.extras(raw_st, out)
+                except Exception as err:          # la vue de base reste bonne sans eux
+                    self._note(f"extra fields skipped: {type(err).__name__}: {err}")
             self._apply_enemy_estimates(out)
             self._raw_frame = (out, raw_st)
             if out.get("ended"):
@@ -624,6 +673,8 @@ class RootlessProbe:
                 self._ended_frames = 0
                 self._last_ended_frame = None
             return out
+        except DuelPause as err:
+            raise _bridge_error(str(err)) from None
         except Exception as err:
             # Si le jeu a detruit le battle manager pendant le compte end_streak, renvoie la
             # derniere trame de fin pour que light_bridge termine proprement le match et lance le suivant.
@@ -644,6 +695,14 @@ class RootlessProbe:
             self._ended_frames = 0
             self._last_ended_frame = None
             raise _bridge_error(f"observe: {err}") from None
+
+    @staticmethod
+    def _duel_base(raw_st: dict[str, Any], out: dict[str, Any]) -> int:
+        """Game ticks before the current round of a duel (0 in any other battle)."""
+        if out.get("duelRound") is None:
+            return 0
+        state = next((r for r in raw_st.get("rows") or () if isinstance(r, dict) and r.get("kind") == "state"), {})
+        return int(state.get("tick") or 0) - int(out.get("tick") or 0)
 
     def _rich_frame(self, out: dict[str, Any]) -> dict[str, Any] | None:
         """Vue riche de cette observation, ou None si elle n'est pas lisible (Light continue avec la vue de base)."""

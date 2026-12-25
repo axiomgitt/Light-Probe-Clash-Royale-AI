@@ -23,6 +23,7 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -34,6 +35,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +45,7 @@ if str(SONDE) not in sys.path:
 
 # ---------------------------------------------------------------- attestation epinglee
 EXPECTED_LIBG_BUILD_ID = "6c2b4a7f47d8670685e0dadd1f5bcdcd50ea1f88"
+NULLS_LIBG_BUILD_ID = "179ac4bd38c205bc5041d372a79f1c2f929b1c30"      # Null's Royale 16.635 (probe/NULLS_READER.md)
 EXPECTED_PROBE_SHA256 = "9a7de680a01105dd35a70c9db7981f2856babf561efe8d073c4652ea03ac29e2"
 EXPECTED_PROBE_PATH = SONDE / "probe" / "out" / "cr_reader"
 DEFAULT_GEOMETRY_PROFILES = HERE / "geometry_profiles.json"
@@ -51,6 +54,7 @@ MASK_DEBUG = True
 TICK_MS = 50
 GAMEPLAY_MS = 300_000
 DECISION_TICKS = 5
+COMMAND_DELAY_TICKS = 20          # the game applies a card 20 ticks (1 s) after the touch
 
 DEFAULT_ADB = str(SONDE / "outils" / "adb" / "adb.exe")
 DEFAULT_SERIAL = "127.0.0.1:16384"
@@ -85,6 +89,99 @@ class ReadPacer:
         start = max(now, due)
         self.next_at = start + self.step_s
         return start - now
+
+
+class TickPacer(ReadPacer):
+    """GolemSmash: look at the board right after a game tick has started, on ticks 0, 5, 10, ...
+    A tap counts sooner from there, and the picture is fresh.
+    `edge` = the earliest start of a read that still returns a given tick, minus tick * 0.05 s. It is tracked: a read that comes back one
+    tick early moves it later, every other read moves it a little earlier. No reading is ever skipped: on any doubt it reads as before."""
+
+    TICK_S = 0.05
+
+    def __init__(self, step_s: float, every: int = 5, margin_s: float = 0.002) -> None:
+        super().__init__(step_s)
+        self.every, self.margin_s = int(every), float(margin_s)
+        self.edge: float | None = None
+        self.found = False                  # a read came back early once: the edge is known, small steps from now on
+        self.target: int | None = None
+        self.early_reads = 0
+        self.calm = 0                       # planned reads since the last early one
+
+    def saw(self, tick: int, started: float, took: float = 0.0) -> bool:
+        """After every read. True = the read came one tick too early for the planned one: read again at once."""
+        own = started - tick * self.TICK_S
+        target, self.target = self.target, None
+        if took > 0.03:                     # a slow read says nothing about the edge
+            return target is not None and tick == target - 1
+        if self.edge is None or own < self.edge or own > self.edge + 2 * self.TICK_S:
+            lost = self.edge is not None and own > self.edge + 2 * self.TICK_S      # the game stood still or the clock jumped: look for the edge again
+            self.edge = own
+            self.found = self.found and not lost
+        if target is None:
+            return False
+        if tick == target - 1:
+            self.edge += 0.003
+            self.found, self.calm = True, 0
+            self.early_reads += 1
+            return True
+        if tick >= target:
+            self.calm += 1                  # the longer nothing came early, the larger the step: follows a clock that runs a little fast
+            self.edge -= min(0.002, 0.00015 * self.calm) if self.found else 0.004
+        return False
+
+    def wait_from(self, tick: int, now: float) -> float:
+        """Seconds until the next read after a decision on `tick`."""
+        plain = self.wait_s(now)
+        if self.edge is None:
+            return plain
+        target = (tick + 2 + self.every - 1) // self.every * self.every
+        start = self.edge + target * self.TICK_S + self.margin_s
+        while start < now - 0.004:          # that moment is over: take the next tick, not the next beat
+            target += 1
+            start += self.TICK_S
+        if start - now > 2 * self.step_s:   # never wait longer than two beats, whatever the edge says
+            return plain
+        self.target, self.next_at = target, max(now, start) + self.step_s
+        return max(0.0, start - now)
+
+
+# GolemSmash: wake up on the exact tick on which a card in hand becomes affordable.
+def _compute_breakpoint_watch(
+    *,
+    cur_tick: int,
+    effective_elixir: float,
+    hand_costs: tuple[int, ...] | list[int],
+    hand_slots_open: tuple[bool, ...] | list[bool],
+    blocked_slots: set[int] | frozenset[int],
+    elixir_per_tick: float,
+    decision_ticks: int,
+) -> tuple[int, tuple[int, ...]] | None:
+    """Return (target_tick, slot_indices) if an unblocked closed hand card unlocks before the next decision tick."""
+    if decision_ticks <= 1 or elixir_per_tick <= 0.0:
+        return None
+    best_dt: int | None = None
+    best_slots: list[int] = []
+    n_slots = min(len(hand_costs), len(hand_slots_open))
+    for i in range(n_slots):
+        if hand_slots_open[i] or i in blocked_slots:
+            continue
+        cost = int(hand_costs[i] or 0)
+        if cost <= 0:
+            continue
+        need = float(cost) - float(effective_elixir)
+        if need <= 0.0:
+            continue
+        dt = max(1, int(math.ceil((need / elixir_per_tick) - 1e-6)))
+        if dt < decision_ticks:
+            if best_dt is None or dt < best_dt:
+                best_dt = dt
+                best_slots = [i]
+            elif dt == best_dt:
+                best_slots.append(i)
+    if best_dt is None:
+        return None
+    return (int(cur_tick) + best_dt, tuple(best_slots))
 
 
 class RotatingJsonlWriter:
@@ -136,6 +233,10 @@ class ReadLost(BridgeError):
     other_battle = False
 
 
+class NextRound(BridgeError):
+    """A duel goes on with its next round: same battle for the game, but another deck and new towers."""
+
+
 class ReadWatch:
     """Ends a match that can no longer be read, instead of retrying forever."""
 
@@ -148,8 +249,20 @@ class ReadWatch:
         self.since = time.monotonic()     # last time the battle clock moved
         self.error = ""
         self.other_battle = False
+        self.deck: frozenset | None = None
+        self.deck_changed = 0
+        self.round: int | None = None
+        self.next_round = False
 
-    def seen(self, tick: int) -> None:
+    def seen(self, tick: int, deck=(), duel_round: int | None = None) -> None:
+        if duel_round is not None:
+            self.next_round = self.next_round or self.round not in (None, duel_round)
+            self.round = duel_round if self.round is None else self.round
+        cards = frozenset(deck)
+        if len(cards) == 8:
+            if self.deck is None:
+                self.deck = cards
+            self.deck_changed = self.deck_changed + 1 if cards != self.deck else 0
         if self.tick is not None and tick < self.tick - self.NEW_BATTLE_TICKS:
             self.other_battle = True
         if tick != self.tick:
@@ -160,10 +273,14 @@ class ReadWatch:
         self.error = str(error)
 
     def check(self) -> None:
+        if self.next_round:
+            raise NextRound("next round of the duel")
         if self.other_battle:
             lost = ReadLost("this battle is over: another one has started")
             lost.other_battle = True
             raise lost
+        if self.deck_changed >= 3:                    # three reads in a row: never on a half-written deck
+            raise NextRound("next round of the duel: another deck is played")
         if time.monotonic() - self.since > self.limit_s:
             why = self.error or "the battle clock is frozen"
             raise ReadLost(f"the battle could not be read for {self.limit_s:.0f} s ({why}). "
@@ -183,6 +300,10 @@ class Probe:
             _t_try = time.monotonic()
             try:
                 with socket.create_connection((self.host, self.port), self.timeout) as sock:
+                    try:
+                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)     # send the request at once
+                    except OSError:
+                        pass
                     sock.sendall(command.encode() + b"\n")
                     chunks = b""
                     while not chunks.endswith(b"\n"):
@@ -230,12 +351,16 @@ class Probe:
                     "homingTargetEntityValidated", "destinationX", "destinationY",
                     "terminal", "nativePhase", "dragStage",
                 }
+                # GolemSmash: the strict schema gets a copy, `last_rich` keeps the deploy times and the spell zones.
+                full = rich
+                rich = {**full, "objects": [dict(o) if isinstance(o, dict) else o for o in (full.get("objects") or ())]}
                 for obj in rich.get("objects") or ():
                     if isinstance(obj, dict):
                         for key in extra_obj_keys:
                             obj.pop(key, None)
                         proj = obj.get("projectile")
                         if isinstance(proj, dict):
+                            proj = dict(proj)
                             # Renommage NR16.635 -> v1881 : secondaryTarget* -> homingTarget*
                             if "homingTargetEntityKey" not in proj:
                                 proj["homingTargetEntityKey"] = proj.get("secondaryTargetEntityKey")
@@ -245,7 +370,7 @@ class Probe:
                                 )
                             obj["projectile"] = {k: v for k, v in proj.items() if k in proj_v2_keys}
                 snapshot = bind_rich_telemetry(raw, rich)
-                self.last_rich = rich     # the rich frame as read
+                self.last_rich = full     # the rich frame as read, nothing removed
                 return raw, snapshot
         except Exception as err:
             msg = f"{type(err).__name__}: {err}"
@@ -329,6 +454,7 @@ class Geometry:
     tap_left: float | None = None
     tap_right: float | None = None
     bottom_margin: float = 0.0       # marge basse minimale en pixels (Null's en demande une plus grande)
+    row_shift: float = 0.0           # rows every tap is moved on screen, up (-) or down (+), without tap_top / tap_bottom
     ui: dict[str, tuple[int, int]] = field(default_factory=lambda: {
         "play_again": (310, 1652),
         "result_ok": (590, 1652),
@@ -378,7 +504,7 @@ class Geometry:
             "arena_left": self.arena_left, "arena_right": self.arena_right,
             "tap_top": self.tap_top, "tap_bottom": self.tap_bottom,
             "tap_left": self.tap_left, "tap_right": self.tap_right,
-            "mirror_x": self.mirror_x,
+            "mirror_x": self.mirror_x, "bottom_margin": self.bottom_margin, "row_shift": self.row_shift,
         }
 
     def card_point(self, hand_index: int) -> tuple[int, int]:
@@ -390,25 +516,30 @@ class Geometry:
         pt = self.ui.get(f"ability_{slot}") or self.ui.get("ability_1", (807, 1610))
         return (int(pt[0]), int(pt[1]))
 
-    def arena_point(self, col: int, row: int, owner: int) -> tuple[int, int]:
+    def arena_point(self, col: int, row: int, owner: int,
+                    offset: tuple[float, float] | None = None) -> tuple[int, int]:
+        """Screen pixel of a cell. `offset`: where the model puts the card inside its cell (-0.5..0.5, native axes):
+        a building two tiles wide sits on the corner of a cell, not in its middle."""
         if not (0 <= col < 18 and 0 <= row < 32):
             raise BridgeError(f"cell outside arena: col={col} row={row}")
         # Prouve par capture + observe simultanes :
         # Camp 0 : x=14500 est a GAUCHE, x=3500 a DROITE, y=3000 en BAS -> col=17-col, row=31-row.
         # Camp 1 (rotation 180 deg) : x=3500 est a GAUCHE, x=14500 a DROITE, y=29000 en BAS -> col, row.
+        ox, oy = (float(offset[0]), float(offset[1])) if offset else (0.0, 0.0)
         if owner == 0:
             col = 17 - col
             row = 31 - row
+            ox, oy = -ox, -oy
         left = self.arena_left if self.tap_left is None else self.tap_left
         right = self.arena_right if self.tap_right is None else self.tap_right
-        x = left + (col + 0.5) * (right - left) / 18.0
+        x = left + (col + 0.5 + ox) * (right - left) / 18.0
         # Derniere ligne (derriere le Roi) : en 900x2000, y=1431 passe toujours, y=1455 est toujours refuse.
         if self.tap_top is not None and self.tap_bottom is not None:
             row_height = (self.tap_bottom - self.tap_top) / 32.0
-            y = min(self.tap_top + (row + 0.5) * row_height, self.tap_bottom - 0.55 * row_height)
+            y = min(self.tap_top + (row + 0.5 + oy) * row_height, self.tap_bottom - 0.55 * row_height)
         else:
             row_height = (self.arena_bottom - self.arena_top) / 32.0
-            y = self.arena_top + (row + 0.5) * row_height
+            y = self.arena_top + (row + 0.5 + oy + self.row_shift) * row_height
             y = min(y, self.arena_bottom - max(float(self.bottom_margin), 1.5 * row_height))
         if self.mirror_x:
             x = self.width - x
@@ -862,15 +993,17 @@ class Touch:
         except Exception:
             pass
 
-    def play(self, owner: int, hand_index: int, col: int, row: int, *, use_swipe: bool = True) -> dict:
+    def play(self, owner: int, hand_index: int, col: int, row: int, *, use_swipe: bool = True,
+             offset: tuple[float, float] | None = None) -> dict:
         try:
-            return self._play(owner, hand_index, col, row, use_swipe=use_swipe)
+            return self._play(owner, hand_index, col, row, use_swipe=use_swipe, offset=offset)
         except AdbLost as error:
             return self._lost_gesture(error)
 
-    def _play(self, owner: int, hand_index: int, col: int, row: int, *, use_swipe: bool = True) -> dict:
+    def _play(self, owner: int, hand_index: int, col: int, row: int, *, use_swipe: bool = True,
+              offset: tuple[float, float] | None = None) -> dict:
         card = self.geometry.card_point(hand_index)
-        arena = self.geometry.arena_point(col, row, owner)
+        arena = self.geometry.arena_point(col, row, owner, offset)
         record = {"card": card, "arena": arena, "hand_index": hand_index, "cell": (col, row),
                   "dry_run": self.dry_run, "mode": ("swipe" if use_swipe else "tap")}
         used_strokes = None
@@ -915,7 +1048,7 @@ class Touch:
         return record
 
     def maybe_hover(self) -> bool:
-        """Touche discretement une carte en main pendant un temps mort (comme ZilchAI `hover`)."""
+        """Touche discretement une carte en main pendant un temps mort."""
         if (
             self.dry_run
             or not self._hover_enabled
@@ -967,6 +1100,8 @@ class TrackedPendingAction:
     timeout_s: float = 1.0
     shared: float = 0.0          # elixir spent meanwhile by our other plays and abilities
     overlap: bool = False        # another of our plays was on its way at the same time
+    execute_tick: int | None = None                 # when the model wanted the tap (requested_tick + its own delay)
+    offset: tuple[float, float] | None = None       # where inside the cell
 
 
 def _same_card(object_card: int, card: int) -> bool:
@@ -993,6 +1128,7 @@ class PendingActionTracker:
         self.blocked_cells: dict[tuple[int, int], float] = {}
         self.confirmed_count: int = 0
         self.expired_count: int = 0
+        self.landed: list[dict] = []      # where our troops and buildings appeared, against the tile asked
         self.ability_blocked: dict[int, float] = {}
         self.ability_spend: list[tuple[float, float, float]] = []   # (until, cost, elixir before the tap)
         # Echecs repetes sur une meme zone : blocage de plus en plus long (3 s, 6 s, 12 s... max 30 s),
@@ -1037,13 +1173,15 @@ class PendingActionTracker:
         pre_object_ids: frozenset[int],
         now: float | None = None,
         timeout_s: float = 2.2,
+        execute_tick: int | None = None,
+        offset: tuple[float, float] | None = None,
     ) -> TrackedPendingAction:
         entry = TrackedPendingAction(
             owner=owner, hand_slot=hand_slot, card_id=card_id, cost=float(cost),
             col=col, row=row, requested_tick=tick,
             created_monotonic=(time.monotonic() if now is None else now),
             pre_elixir=pre_elixir, pre_object_ids=pre_object_ids,
-            timeout_s=timeout_s,
+            timeout_s=timeout_s, execute_tick=execute_tick, offset=offset,
         )
         entry.shared = sum(spent for until, spent, _ in self.ability_spend if entry.created_monotonic < until)
         if self.pending:
@@ -1056,7 +1194,10 @@ class PendingActionTracker:
     def spend_ability(self, cost: float, elixir: float, *, now: float | None = None) -> None:
         """An ability was just tapped: its elixir is taken a moment later, it must not be spent twice."""
         if cost > 0:
-            self.ability_spend.append(((time.monotonic() if now is None else now) + 2.2, float(cost), float(elixir)))
+            t = time.monotonic() if now is None else now
+            # two abilities at once need two payments: the second one starts from what the first will leave
+            before = min([float(elixir)] + [e - c for until, c, e in self.ability_spend if t < until])
+            self.ability_spend.append((t + 2.2, float(cost), before))
             for p in self.pending:
                 p.shared += float(cost)
 
@@ -1139,11 +1280,14 @@ class PendingActionTracker:
                 return True
         return False
 
+    def _confirmation_tests(self, raw):
+        return self._card_left, lambda e, me: self._seen_on_board(e, me, raw)
+
     def reconcile(self, raw: dict, *, now: float | None = None) -> list[TrackedPendingAction]:
         t = time.monotonic() if now is None else now
         confirmed: list[TrackedPendingAction] = []
         # First the sure proofs, then the others, oldest first: one play's elixir must not confirm the next one.
-        for proof in (self._card_left, lambda e, me: self._seen_on_board(e, me, raw)):
+        for proof in self._confirmation_tests(raw):
             for entry in list(self.pending):
                 try:
                     if not proof(entry, _owner_of(raw, entry.owner)):
@@ -1151,6 +1295,7 @@ class PendingActionTracker:
                 except BridgeError:
                     continue
                 confirmed.append(entry)
+                self._note_landing(entry, raw)
                 self.pending = [p for p in self.pending if p is not entry]
                 for other in self.pending:
                     other.shared += entry.cost
@@ -1168,10 +1313,29 @@ class PendingActionTracker:
         self.pending = still_pending
         if self.ability_spend:
             elixir = max((float(p.get("elixir") or 0.0) for p in raw.get("players") or ()
-                          if self.owner is not None and int(p.get("owner", -1)) == self.owner), default=None)
+                          if self.owner is not None and int(p.get("owner", -1)) == self.owner and p.get("elixir") is not None), default=None)
             self.ability_spend = [(until, cost, before) for until, cost, before in self.ability_spend
                                   if t < until and (elixir is None or elixir > before - cost + 0.6)]
         return confirmed
+
+    def _note_landing(self, entry: TrackedPendingAction, raw: dict) -> None:
+        """The card leaves the hand on the tick its unit appears: compare that spot with the tile asked."""
+        if entry.card_id // 1_000_000 not in (26, 27):
+            return                            # a spell moves: its first position says nothing
+        try:
+            new = [o for o in raw.get("objects") or ()
+                   if int(o.get("owner", -1)) == entry.owner and str(o.get("kind") or "") not in ("projectile", "spell")
+                   and int(o.get("nativeObjectId", 0)) not in entry.pre_object_ids
+                   and _same_card(int(o.get("cardId", -1)), int(entry.card_id))]
+            if not new:
+                return
+            ox, oy = entry.offset or (0.0, 0.0)
+            dx = sum(float(o["x"]) for o in new) / len(new) / 1000.0 - (entry.col + 0.5 + ox)
+            dy = sum(float(o["y"]) for o in new) / len(new) / 1000.0 - (entry.row + 0.5 + oy)
+            self.landed.append({"card": int(entry.card_id), "cell": [entry.col, entry.row],
+                                "dx": round(dx, 2), "dy": round(dy, 2)})
+        except (KeyError, TypeError, ValueError):
+            pass                              # a measurement must never stop a match
 
     @property
     def reserved_elixir(self) -> float:
@@ -1196,10 +1360,137 @@ class PendingActionTracker:
                     target_grid=(p.col, p.row),
                 ),
                 requested_tick=p.requested_tick,
-                expected_execution_tick=p.requested_tick + 20,
+                expected_execution_tick=(p.requested_tick if p.execute_tick is None else p.execute_tick)
+                + COMMAND_DELAY_TICKS,
                 status="queued",
             ))
         return tuple(out)
+
+
+class GolemPendingActionTracker(PendingActionTracker):
+    """Record the public evidence for each card. Other policies use the stock tracker."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.evidence = []
+        self.gaps = []
+        self.previous_decision = None
+
+    @staticmethod
+    def _base(card):
+        from golemsmash_adapter import S90_FORM_TO_BASE
+        from name_maps import EVOLVED_BUILDINGS
+        card = int(card or 0)
+        return S90_FORM_TO_BASE.get(card, EVOLVED_BUILDINGS.get(card, card))
+
+    @staticmethod
+    def _slot(entry, me):
+        return next((int(h.get("cardId") or 0) for h in me.get("hand") or ()
+                     if h.get("handIndex") == entry.hand_slot), None)
+
+    @classmethod
+    def _card_left(cls, entry, me):
+        before, after = cls._base(entry.card_id), cls._base(cls._slot(entry, me))
+        return (before // 1_000_000 in (26, 27, 28)
+                and after // 1_000_000 in (26, 27, 28) and before != after)
+
+    @classmethod
+    def _spawn(cls, entry, raw):
+        from golemsmash_adapter import _tables
+        card = cls._base(entry.card_id)
+        if card <= 0:
+            return None
+        for obj in raw.get("objects") or ():
+            if obj.get("owner") != entry.owner or cls._base(obj.get("cardId")) != card:
+                continue
+            oid = int(obj.get("nativeObjectId") or 0)
+            if oid <= 0 or oid in entry.pre_object_ids:
+                continue
+            kind = str(obj.get("kind") or "").lower()
+            if kind in ("spell", "projectile"):
+                if card // 1_000_000 != 28:
+                    continue    # a troop's shot cannot prove a new deployment
+            elif kind not in ("troop", "building"):
+                continue
+            # Card ownership is inherited by summons, death spawns and hit effects.
+            # For ambiguous/unnamed objects wait for a slot change or actual debit.
+            primary = _tables()["primary"].get(card)
+            name = obj.get("name")
+            if name == "electro_dragon_ev1":
+                name = "ElectroDragon_EV1"
+            if not primary or name not in primary:
+                continue
+            land = obj.get("landTick")
+            if land is None or int(land) > entry.requested_tick + 5:
+                return oid
+        return None
+
+    @staticmethod
+    def _paid(entry, me):
+        if entry.cost <= 0 or me.get("elixir") is None or not 0 <= float(me["elixir"]) <= 10:
+            return False
+        spent = entry.pre_elixir - float(me["elixir"]) - entry.shared
+        tolerance = 0.3 if entry.overlap else 1.1
+        return spent >= max(0.3, entry.cost - tolerance)
+
+    @classmethod
+    def _seen_on_board(cls, entry, me, raw):
+        return cls._spawn(entry, raw) is not None or cls._paid(entry, me)
+
+    @classmethod
+    def _on_its_way(cls, entry, raw):
+        card = cls._base(entry.card_id)
+        return card > 0 and any(
+            c.get("owner") == entry.owner and c.get("kind") == "play"
+            and int(c.get("tapTick") or 0) >= entry.requested_tick - 1
+            and any(cls._base(c.get(k)) == card for k in ("cardId", "commandCardId", "deckCardId"))
+            for c in raw.get("commands") or ())
+
+    def _record_proof(self, entry, me, raw, reason):
+        self.evidence.append({
+            "requested_tick": entry.requested_tick, "observed_tick": raw.get("tick"),
+            "slot": entry.hand_slot, "card_id": entry.card_id, "cost": entry.cost,
+            "slot_after": self._slot(entry, me), "spawn_id": self._spawn(entry, raw),
+            "elixir_before": entry.pre_elixir, "elixir_after": me.get("elixir"),
+            "other_spend": entry.shared, "proof": reason,
+        })
+
+    def _confirmation_tests(self, raw):
+        # Match all card-specific proofs before attributing any shared balance drop.
+        def test(predicate, reason):
+            def check(entry, me):
+                if not predicate(entry, me):
+                    return False
+                self._record_proof(entry, me, raw, reason)
+                return True
+            return check
+        return (test(self._card_left, "slot"), test(lambda e, m: self._spawn(e, raw), "spawn"),
+                test(self._paid, "debit"))
+
+    def reconcile(self, raw, *, now=None):
+        before = tuple(self.pending)
+        confirmed = super().reconcile(raw, now=now)
+        for entry in before:
+            if entry not in confirmed and entry not in self.pending:
+                me = next((p for p in raw.get("players") or () if p.get("owner") == entry.owner), {})
+                self._record_proof(entry, me, raw, "timeout")
+        return confirmed
+
+    def note_decision(self, tick):
+        if self.previous_decision is not None and tick - self.previous_decision >= 20:
+            self.gaps.append([self.previous_decision, tick])
+        self.previous_decision = tick
+
+    def quality(self, result):
+        reasons = []
+        if not result.get("terminated") or result.get("won") is None:
+            reasons.append("incomplete_outcome")
+        if result.get("crowns") == [0, 0] and 0 <= result.get("final_tick", -1) < 3600:
+            reasons.append("early_scoreless_end")
+        return {"schema": 1, "decision_gaps_20_ticks": self.gaps, "outcome_review": reasons,
+                "cards": self.evidence, "pending_at_end": [
+                    {"requested_tick": e.requested_tick, "card_id": e.card_id, "slot": e.hand_slot}
+                    for e in self.pending]}
 
 
 class OpponentDeckTracker:
@@ -1493,6 +1784,8 @@ def _tee_stdout(path: Path) -> None:
         import sys as _sys
         if not isinstance(_sys.stdout, _Tee):
             _sys.stdout = _Tee(_sys.stdout, fp)
+        if not isinstance(_sys.stderr, _Tee):      # errors too: a crash used to look like a manual stop in the log
+            _sys.stderr = _Tee(_sys.stderr, fp)
     except Exception:
         pass
 
@@ -1530,13 +1823,21 @@ def _is_real_tower(item: dict) -> bool:
     creees sans carte (cochons maudits de la Mother Witch, etc.) etaient donc prises pour des tours puis
     jetees (6 tours deja vues) : ni l'IA ni la vue ne les voyaient. Une vraie tour a un dataGlobalId 35xxxxxx ;
     sans dataGlobalId, on verifie la position."""
-    gid = _native_data_global_id(item)
-    if gid is not None:
-        return gid // 1000000 == 35
-    x, y = int(item.get("x", 0) or 0), int(item.get("y", 0) or 0)
-    if abs(x - 9000) <= 600 and (y <= 4500 or y >= 27500):
+    # GolemSmash: tower troops of season 90 (Cannoneer, Dagger Duchess, Royal Chef) have another number.
+    if int(item.get("dataGlobalId") or 0) & 0xFFFFFFFF in (1485117103, 2545895475, 3191249505):
         return True
-    return (abs(x - 3500) <= 600 or abs(x - 14500) <= 600) and (5000 <= y <= 8000 or 24000 <= y <= 27000)
+    gid = _native_data_global_id(item)
+    if gid is not None and gid // 1000000 == 35:
+        return True
+    x, y = int(item.get("x", 0) or 0), int(item.get("y", 0) or 0)
+    on_spot = (abs(x - 9000) <= 600 and (y <= 4500 or y >= 27500)) or (
+        (abs(x - 3500) <= 600 or abs(x - 14500) <= 600) and (5000 <= y <= 8000 or 24000 <= y <= 27000))
+    if gid is None:
+        return on_spot
+    # Null's: some opponents' towers carry another id (seen: 1471932914, 3191249505) and the AI saw no
+    # enemy tower for a whole battle. A cardless object with a tower's HP on a tower's spot is a tower.
+    return (on_spot and int(item.get("cardId", 0) or 0) == -1 and int(item.get("objectIndex", 0) or 0) == -1
+            and float(item.get("maxHp") or 0) >= 1000.0)
 
 
 def _crowns_by_owner(raw: dict | None) -> None:
@@ -1620,6 +1921,16 @@ def _hand_form_code(entry: dict) -> int:
         if fc in (0, 1, 2):
             return fc
     return 0
+
+
+def _deck_slot_form(entry: dict) -> int:
+    """Form of a DECK slot: 0 normal, 1 evolution, 2 hero. On Null's the low bits say 1 only while the evolution is
+    charged, so every evolution read as normal at the start; the slot bits (card_packed_of in the readers) do not move."""
+    form = _hand_form_code(entry)
+    packed = int(entry.get("cardParameter") or 0)
+    if form == 2 or packed & 0x100000:
+        return 2
+    return 1 if form == 1 or packed & 0x80000 else 0
 
 
 def _elixir_bar_ms(elapsed_ms: int) -> int:
@@ -1707,6 +2018,40 @@ def _sanitize_raw_cards(raw: Any, bundle: Any, unknown_map: dict[int, int]) -> N
                     _walk(item)
 
     _walk(raw)
+
+
+def _tile_is_legal(observation, hand_slot: int, col: int, row: int, tracker: "PendingActionTracker | None" = None) -> bool:
+    """True when the placement mask given to the model allows this tile for this hand slot.
+
+    No mask (spell without one, older contract...) -> True: never block on missing data. A tile that is only
+    off because a play failed there a moment ago (PendingActionTracker) still counts as legal: that block is
+    a hint for the model, not a game rule."""
+    try:
+        masks = observation.action_mask.placement_masks
+        m = masks.get(str(int(hand_slot))) if masks is not None else None
+        rows = m.get("row_major") if m is not None else None
+        if not rows:
+            return True
+        if not (0 <= row < len(rows) and 0 <= col < len(rows[row])):
+            return False
+        if rows[row][col]:
+            return True
+        return tracker is not None and tracker.is_cell_blocked(int(col), int(row))
+    except Exception:
+        return True
+
+
+def _tile_is_refused(observation, hand_slot: int, col: int, row: int, tracker: "PendingActionTracker | None" = None) -> bool:
+    """True when the game would refuse this tap: neither the tile nor one next to it is legal.
+
+    The game moves a tap to the free tile next to it. Measured on recorded battles: 83 of 93 plays asked one
+    tile off the mask landed (GolemSmash often asks the King tower's own tile to play behind it), against
+    2 of 11 asked further away."""
+    if _tile_is_legal(observation, hand_slot, col, row, tracker):
+        return False
+    return not any(0 <= col + dc < 18 and 0 <= row + dr < 32
+                   and _tile_is_legal(observation, hand_slot, col + dc, row + dr, tracker)
+                   for dc in (-1, 0, 1) for dr in (-1, 0, 1))
 
 
 def build_observation(
@@ -2164,6 +2509,8 @@ def execute_async_play(
     col: int,
     row: int,
     pending_timeout_s: float = 2.2,
+    offset: tuple[float, float] | None = None,
+    execute_tick: int | None = None,
 ) -> dict:
     """Envoie un glisser-deposer (`input swipe`) et enregistre la pose en attente
     dans `pending_tracker` SANS bloquer la boucle de decision (0 ms d'attente).
@@ -2183,16 +2530,18 @@ def execute_async_play(
         if int(o.get("owner", -1)) == owner and int(o.get("nativeObjectId", 0)) > 0
     )
 
-    # Garde-fou de placement post-decision (ZilchAI G-916 : Tour de l'Enfer vs Arc-X)
+    # Garde-fou de placement post-decision (Tour de l'Enfer vs Arc-X)
     guard_note = None
     try:
         import placement_guard
         col, row, guard_note = placement_guard.guard_placement(card_id, col, row, owner, raw_before)
     except Exception:
         pass
+    if guard_note:
+        offset = None                         # the tile is no longer the one the model chose
 
     # Double-tap (sans decalage de doigt du drag&drop Clash Royale) pour une precision exacte a la case.
-    touch_record = touch.play(owner, hand_slot, col, row, use_swipe=False)
+    touch_record = touch.play(owner, hand_slot, col, row, use_swipe=False, **({"offset": offset} if offset else {}))
     if guard_note:
         touch_record["guard"] = guard_note
     if touch.dry_run:
@@ -2209,7 +2558,7 @@ def execute_async_play(
         owner=owner, hand_slot=hand_slot, card_id=card_id, cost=cost,
         col=col, row=row, tick=int(raw_before.get("tick") or 0),
         pre_elixir=pre_elixir, pre_object_ids=pre_ids,
-        timeout_s=pending_timeout_s,
+        timeout_s=pending_timeout_s, execute_tick=execute_tick, offset=offset,
     )
     touch_record["confirmed"] = "pending"
     touch_record["retried"] = False
@@ -2313,6 +2662,8 @@ class MatchAutomator:
         self.consecutive_losses = 0
         self.friendly = False           # the last end screen was the one of a friendly battle
         self._ui_probe = None
+        self._unknown_left = 0          # taps still allowed on screens not recognised, given by the OK of an end screen
+        self._unknown_since: float | None = None
 
     def _get_ui_probe(self):
         if self._ui_probe is None and not getattr(self.touch, "dry_run", True) and getattr(self.touch, "adb", ""):
@@ -2341,6 +2692,8 @@ class MatchAutomator:
             if self._in_battle():
                 return "battle"
             kind = self._screen_kind()
+            if kind == "popup":
+                return "ok"                   # it only opens over the end screen
             if kind in ("result", "ok"):
                 return kind
             now = time.monotonic()
@@ -2363,16 +2716,7 @@ class MatchAutomator:
         if not getattr(self.touch, "dry_run", True):
             shot = self._screen()
             if shot is not None:
-                try:
-                    import lucky_chest
-                    scene = lucky_chest.detect_lucky_chest(*shot)
-                    if scene is not None:
-                        cx, cy = self.geometry.width // 2, int(self.geometry.height * 0.55)
-                        print(f"[AUTO-UI] Lucky chest ({scene}) detected: tapping ({cx}, {cy})", flush=True)
-                        self._tap(cx, cy)
-                        return True
-                except Exception:
-                    pass
+                return self._close_reward(shot)
         return False
 
     def _in_battle(self) -> bool:
@@ -2453,6 +2797,15 @@ class MatchAutomator:
     REPLAY_BOX = (0.25, 0.815, 0.44, 0.845)
     RIGHT_OK_BOX = (0.56, 0.815, 0.75, 0.845)
 
+    # blue OK at the very bottom of the Trophy Road screen, opened by the game after a milestone
+    TROPHY_OK_BOX = (0.42, 0.960, 0.58, 0.985)
+    # red Cancel, where Battle was: the game is searching for an opponent
+    CANCEL_BOX = (0.38, 0.770, 0.64, 0.830)
+
+    # event window over the end screen ("Naughty or nice?"): both ends of its wide blue Close button. The OK
+    # button of the end screen is narrower and lower, and stays hidden until this window is closed.
+    POPUP_BOXES = ((0.30, 0.755, 0.36, 0.790), (0.64, 0.755, 0.70, 0.790))
+
     # our blue ribbon on the end screen, where a battle that counts shows its trophies (dark box, gold cup)
     TROPHY_BOX = (0.73, 0.558, 0.84, 0.582)
 
@@ -2462,22 +2815,107 @@ class MatchAutomator:
         return shot is not None and self._fraction(
             shot, self.TROPHY_BOX, lambda r, g, b: 20 < r < 60 and 80 < g < 125 and 145 < b < 205) >= 0.85
 
-    def _close_reward(self) -> bool:
-        """Taps a reward or a chest only when it is recognised."""
+    def _tap_trophy_ok(self) -> None:
+        w, h = self.geometry.width, self.geometry.height
+        x, y = self.geometry.ui.get("trophy_road_ok", (w // 2, int(round(h * 0.972))))
+        print(f"[AUTO-UI] Trophy Road screen: tapping OK at ({x}, {y})", flush=True)
+        self._tap(x, y)
+
+    def _close_popup(self) -> None:
+        x, y = self.geometry.width // 2, int(round(self.geometry.height * 0.785))
+        print(f"[AUTO-UI] Event window over the end screen: closing it at ({x}, {y})", flush=True)
+        self._tap(x, y)
+
+    def _close_reward(self, shot=None, max_taps: int = 15) -> bool:
+        """Taps a reward or a chest until it is gone, each time only when it is recognised on a new picture.
+        A chest needs five taps or more. The probe is not asked in between: outside a battle, the root reader
+        takes 5 to 9 s to answer, and the time allowed for the rematch ran out before the chest was open."""
+        x, y = self.geometry.width // 2, int(self.geometry.height * 0.55)
+        for taps in range(max_taps):
+            shot = shot if shot is not None else self._screen()
+            try:
+                import lucky_chest
+                scene = lucky_chest.detect_lucky_chest(*shot) if shot is not None else None
+            except Exception:
+                scene = None
+            if scene is None:
+                return taps > 0
+            print(f"[AUTO-UI] Reward ({scene}) detected: tapping ({x}, {y})", flush=True)
+            self._tap(x, y)
+            time.sleep(0.9)
+            shot = None
+        return True
+
+    UNKNOWN_DIR = Path(__file__).resolve().parent / "runs" / "unknown_screens"
+
+    def _pass_unknown(self) -> bool:
+        """An animation that is not recognised stays up after the OK of an end screen (event chest, new reward...).
+        It is tapped on the empty left edge: any tap goes on with an animation, and no page of the game has a button
+        there (home, decks, list of game modes). Each picture is kept to recognise the screen next time."""
+        if self._unknown_left <= 0 or self.friendly:
+            return False
+        now = time.monotonic()
+        if self._unknown_since is None:
+            self._unknown_since = now
+        if now - self._unknown_since < 4.0:
+            return False
         shot = self._screen()
         if shot is None:
             return False
-        try:
-            import lucky_chest
-            scene = lucky_chest.detect_lucky_chest(*shot)
-        except Exception:
-            return False
-        if scene is None:
-            return False
-        x, y = self.geometry.width // 2, int(self.geometry.height * 0.55)
-        print(f"[AUTO-UI] Reward ({scene}) detected: tapping ({x}, {y})", flush=True)
+        self._unknown_left -= 1
+        self._unknown_since = now - 2.0           # the next tap 2 s later if nothing is recognised by then
+        saved = self._save_unknown(shot)
+        x, y = max(2, int(round(self.geometry.width * 0.008))), int(round(self.geometry.height * 0.68))
+        print(f"[AUTO-UI] Unknown animation after the battle: tapping ({x}, {y})"
+              + (f", picture kept: {saved}" if saved else ""), flush=True)
         self._tap(x, y)
         return True
+
+    def _save_unknown(self, shot, keep: int = 40) -> str:
+        try:
+            from session_rules import rgba_to_png
+            self.UNKNOWN_DIR.mkdir(parents=True, exist_ok=True)
+            path = self.UNKNOWN_DIR / f"{time.strftime('%Y-%m-%d_%Hh%Mm%Ss')}_{self._unknown_left}.png"
+            path.write_bytes(rgba_to_png(*shot))
+            for old in sorted(self.UNKNOWN_DIR.glob("*.png"))[:-keep]:
+                old.unlink()
+            return path.name
+        except Exception:
+            return ""
+
+    # bottom menu, on both sides of the middle tab: this light blue only when the Battle page is the open one
+    HOME_TAB_BOXES = ((0.345, 0.928, 0.360, 0.945), (0.640, 0.928, 0.655, 0.945))
+
+    def _on_home(self) -> bool:
+        shot = self._screen()
+        return shot is not None and all(
+            self._fraction(shot, box, lambda r, g, b: 60 < r < 87 and 95 < g < 119 and 128 < b < 154) >= 0.7
+            for box in self.HOME_TAB_BOXES)
+
+    def start_first_match(self, wait_s: float = 12.0) -> bool:
+        """PLAY was pressed with no battle on: start one from the home page or from an end screen.
+        The page can be any page here, the shop too: only these two are touched, once recognised."""
+        if self._in_battle():
+            return True
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            kind = self._screen_kind()
+            if kind == "searching":
+                return True
+            if kind == "popup":
+                self._close_popup()
+            elif kind == "trophy_ok":
+                self._tap_trophy_ok()
+            elif (kind == "result" or (kind == "ok" and self._friendly_result())
+                  or (kind == "combat" and self._on_home())):
+                print("[AUTO-UI] Starting the first battle", flush=True)
+                return self.quick_rematch()
+            elif kind == "?" and self._close_reward():
+                deadline = time.monotonic() + wait_s
+            time.sleep(0.7)
+        print("[AUTO-UI] Home page not recognised: nothing tapped. Open it and press Battle, the AI then plays",
+              flush=True)
+        return False
 
     def quick_rematch(
         self,
@@ -2500,16 +2938,27 @@ class MatchAutomator:
         cx, cy = self.geometry.ui.get("home_combat", (w // 2, int(round(h * 0.811))))
 
         was_friendly = self.friendly
+        self._unknown_since = None
         deadline = time.monotonic() + screen_s
         kind = self._screen_kind()
-        while kind == "?":
+        while kind in ("?", "trophy_ok", "popup"):
             if self._in_battle():
                 return True
             if time.monotonic() >= deadline:
                 return False
-            if not self._close_reward():
+            if kind == "trophy_ok":
+                self._tap_trophy_ok()
+                time.sleep(2.0)
+            elif kind == "popup":
+                self._close_popup()
+                time.sleep(1.0)
+            elif self._close_reward():
+                deadline = max(deadline, time.monotonic() + screen_s)
+            else:
                 time.sleep(poll_s)
             kind = self._screen_kind()
+        if kind == "searching":
+            return True                       # a search is on: wait_new_battle takes over, nothing is tapped
 
         if kind == "result":
             # Detect whether this is a friendly battle (empty blue ribbon for 1.5 s) or ranked/trophy road.
@@ -2531,7 +2980,7 @@ class MatchAutomator:
             time.sleep(1.0)
             wait_s = ranked_wait_s
 
-        replay_taps = ok_taps = combat_taps = 0
+        replay_taps = ok_taps = combat_taps = trophy_taps = popup_taps = 0
         last_tap = 0.0
         deadline = time.monotonic() + wait_s
         while time.monotonic() < deadline:
@@ -2540,6 +2989,8 @@ class MatchAutomator:
                 return True
             kind = self._screen_kind()
             now = time.monotonic()
+            if kind != "?":
+                self._unknown_since = None
             if kind == "result":
                 if replay_taps < 3 and (not replay_taps or now - last_tap >= 2.5):
                     replay_taps += 1
@@ -2552,14 +3003,33 @@ class MatchAutomator:
                     print(f"[AUTO-UI] {mode_label}: tapping OK ({ok_taps}/3)", flush=True)
                     self._tap(okx, oky)
                     last_tap = now
+                    if ok_taps == 1:
+                        self._unknown_left = 8
             elif kind == "combat" and not self.friendly:
                 if combat_taps < 3 and (not combat_taps or now - last_tap >= 2.5):
                     combat_taps += 1
                     print(f"[AUTO-UI] {mode_label}: tapping Battle ({combat_taps}/3)", flush=True)
                     self._tap(cx, cy)
                     last_tap = now
+            elif kind == "searching":
+                print("[AUTO-UI] Searching for an opponent...", flush=True)
+                return True
+            elif kind == "trophy_ok":
+                if trophy_taps < 3 and now - last_tap >= 2.0:
+                    trophy_taps += 1
+                    self._tap_trophy_ok()
+                    last_tap = now
+            elif kind == "popup":
+                if popup_taps < 3 and now - last_tap >= 1.0:
+                    popup_taps += 1
+                    self._close_popup()
+                    last_tap = now
             elif kind == "?":
-                self._close_reward()
+                if self._close_reward():
+                    deadline = max(deadline, time.monotonic() + wait_s)      # opening a chest does not use up the time
+                    self._unknown_since = None
+                elif not combat_taps and not replay_taps and self._pass_unknown():       # else the battle is loading
+                    deadline = max(deadline, time.monotonic() + wait_s)
             time.sleep(poll_s)
         if self.friendly:
             print("[AUTO-UI] The friend has not accepted yet", flush=True)
@@ -2573,13 +3043,32 @@ class MatchAutomator:
         yellow = self._fraction(shot, self.COMBAT_BOX, lambda r, g, b: r > 225 and 150 < g < 215 and b < 70)
         replay = self._fraction(shot, self.REPLAY_BOX, lambda r, g, b: r > 225 and 150 < g < 215 and b < 70)
         right_ok = self._fraction(shot, self.RIGHT_OK_BOX, lambda r, g, b: b > 200 and r < 140 and 120 < g < 215)
+        if self._fraction(shot, self.CANCEL_BOX, lambda r, g, b: r > 200 and g < 120 and b < 120) >= 0.5:
+            return "searching"
         if replay >= 0.2 and right_ok >= 0.5:
             return "result"
+        if all(self._fraction(shot, box, lambda r, g, b: b > 200 and r < 140 and 110 < g < 215) >= 0.8
+               for box in self.POPUP_BOXES):
+            return "popup"
         if yellow >= 0.35:
             return "combat"
+        if self._fraction(shot, self.TROPHY_OK_BOX,
+                          lambda r, g, b: b > 200 and r < 140 and 120 < g < 215) >= 0.35:
+            return "trophy_ok"
         if blue >= 0.35:
             return "ok"
         return "?"
+
+    def wait_search(self, max_s: float = 1800.0) -> bool:
+        """The game is still searching for an opponent: wait for as long as it does (30 min at most). A slow search
+        at night used to end the whole series after 4 tries. True once a battle has started."""
+        start = time.monotonic()
+        while time.monotonic() - start < max_s and self._screen_kind() == "searching":
+            print(f"[AUTO-UI] Still searching for an opponent ({(time.monotonic() - start) / 60:.0f} min): waiting",
+                  flush=True)
+            if self.wait_new_battle(30.0):
+                return True
+        return self._in_battle()
 
     def _ok_then_combat(self, timeout_s: float = 30.0) -> bool:
         """Sans bouton Rejouer : toucher OK, puis Combat sur l'ecran suivant. Ne touche rien d'autre,
@@ -2596,12 +3085,22 @@ class MatchAutomator:
                 print(f"[AUTO-UI] OK button detected: tapping at ({okx}, {oky})", flush=True)
                 self._tap(okx, oky)
                 time.sleep(3.0)
+            elif kind == "searching":
+                return True       # wait_new_battle takes over
+            elif kind == "trophy_ok":
+                self._tap_trophy_ok()
+                time.sleep(2.0)
+            elif kind == "popup":
+                self._close_popup()
+                time.sleep(1.5)
             elif kind == "result":
                 time.sleep(1.5)   # Rejouer deja touche : l'adversaire n'a pas encore accepte, ne rien toucher
             elif kind == "combat":
                 print(f"[AUTO-UI] Battle button detected: tapping at ({cx}, {cy})", flush=True)
                 self._tap(cx, cy)
                 return True   # recherche d'adversaire lancee : wait_new_battle prend le relais
+            elif self._close_reward() or self._pass_unknown():
+                deadline = max(deadline, time.monotonic() + timeout_s)
             else:
                 time.sleep(1.5)
         return False
@@ -2628,6 +3127,7 @@ class MatchAutomator:
 
         tap_again = True
         if known_end:
+            self._unknown_left = 0                # given again by the OK of this end screen
             started = time.monotonic()
             if self.quick_rematch():
                 return True
@@ -2641,7 +3141,7 @@ class MatchAutomator:
             self.quick_rematch()
             self.friendly = True
             return True
-        elif self.probe is not None and self._screen_kind() in ("result", "ok", "combat"):
+        elif self.probe is not None and self._screen_kind() in ("result", "ok", "combat", "popup"):
             # Retry or startup on a recognised end/lobby screen: use the same verified fast rematch path.
             self.quick_rematch()
             return True
@@ -2710,7 +3210,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--stochastic", action="store_true", help="Active l'echantillonnage stochastique au lieu du meilleur coup.")
     parser.add_argument("--observe-only", action="store_true")
     parser.add_argument("--mirror-x", action="store_true")
-    parser.add_argument("--min-play-interval-ms", type=int, default=250)
+    parser.add_argument("--min-play-interval-ms", type=int, default=60,
+                        help="Rest between two gestures. SF-Net has always used 20 ms; 250 ms made the others skip a decision.")
     parser.add_argument("--confirm-window-ms", type=int, default=1600)
     parser.add_argument("--sync-confirm", action="store_true", help="Attente bloquante de confirmation au lieu du suivi asynchrone.")
     parser.add_argument("--no-rich", action="store_true", help="Desactive observe-atomic (telemetrie riche).")
@@ -2720,13 +3221,27 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--max-decisions", type=int, default=0)
     parser.add_argument("--loop-matches", type=int, default=1)
     parser.add_argument("--auto-ui", action="store_true")
+    parser.add_argument("--start-battle", action="store_true",
+                        help="Start the first battle too: taps Battle on the home page, in the game mode shown there.")
     parser.add_argument("--max-gem-restarts", type=int, default=0)
     parser.add_argument("--stop-after-losses", type=int, default=3,
                         help="Arret apres N defaites consecutives (0 = jamais, joue toutes les parties demandees).")
     parser.add_argument("--allow-unknown-semantics", action="store_true")
+    parser.add_argument("--emotes", default="off", help="Emote mode: off, nice_low, nice_medium, random.")
+    parser.add_argument("--emote-button", default="",
+                        help="X,Y of the button that opens the emote menu, in pixels of a 900x2000 screen.")
+    parser.add_argument("--rating-rules", default="",
+                        help="JSON of the session stop rules on trophies / medals / league steps (session_rules.py).")
     parser.add_argument("--artifact-dir", type=Path)
     parser.add_argument("--no-strict-gate", action="store_true")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    # GolemSmash has a legacy observe-only environment setting. Apply it
+    # before either stock touch backend or the menu automator is created.
+    if (Path(args.checkpoint).suffix.lower() == ".onnx"
+            and os.environ.get("GS_OBSERVE_ONLY", "").strip().lower() in ("1", "true", "yes", "on")):
+        args.observe_only = True
+        args.auto_ui = args.start_battle = False
+    return args
 
 
 def wait_for_battle(probe: Probe, gate: Gate, timeout: float = 3600.0) -> dict:
@@ -3210,6 +3725,75 @@ def _defense_snapshot(obs: Any, owner: int) -> dict:
         return {}
 
 
+def _screen_rows_off(landed: dict, owner: int) -> float:
+    """Rows between the landing and the tile asked, as seen on screen: + is lower, closer to our King."""
+    return float(landed["dy"]) if owner == 1 else -float(landed["dy"])
+
+
+def _check_row_shift(touch: Any, tracker: "PendingActionTracker", owner: int, state: dict, out: Path) -> None:
+    """Null's Royale: its rows were never measured in Light AI. Watch where our own cards land and move the taps by
+    one row when they are all off by one in the same direction. At most twice in a match."""
+    if state["changes"] >= 2:
+        return
+    fresh = [p for p in tracker.landed[state["from"]:]
+             if abs(p["dx"]) <= 1.6 and abs(p["dy"]) <= 2.5           # the Miner and tunnel cards start at the King
+             and 2 <= (p["cell"][1] if owner == 1 else 31 - p["cell"][1]) <= 29]     # the back row is clamped
+    if len(fresh) < 6:
+        return
+    rows = [round(_screen_rows_off(p, owner)) for p in fresh[-10:]]
+    for off in (1, -1):
+        if rows.count(off) >= 0.8 * len(rows):
+            touch.geometry = dataclasses.replace(touch.geometry, row_shift=touch.geometry.row_shift - off)
+            state["from"], state["changes"] = len(tracker.landed), state["changes"] + 1
+            _diag(out, f"[PLACE] {rows.count(off)} of the last {len(rows)} cards landed one tile too "
+                       f"{'low' if off > 0 else 'high'}: taps moved by one row (row_shift {touch.geometry.row_shift:+.0f})")
+            return
+
+
+def _placement_summary(tracker: "PendingActionTracker", out: Path) -> dict | None:
+    """How many of our troops and buildings appeared on the tile asked (kept in result.json)."""
+    landed = [p for p in tracker.landed if abs(p["dx"]) <= 4 and abs(p["dy"]) <= 4]
+    if not landed:
+        return None
+    off = sum(1 for p in landed if abs(p["dx"]) >= 0.75 or abs(p["dy"]) >= 0.75)
+    _diag(out, f"[PLACE] {len(landed)} landings, {off} a tile or more away from the tile asked")
+    return {"landings": len(landed), "off_tile": off}
+
+
+EMOTE_CLOSE_S = 0.25          # the emote menu slides out before a card can be tapped
+
+
+def _emote_step(engine: Any, tapper: Any, touch: Any, obs: Any, raw: dict, owner: int, viz: Any,
+                record: dict) -> bool:
+    """Feeds the emote engine this step's match state; opens the emote menu when it picks one (the emote
+    itself is tapped at the start of the next step). True when the menu was opened."""
+    import emotes as _emotes
+    crowns = raw.get("crownsRaw") or (0, 0)
+
+    def hp(mine: bool) -> dict:
+        out_hp = {}
+        for t in obs.towers:
+            if (int(t.owner) == owner) != mine:
+                continue
+            left = t.position[0] < 9000 if owner == 0 else t.position[0] >= 9000
+            out_hp["king" if t.tower_kind == "king" else ("left" if left else "right")] = float(t.hitpoints or 0.0)
+        return out_hp
+    elapsed_ms = int(obs.tick) * TICK_MS
+    state = _emotes.StepState(
+        t_s=elapsed_ms / 1000.0, crowns_me=int(crowns[owner]), crowns_foe=int(crowns[1 - owner]),
+        my_hp=hp(True), foe_hp=hp(False), threats_near=int(record.get("threats_near") or 0),
+        act_prob=float(viz.get("act_prob") or 0.0) if isinstance(viz, dict) else 0.0,
+        pending_plays=len(obs.pending_actions), since_play_s=time.monotonic() - float(touch.last_play or 0.0),
+        in_overtime=_battle_phase(elapsed_ms) in ("overtime", "tiebreak"),
+    )
+    key = engine.step(state)
+    if not key or not tapper.begin(key):
+        return False
+    record["emote"] = key
+    print(f"[EMOTE] {_emotes.LABEL.get(key, key)} ({engine.last_reason}, {engine.count}/{engine.target})", flush=True)
+    return True
+
+
 def _diag(out: Path, message: str) -> None:
     """Affiche une ligne de diagnostic ET la garde dans <dossier de la partie>/diagnostic.log."""
     print(message, flush=True)
@@ -3247,10 +3831,13 @@ def _read_battle_info(probe: "Probe") -> dict:
     return {"mode_name": mode, "refs": refs[:300]}
 
 
+TRAINING_CAMP = "TrainingCamp"      # battle against a trainer: no emote button, the red cross that quits is in its place
+
+
 def arena_of_refs(refs) -> str | None:
     for r in refs or ():
         if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
-                and str(r.get("name", "")).startswith("Arena_")):
+                and (str(r.get("name", "")).startswith("Arena_") or r.get("name") == TRAINING_CAMP)):
             return str(r["name"])
     return None
 
@@ -3306,6 +3893,7 @@ def run_single_match(
     side_check = {"open": force_owner is None and _is_nulls_probe(args) and _both_hands_visible(raw), "pending": []}
     opponent_tracker = OpponentDeckTracker(1 - owner)
     opponent_tracker.update(raw)
+    trophies_start = _player(raw, owner).get("trophies")      # only the ADB reader of Clash Royale gives it
 
     placeholder = tuple(range(26000000, 26000008))
     decks = [placeholder, placeholder]
@@ -3318,7 +3906,7 @@ def run_single_match(
             decks[seat] = cards
             safe_forms = []
             for c in deck_list:
-                fc = _hand_form_code(c)
+                fc = _deck_slot_form(c)
                 spec = bundle.card_specs.get(int(c["cardId"]))
                 if spec is not None:
                     if fc == 2 and len(spec.ability_ids) != 1:
@@ -3329,6 +3917,7 @@ def run_single_match(
                     fc = 0
                 safe_forms.append(fc)
             deck_forms[seat] = tuple(safe_forms)
+    shown_enemy = decks[1 - owner] if decks[1 - owner] != placeholder else ()      # Null's shows both decks
     decks[1 - owner] = opponent_tracker.deck
 
     episode = EpisodeConfigV1(
@@ -3346,6 +3935,13 @@ def run_single_match(
         from golemsmash_adapter import GolemSmashSession
         # GolemSmash tire ses actions comme le bot.py de son auteur (temperature 0.25).
         session = GolemSmashSession(loaded, owner=owner, temperature=0.25, sample=True)
+        # GolemSmash: plain taps on the exact centre of the tile, whatever the humanized touch settings say. No idle touches on the hand (a selected card
+        # could be deselected by the next play) and no curved drags (135 to 210 ms, a tap 40 ms).
+        touch._human = None
+        touch._hover_enabled = False
+        _raise_priority(0x00000080)      # GolemSmash: HIGH, about 20 ms of one core every 250 ms
+        touch._human_drag_rate = 0.0
+        session._track_actions = session._track_actions and not (args.observe_only or touch.dry_run)     # nothing is spent when nothing is tapped
         # ce que le modele recoit a chaque decision (en-tete par nom + lignes d'entites), pour verification
         # (environ 4 Mo par match : seulement si LIGHT_GS_OBS=1)
         if os.environ.get("LIGHT_GS_OBS") == "1":
@@ -3354,12 +3950,24 @@ def run_single_match(
         from buttercup_adapter import ButtercupSession
         session = ButtercupSession(loaded, owner=owner, sample=use_sample,
                                    gate=("sampled" if use_sample else "threshold"))  # hybride = tirage (comme avant 08h52)
+    elif getattr(loaded, "is_planc", False):
+        from planc_adapter import PlanCSession
+        session = PlanCSession(loaded, owner=owner)      # its own timing, then its best card and tile: the mode switch does not apply
     elif getattr(loaded, "is_cr_rl", False):
         from cr_rl_adapter import CrRlSession
         temp = float(getattr(args, "action_temp", 0.2)) if use_hybrid else 1.0
         session = CrRlSession(loaded, owner=owner, sample=use_sample, temperature=temp)
     else:
-        tensorizer = build_episode_tensorizer_v4(episode, actor_owner=owner)
+        # The model's tracker learns the opponent's cards as they are played (v4_view.py). It used to be given eight
+        # made-up cards, and refuses a card that is not among them.
+        def enemy_is(cards: tuple) -> Any:
+            both = {f"deck{owner}": episode.deck0 if owner == 0 else episode.deck1, f"deck{1 - owner}": tuple(cards)}
+            return SimpleNamespace(tags=episode.tags, **both)     # EpisodeConfigV1 refuses an unknown (empty) deck
+        try:
+            tensorizer = build_episode_tensorizer_v4(enemy_is(shown_enemy), actor_owner=owner)
+        except ValueError:                        # a deck this version does not know in full: learn it on the way
+            shown_enemy = ()
+            tensorizer = build_episode_tensorizer_v4(enemy_is(()), actor_owner=owner)
         tensorizer.reject_unknown_public_semantics = False
         if use_hybrid:
             loaded.model.set_ppo_gate_temperature(float(getattr(args, "gate_temp", 0.8)))
@@ -3372,12 +3980,30 @@ def run_single_match(
         session = PolicySessionV4(loaded.model, tensorizer, device=args.device,
                                   sample=use_sample)
 
-    pending_tracker = PendingActionTracker(block_duration_s=1.0, owner=owner)
+    tracker_cls = GolemPendingActionTracker if getattr(loaded, "is_golemsmash", False) else PendingActionTracker
+    pending_tracker = tracker_cls(block_duration_s=1.0, owner=owner)
     event_tracker = EventTracker()
+    emote_engine, emote_tapper = None, None
+    if battle_info.get("mode_name") == TRAINING_CAMP and str(getattr(args, "emotes", "off") or "off") != "off":
+        print("[EMOTE] off for this match: Training Camp has the quit button where the emotes are", flush=True)
+    elif str(getattr(args, "emotes", "off") or "off") != "off" and not args.observe_only:
+        try:
+            import emotes as _emotes
+            button = _emotes.parse_button(getattr(args, "emote_button", "") or _emotes.DEFAULT_BUTTON)
+            if button is None:
+                raise ValueError(f"emote button {getattr(args, 'emote_button', '')!r} is not x,y")
+            emote_engine = _emotes.EmoteEngine(str(args.emotes))
+            emote_tapper = _emotes.EmoteTapper(touch, button)
+            print(f"[EMOTE] mode {args.emotes}: about {emote_engine.target} emotes this match", flush=True)
+        except Exception as emote_err:
+            print(f"[EMOTE] off for this match: {emote_err}", flush=True)
+            emote_engine, emote_tapper = None, None
+    row_check = {"from": 0, "changes": 0}                # Null's: do our cards land on the tile asked?
+    guard = {"illegal": 0, "in_a_row": 0, "off": False}   # illegal-tile guard (turned off if it blocks too much)
 
     effect_catalog = None
     ability_specs: dict = {}
-    use_rich = not bool(getattr(args, "no_rich", False))
+    use_rich = bool(getattr(loaded, "is_golemsmash", False)) or not bool(getattr(args, "no_rich", False))      # GolemSmash always needs the rich frame
     if use_rich:
         try:
             from native_runner.card_specs import build_card_catalog
@@ -3414,9 +4040,12 @@ def run_single_match(
         nonlocal rich_frames, total_frames
         total_frames += 1
         _t_obs = time.monotonic()
+        timing["read_start"] = time.perf_counter()
         try:
             seen = _observe_inner()
-            watch.seen(int(seen[1].tick))
+            watch.seen(int(seen[1].tick), () if seen[0].get("ended") else
+                       [int(c.get("cardId") or 0) for c in _player(seen[0], owner).get("deck") or ()],
+                       seen[0].get("duelRound"))
             return seen
         except BridgeError as read_err:
             watch.failed(read_err)
@@ -3430,6 +4059,7 @@ def run_single_match(
             raise read_err from bad
         finally:
             timing["obs_ms"] = (time.monotonic() - _t_obs) * 1000.0
+            timing["read_s"] = time.perf_counter() - timing["read_start"]
 
     def _observe_inner():
         nonlocal rich_frames, total_frames
@@ -3471,8 +4101,15 @@ def run_single_match(
             watch.check()
     local_player = next(p for p in first.players if p.owner == owner)
     start_elixir = float(local_player.elixir_exact or 0.0)
-    session.start_episode(first, initial_elixir={owner: start_elixir,
-                                                 1 - owner: start_elixir})
+    # FirstLight V4 models: the board exactly as in their training (v4_view.py). The other models read it as it is.
+    v4_view = None
+    if isinstance(session, PolicySessionV4) and os.environ.get("LIGHT_V4_VIEW") != "0":     # "0": as in v1.4.0, to compare
+        from v4_view import V4View
+        v4_view = V4View(owner, bundle.card_specs, decks[owner], shown_enemy)
+        v4_view.update(first_raw)
+    session.start_episode(v4_view.apply(first) if v4_view else first, initial_elixir={
+        owner: start_elixir,
+        1 - owner: v4_view.enemy_start_elixir(int(first.tick), start_elixir) if v4_view else start_elixir})
     (out / "identity.json").write_text(json.dumps({
         "mode": "observe-only" if args.observe_only else "touch", "owner": owner,
         "checkpoint_sha256": loaded.checkpoint_sha256, "geometry": geometry.to_dict(),
@@ -3480,11 +4117,15 @@ def run_single_match(
         "strict_semantics": not args.allow_unknown_semantics,
         "rich_telemetry": use_rich,
         "async_play": not bool(getattr(args, "sync_confirm", False)),
-        "deterministic": not use_sample,
+        "deterministic": not bool(getattr(session, "sample", use_sample)),
     }, indent=2), "utf-8")
     mode_tag = "observe only" if args.observe_only else ("async tap" if not getattr(args, "sync_confirm", False) else "sync confirm")
     print(f"AI side = {owner} ({mode_tag}, rich={'ON' if rich_frames else 'OFF'}; {owner_how})", flush=True)
     print(f"DECK_ACTIVE = {json.dumps(list(decks[owner]))}", flush=True)
+    if getattr(loaded, "is_golemsmash", False):
+        deck_note = _gs_deck_note(session, loaded, first_raw, owner)
+        if deck_note:
+            _diag(out, deck_note)
     live = None                               # affichage seulement (fenetre compacte), jamais donne au modele
     try:
         from live_view import LiveView, pretty
@@ -3511,20 +4152,70 @@ def run_single_match(
     pacer = ReadPacer(target_step_s) if hasattr(session, "decision_ticks") else None
     decide_errors: dict[str, int] = {}
     inactive_since: float | None = None  # sonde inactive depuis (tolerance de revalidation)
+    gs_model = bool(getattr(loaded, "is_golemsmash", False))
+    tick_pacer = None
+    if gs_model and pacer is not None and os.environ.get("LIGHT_GS_TICK_PACER", "1") != "0":
+        # GolemSmash: decide on a fresh picture, right after ticks 0, 5, 10, ... Every read tells the pacer where the ticks are.
+        tick_pacer = pacer = TickPacer(target_step_s, every=int(session.decision_ticks))
+        session.lag_ticks = max(0.0, float(session.lag_ticks) - 0.5)      # cards count about half a tick sooner: walking units are moved ahead by that much less
+        plain_observe = observe
+
+        def observe():
+            timing["early"] = False
+            raw, seen = plain_observe()
+            timing["early"] = tick_pacer.saw(int(seen.tick), timing["read_start"], timing["read_s"])
+            return raw, seen
+    gs_wake = gs_model and os.environ.get("LIGHT_GS_BP_WAKE", "1") != "0"
+    gs_rate, gs_prev = 1.0 / 56.0, None      # elixir per tick, last (tick, elixir)
+    # GolemSmash: handle periodic checks between decisions.
+    def check_live_status():
+        nonlocal inactive_since
+        started = time.perf_counter()
+        try:
+            gate.verify_tick(probe.request("live-status"))
+            inactive_since = None
+        except BridgeError as error:
+            if "refusing" in str(error):
+                raise  # securite : une sonde qui refuse des commandes arrete tout
+            # sonde qui revalide sa partie (quelques secondes) : on ne coupe qu'apres 20 s
+            if inactive_since is None:
+                inactive_since = time.monotonic()
+                _diag(out, f"[probe] inactive during battle ({error}): waiting")
+            elif time.monotonic() - inactive_since > 20.0:
+                raise ReadLost(str(error)) from error
+        return (time.perf_counter() - started) * 1000.0
+
+    def update_view(payload):
+        nonlocal live
+        if live is not None:
+            try:
+                live.update(payload)
+            except Exception as live_err:
+                _diag(out, f"[LIVE] view stopped: {live_err}")
+                live = None
+
+    checked_at = None
     with RotatingJsonlWriter(out / "decisions.jsonl", append=bool(kept)) as log:
         while not ended:
             watch.check()
-            loop_t0 = time.monotonic()
+            loop_t0 = frame_t = time.monotonic()   # frame_t: when the board the model decides on was read
+            gs_t0 = time.perf_counter()
             # Garde-fous de coherence avant le LSTM : horloge monotone, tick >= 90, au moins un Roi present.
             has_king = any(t.tower_kind == "king" for t in first.towers)
+            if v4_view is not None:
+                v4_view.update(first_raw)
+            # These models were trained on one decision every DECISION_TICKS game ticks. Waiting on the PC's clock
+            # alone made 27-29% of the decisions one tick late: wait for the game's own tick.
+            too_early = pacer is None and 0 <= last_decided_tick and first.tick < last_decided_tick + DECISION_TICKS
             if (
                 first.tick < first_decision_tick
                 or first.tick <= last_decided_tick
+                or too_early
                 or not has_king
                 or first_raw.get("ended")     # the battle is over: no more plays, only wait for the result
             ):
                 # lecture a chaque tick : si le tick n'a pas encore change, on relit vite pour ne pas le rater
-                time.sleep(0.01 if pacer is not None and first.tick == last_decided_tick else 0.05)
+                time.sleep(0.01 if too_early or (pacer is not None and first.tick == last_decided_tick) else 0.05)
                 try:
                     first_raw, first = observe()
                 except BridgeError:
@@ -3538,21 +4229,15 @@ def run_single_match(
                 ended = end_streak >= 3 and (max(crowns) >= 3 or end_streak >= 10)
                 continue
             # Verifie live-status toutes les 10 frames pour diviser par 2 les allers-retours TCP.
-            _t_ls = time.monotonic()
-            if decisions % 10 == 0:
-                try:
-                    gate.verify_tick(probe.request("live-status"))
-                    inactive_since = None
-                except BridgeError as error:
-                    if "refusing" in str(error):
-                        raise  # securite : une sonde qui refuse des commandes arrete tout
-                    # sonde qui revalide sa partie (quelques secondes) : on ne coupe qu'apres 20 s
-                    if inactive_since is None:
-                        inactive_since = time.monotonic()
-                        _diag(out, f"[probe] inactive during battle ({error}): waiting")
-                    elif time.monotonic() - inactive_since > 20.0:
-                        raise ReadLost(str(error)) from error
-            live_ms = (time.monotonic() - _t_ls) * 1000.0
+            live_ms = 0.0
+            if decisions % 10 == 0 and (not gs_model or checked_at != decisions):
+                live_ms = check_live_status()
+                if gs_model:
+                    checked_at = decisions
+                    if live_ms >= TICK_MS:
+                        # A slow startup check cost at least a tick. Read again before deciding.
+                        last_decided_tick = first.tick
+                        continue
             record: dict[str, Any] = {"tick": first.tick, "t": time.time(),
                                       "obs_ms": round(timing["obs_ms"], 1)}
             if live_ms >= 50:
@@ -3568,13 +4253,22 @@ def run_single_match(
             wait_ms = gap_ms - (time.monotonic() - touch.last_play) * 1000
             if wait_ms > 0:
                 time.sleep(wait_ms / 1000.0)
+                # The frame was read before this wait: right after a play (the follow-up card of a combo) the
+                # model decided on a board 50-100 ms old. Decide on the board as it is now.
+                if wait_ms >= 30:
+                    try:
+                        first_raw, first = observe()
+                        frame_t = time.monotonic()
+                        record["tick"], record["reread_ms"] = first.tick, round(wait_ms)
+                    except BridgeError:
+                        pass
+                    if first_raw.get("ended"):
+                        continue             # the battle ended during the wait: no tap on the end screen
+                    if v4_view is not None:
+                        v4_view.update(first_raw)
             me_now = next(p for p in first.players if p.owner == owner)
-            if live is not None:
-                try:
-                    live.update(first_raw)
-                except Exception as live_err:
-                    _diag(out, f"[LIVE] view stopped: {live_err}")
-                    live = None
+            if not gs_model:
+                update_view(first_raw)
             elixir_sum += float(me_now.elixir_exact or 0.0)
             eff_el = float(first.action_mask.reasons.get("effective_elixir", 0.0))
             now_mono = time.monotonic()
@@ -3593,7 +4287,9 @@ def run_single_match(
                     session.raw = first_raw   # GolemSmash : trame brute (main, deck, parametres de carte)
                 if hasattr(session, "rich"):
                     session.rich = getattr(probe, "last_rich", None)
-                decision = session.decide(first, force_act=force_act)
+                if hasattr(session, "blocked_cells"):   # GolemSmash builds its own placement mask: give it the cells closed after a failed play
+                    session.blocked_cells = tuple(c for c in list(pending_tracker.blocked_cells) if pending_tracker.is_cell_blocked(*c))
+                decision = session.decide(v4_view.apply(first) if v4_view else first, force_act=force_act)
             except Exception as decide_err:
                 msg = f"{type(decide_err).__name__}: {decide_err}"
                 _diag(out, f"[WARN] tick {first.tick}: decision skipped ({msg})")
@@ -3606,37 +4302,159 @@ def run_single_match(
                 time.sleep(target_step_s)
                 continue
             last_decided_tick = first.tick
+            if gs_model:
+                pending_tracker.note_decision(int(first.tick))
             viz_payload = getattr(decision, "viz", None)
-            if isinstance(viz_payload, dict):
+
+            def show_view():
+                nonlocal live
+                if isinstance(viz_payload, dict):
+                    try:
+                        slots_out = []
+                        for s in viz_payload.get("slots", []):
+                            cname = s.get("card")
+                            if not cname:
+                                cid = s.get("card_id")
+                                spec = bundle.card_specs.get(int(cid)) if cid else None
+                                cname = spec.name if spec is not None else f"Slot {int(s.get('slot', 0)) + 1}"
+                            slots_out.append({
+                                "slot": int(s.get("slot", 0)),
+                                "card": pretty(cname) if live is not None else str(cname),
+                                "prob": round(float(s.get("prob", 0.0)), 3),
+                                "playable": bool(s.get("playable", False)),
+                            })
+                        viz_out = {
+                            "act_prob": round(float(viz_payload.get("act_prob", 0.0)), 3),
+                            "chosen_slot": viz_payload.get("chosen_slot"),
+                            "elixir": round(float(me_now.elixir_exact or 0.0), 1),
+                            "slots": slots_out,
+                        }
+                        if live is not None:
+                            try:
+                                viz_out["live"] = live.snapshot(first_raw, first, timing["obs_ms"] + decision.inference_ms)
+                            except Exception as live_err:
+                                _diag(out, f"[LIVE] view stopped: {live_err}")
+                                live = None
+                        print(f"AI_VIZ = {json.dumps(viz_out, allow_nan=False)}", flush=True)
+                    except Exception:
+                        pass
+
+            if not gs_model:
+                show_view()                   # other models: view first, as before
+            record["actions"] = []
+            played_in_step = 0
+            _t_touch = time.monotonic()
+            if emote_tapper is not None and emote_tapper.key is not None:
                 try:
-                    slots_out = []
-                    for s in viz_payload.get("slots", []):
-                        cname = s.get("card")
-                        if not cname:
-                            cid = s.get("card_id")
-                            spec = bundle.card_specs.get(int(cid)) if cid else None
-                            cname = spec.name if spec is not None else f"Slot {int(s.get('slot', 0)) + 1}"
-                        slots_out.append({
-                            "slot": int(s.get("slot", 0)),
-                            "card": pretty(cname) if live is not None else str(cname),
-                            "prob": round(float(s.get("prob", 0.0)), 3),
-                            "playable": bool(s.get("playable", False)),
-                        })
-                    viz_out = {
-                        "act_prob": round(float(viz_payload.get("act_prob", 0.0)), 3),
-                        "chosen_slot": viz_payload.get("chosen_slot"),
-                        "elixir": round(float(me_now.elixir_exact or 0.0), 1),
-                        "slots": slots_out,
-                    }
-                    if live is not None:
-                        try:
-                            viz_out["live"] = live.snapshot(first_raw, first, timing["obs_ms"] + decision.inference_ms)
-                        except Exception as live_err:
-                            _diag(out, f"[LIVE] view stopped: {live_err}")
-                            live = None
-                    print(f"AI_VIZ = {json.dumps(viz_out)}", flush=True)
-                except Exception:
-                    pass
+                    emote_tapper.finish()        # the emote menu opened last step: send the emote before any play
+                    if any(a.kind in (ActionKind.PLAY_CARD, ActionKind.ACTIVATE_ABILITY)
+                           for a in decision.decoded.actions):
+                        time.sleep(EMOTE_CLOSE_S)      # the menu covers the hand until it has closed
+                except Exception as emote_err:
+                    emote_tapper.key = None
+                    _diag(out, f"[EMOTE] not sent: {emote_err}")
+            for action in decision.decoded.actions:
+                entry: dict[str, Any] = {"kind": str(action.kind)}
+                if action.hand_slot is not None:
+                    entry["hand_slot"] = int(action.hand_slot)
+                if action.target_grid is not None:
+                    entry["cell"] = [int(action.target_grid[0]), int(action.target_grid[1])]
+                if action.kind == ActionKind.PLAY_CARD and action.hand_slot is not None \
+                        and action.target_grid is not None:
+                    if played_in_step > 0:
+                        # Respecte le delai inter-actions (0..200 ms) pour eviter la collision de 2 double-taps.
+                        raw_delay_ms = int((getattr(action, "metadata", None) or {}).get("delay_ms") or 0)
+                        time.sleep(max(0.06, min(0.25, raw_delay_ms / 1000.0)))
+                    # The model times its command: execute_offset_ticks (0..8 ticks = 0..400 ms after this frame,
+                    # e.g. "when the elixir is there"). Tap then, not as soon as inference returns.
+                    offs = max(0, min(8, int(getattr(action, "execute_offset_ticks", 0) or 0)))
+                    if offs:
+                        due_s = frame_t + offs * TICK_MS / 1000.0 - time.monotonic()
+                        if due_s > 0:
+                            time.sleep(due_s)
+                        entry["execute_offset_ms"] = offs * TICK_MS
+                    col, row = action.target_grid
+                    if not guard["off"]:
+                        if not _tile_is_refused(first, int(action.hand_slot), int(col), int(row), pending_tracker):
+                            guard["in_a_row"] = 0
+                        else:
+                            # The game would refuse it (e.g. a troop past the river with both enemy towers up):
+                            # the card would only be dragged there and snap back. Skip the tap.
+                            guard["illegal"] += 1
+                            guard["in_a_row"] += 1
+                            entry["blocked"] = "illegal_tile"
+                            record["actions"].append(entry)
+                            _diag(out, f"[GUARD] not played: slot {int(action.hand_slot) + 1} -> tile "
+                                       f"({int(col)}, {int(row)}) is far from any legal tile for this card now")
+                            if guard["in_a_row"] >= 4:
+                                # the model insists: the mask may be wrong, never keep the AI from playing
+                                guard["off"] = True
+                                print("[GUARD] illegal-tile guard off for this match: the model's tiles do not "
+                                      "match the placement mask", flush=True)
+                            continue
+                    if sync_confirm:
+                        t_rec, _ = execute_and_confirm_play(
+                            probe=probe, touch=touch, pending_tracker=pending_tracker,
+                            raw_before=first_raw, owner=owner,
+                            hand_slot=int(action.hand_slot), col=int(col), row=int(row),
+                            confirm_window_ms=args.confirm_window_ms,
+                        )
+                        if t_rec.get("confirmed") is True:
+                            confirmed_plays += 1
+                        elif t_rec.get("confirmed") is False:
+                            failed_plays += 1
+                    else:
+                        t_rec = execute_async_play(
+                            touch=touch, pending_tracker=pending_tracker,
+                            raw_before=first_raw, owner=owner,
+                            hand_slot=int(action.hand_slot), col=int(col), row=int(row),
+                            offset=(getattr(action, "subcell_offset", None) if v4_view else None),
+                            execute_tick=int(first.tick) + offs,
+                        )
+                    entry["touches"] = t_rec
+                    plays += 1
+                    played_in_step += 1
+                    if not touch.dry_run and side_check["open"] and not t_rec.get("failed"):
+                        side_check["pending"].append((time.monotonic(), first_raw, int(action.hand_slot)))
+                elif action.kind == ActionKind.ACTIVATE_ABILITY:
+                    if played_in_step > 0:
+                        raw_delay_ms = int((getattr(action, "metadata", None) or {}).get("delay_ms") or 0)
+                        time.sleep(max(0.06, min(0.25, raw_delay_ms / 1000.0)))
+                    offs = max(0, min(8, int(getattr(action, "execute_offset_ticks", 0) or 0)))
+                    due_s = frame_t + offs * TICK_MS / 1000.0 - time.monotonic()
+                    if offs and due_s > 0:
+                        time.sleep(due_s)
+                    ab_slot, ab_srcs = _ability_button(first, owner, action.source_entity, ability_specs, touch, first_raw)
+                    t_rec = touch.activate_ability(source_entity=action.source_entity,
+                                                   slot=max(1, min(2, ab_slot)))
+                    if action.source_entity is not None and not t_rec.get("failed") and not touch.dry_run:
+                        pending_tracker.block_ability(int(action.source_entity))
+                        cost = next((float(ab.elixir_cost or 0) for ab in me_now.ability_runtime_states or ()
+                                     if ab.source_entity is not None
+                                     and int(ab.source_entity) == int(action.source_entity)), 0.0)
+                        pending_tracker.spend_ability(cost, float(me_now.elixir_exact or 0.0))
+                    _diag(out, f"ABILITY used: source {action.source_entity} -> button {ab_slot} "
+                               f"({'right' if ab_slot == 1 else 'left'}) tapped at {t_rec.get('ability')} | abilities on board (source:card) {ab_srcs}")
+                    entry["touches"] = t_rec
+                    plays += 1
+                    played_in_step += 1
+                record["actions"].append(entry)
+            emote_now = False
+            if emote_engine is not None and not played_in_step:
+                try:
+                    record.update(_defense_snapshot(first, owner))       # the emotes look at the threats near our towers
+                    emote_now = _emote_step(emote_engine, emote_tapper, touch, first, first_raw, owner,
+                                            viz_payload, record)
+                except Exception as emote_err:
+                    _diag(out, f"[EMOTE] skipped: {emote_err}")
+            if played_in_step:
+                record["touch_ms"] = round((time.monotonic() - _t_touch) * 1000.0, 1)
+            elif not emote_now:
+                touch.maybe_hover()
+            if gs_model:
+                update_view(first_raw)
+                show_view()
+                _write_overlay(first, owner, unknown_card_map, first_raw)
             if force_act:
                 record["force_act"] = True
                 full_elixir_since = None
@@ -3659,88 +4477,88 @@ def run_single_match(
                         record[_k] = int(_viz[_k])
             except Exception:
                 pass
-            record["actions"] = []
-            played_in_step = 0
-            _t_touch = time.monotonic()
-            for action in decision.decoded.actions:
-                entry: dict[str, Any] = {"kind": str(action.kind)}
-                if action.hand_slot is not None:
-                    entry["hand_slot"] = int(action.hand_slot)
-                if action.target_grid is not None:
-                    entry["cell"] = [int(action.target_grid[0]), int(action.target_grid[1])]
-                if action.kind == ActionKind.PLAY_CARD and action.hand_slot is not None \
-                        and action.target_grid is not None:
-                    if played_in_step > 0:
-                        # Respecte le delai inter-actions (0..200 ms) pour eviter la collision de 2 double-taps.
-                        raw_delay_ms = int((getattr(action, "metadata", None) or {}).get("delay_ms") or 0)
-                        time.sleep(max(0.06, min(0.25, raw_delay_ms / 1000.0)))
-                    col, row = action.target_grid
-                    if sync_confirm:
-                        t_rec, _ = execute_and_confirm_play(
-                            probe=probe, touch=touch, pending_tracker=pending_tracker,
-                            raw_before=first_raw, owner=owner,
-                            hand_slot=int(action.hand_slot), col=int(col), row=int(row),
-                            confirm_window_ms=args.confirm_window_ms,
-                        )
-                        if t_rec.get("confirmed") is True:
-                            confirmed_plays += 1
-                        elif t_rec.get("confirmed") is False:
-                            failed_plays += 1
-                    else:
-                        t_rec = execute_async_play(
-                            touch=touch, pending_tracker=pending_tracker,
-                            raw_before=first_raw, owner=owner,
-                            hand_slot=int(action.hand_slot), col=int(col), row=int(row),
-                        )
-                    entry["touches"] = t_rec
-                    plays += 1
-                    played_in_step += 1
-                    if side_check["open"] and not t_rec.get("failed"):
-                        side_check["pending"].append((time.monotonic(), first_raw, int(action.hand_slot)))
-                elif action.kind == ActionKind.ACTIVATE_ABILITY:
-                    if played_in_step > 0:
-                        raw_delay_ms = int((getattr(action, "metadata", None) or {}).get("delay_ms") or 0)
-                        time.sleep(max(0.06, min(0.25, raw_delay_ms / 1000.0)))
-                    ab_slot, ab_srcs = _ability_button(first, owner, action.source_entity, ability_specs, touch, first_raw)
-                    t_rec = touch.activate_ability(source_entity=action.source_entity,
-                                                   slot=max(1, min(2, ab_slot)))
-                    if action.source_entity is not None and not t_rec.get("failed"):
-                        pending_tracker.block_ability(int(action.source_entity))
-                        cost = next((float(ab.elixir_cost or 0) for ab in me_now.ability_runtime_states or ()
-                                     if ab.source_entity is not None
-                                     and int(ab.source_entity) == int(action.source_entity)), 0.0)
-                        pending_tracker.spend_ability(cost, float(me_now.elixir_exact or 0.0))
-                    _diag(out, f"ABILITY used: source {action.source_entity} -> button {ab_slot} "
-                               f"({'right' if ab_slot == 1 else 'left'}) tapped at {t_rec.get('ability')} | abilities on board (source:card) {ab_srcs}")
-                    entry["touches"] = t_rec
-                    plays += 1
-                    played_in_step += 1
-                record["actions"].append(entry)
-            if played_in_step:
-                record["touch_ms"] = round((time.monotonic() - _t_touch) * 1000.0, 1)
-            else:
-                touch.maybe_hover()
             step_s = time.monotonic() - loop_t0
             if step_s >= 1.0:
                 _diag(out, f"[SLOW] step {step_s:.1f}s | probe read {record['obs_ms']:.0f} ms | "
                       f"live-status {live_ms:.0f} ms | decision {decision.inference_ms:.0f} ms | "
                       f"touches {record.get('touch_ms', 0):.0f} ms")
             log.write_record(record)
+            if not sync_confirm and hasattr(touch, "note_results"):      # Rootless: lost cards slow the touches down
+                touch.note_results(pending_tracker.confirmed_count, pending_tracker.expired_count)
             if tally is not None:
                 tally.update(
                     tick=first.tick, decisions=decisions, plays=plays, elixir_sum=elixir_sum,
                     confirmed=confirmed_plays + (0 if sync_confirm else pending_tracker.confirmed_count),
                     failed=failed_plays + (0 if sync_confirm else pending_tracker.expired_count),
                     touches=kept.get("touches", 0) + len(touch.log) - touches_before)
+            if gs_model and decisions % 10 == 0:
+                # Verify before the next observation. A delayed reply cannot age that frame.
+                elapsed = check_live_status()
+                checked_at = decisions
+                if elapsed >= TICK_MS:
+                    _diag(out, f"[SLOW] live-status {elapsed:.0f} ms before next read")
             if pacer is not None:
-                rem_s = pacer.wait_s(time.monotonic())
-            else:
-                rem_s = target_step_s - (time.monotonic() - loop_t0)
-            if rem_s > 0:
+                now_s = time.perf_counter()     # GolemSmash: time.monotonic moves in 15.6 ms steps on Windows
+                rem_s = pacer.wait_s(now_s) if tick_pacer is None else tick_pacer.wait_from(int(first.tick), now_s)
+            else:                             # one tick early: the loop then follows the game's own tick
+                rem_s = target_step_s - (time.monotonic() - loop_t0) - TICK_MS / 1000.0
+            woke = False
+            if gs_wake and played_in_step == 0 and rem_s > 0.025:
+                # GolemSmash: a card becomes affordable before the next decision -> look exactly then, decide, restart the beat.
+                el_now = float(me_now.elixir_exact or 0.0)
+                if gs_prev is not None and 0 < first.tick - gs_prev[0] <= 12 and gs_prev[1] < el_now < 9.99:
+                    rate = (el_now - gs_prev[1]) / float(first.tick - gs_prev[0])
+                    if 0.015 <= rate <= 0.060:
+                        gs_rate = rate
+                gs_prev = (first.tick, el_now)
+                due = time.perf_counter() + rem_s
+                watch_card = _compute_breakpoint_watch(
+                    cur_tick=first.tick, effective_elixir=eff_el,
+                    hand_costs=tuple((getattr(me_now, "metadata", None) or {}).get("hand_costs") or ()),
+                    hand_slots_open=first.action_mask.hand_slots,
+                    blocked_slots={i for i in range(4) if pending_tracker.is_slot_blocked(i)},
+                    elixir_per_tick=gs_rate, decision_ticks=int(getattr(session, "decision_ticks", DECISION_TICKS)),
+                )
+                if watch_card is not None:
+                    pre = min((max(1, watch_card[0] - first.tick) * TICK_MS - 35.0) / 1000.0 - (time.perf_counter() - gs_t0), due - time.perf_counter())
+                    if pre > 0.005:
+                        time.sleep(pre)
+                    planned = None                 # looks in between are not the planned read
+                    if tick_pacer is not None:
+                        planned, tick_pacer.target = tick_pacer.target, None
+                    for _ in range(6):
+                        try:
+                            first_raw, first = observe()
+                        except BridgeError:
+                            break
+                        if first_raw.get("ended"):
+                            woke = True
+                            break
+                        if first.tick > last_decided_tick and any(i < len(first.action_mask.hand_slots) and first.action_mask.hand_slots[i] for i in watch_card[1]):
+                            woke = True
+                            if pacer is not None:
+                                pacer.next_at = time.perf_counter() + pacer.step_s
+                            break
+                        if time.perf_counter() >= due - 0.015:
+                            break
+                        time.sleep(0.01)
+                    if tick_pacer is not None and not woke:
+                        tick_pacer.target = planned
+                rem_s = due - time.perf_counter()
+            if rem_s > 0 and not woke:
                 time.sleep(rem_s)
             try:
-                first_raw, first = observe()
+                if not woke:
+                    first_raw, first = observe()
+                    if tick_pacer is not None:
+                        for _ in range(2):         # one tick too early: look again at once
+                            if not timing.get("early") or bool(first_raw.get("ended")):
+                                break
+                            time.sleep(0.003)
+                            tick_pacer.target = int(first.tick) + 1
+                            first_raw, first = observe()
             except BridgeError as obs_err:
+                last_decided_tick = max(last_decided_tick, int(first.tick))      # a picture taken earlier must not be decided on any more
                 timing["obs_fail"] += 1
                 _diag(out, f"[SLOW] probe read failed after {timing['obs_ms']:.0f} ms: {obs_err}")
                 time.sleep(0.2)
@@ -3753,7 +4571,10 @@ def run_single_match(
                 if not use_rich or detail != getattr(probe, "attempts", []):
                     detail += list(getattr(probe, "attempts", []) or [])
                 _diag(out, f"[SLOW] probe read {timing['obs_ms']:.0f} ms (tick {first.tick}): {' | '.join(detail)}")
-            _write_overlay(first, owner, unknown_card_map, first_raw)
+            if not gs_model:
+                _write_overlay(first, owner, unknown_card_map, first_raw)
+            if _is_nulls_probe(args) and not args.observe_only:
+                _check_row_shift(touch, pending_tracker, owner, row_check, out)
             if side_check["open"] and not args.observe_only                     and time.monotonic() - side_check.get("last_screen", 0.0) > 1.0:
                 side_check["last_screen"] = time.monotonic()
                 shown = _screen_elixir(touch)
@@ -3790,6 +4611,13 @@ def run_single_match(
                         _diag(out, f"[SIDE] confirmed: the AI is side {owner} (account remembered)")
                         break
                     if ev < 0:
+                        # One sign is not enough: the opponent may just have played from the same hand slot
+                        # (3 false switches seen in 150 battles). The elixir bar check needs two too.
+                        side_check["strikes"] = side_check.get("strikes", 0) + 1
+                        if side_check["strikes"] < 2:
+                            _diag(out, f"[SIDE] doubtful: a card left side {1 - owner}'s slot {slot}, not ours. "
+                                       "Waiting for a second sign before switching.")
+                            continue
                         acc = _player(first_raw, 1 - owner).get("accountId")
                         if acc is not None:
                             _remember_account(int(acc))
@@ -3811,6 +4639,9 @@ def run_single_match(
         confirmed_plays += pending_tracker.confirmed_count
         failed_plays += pending_tracker.expired_count
     won = (last_winner == owner) if last_winner is not None else None
+    opponent_cards = [c for c in _player(first_raw, 1 - owner).get("deck") or () if int(c.get("cardId") or 0) > 0]
+    if len(opponent_cards) < len(opponent_tracker.observed):
+        opponent_cards = [{"cardId": int(c)} for c in opponent_tracker.observed]
     result = {
         "terminated": ended, "won": won, "winner": last_winner, "owner": owner,
         "checkpoint": Path(args.checkpoint).name,
@@ -3825,11 +4656,21 @@ def run_single_match(
         "avg_elixir": round(elixir_sum / max(1, decisions), 2),
         "rich_frames": rich_frames, "total_frames": total_frames,
         "opponent_cards_observed": list(opponent_tracker.observed),
+        # The whole deck on Null's (both decks are visible), the cards seen so far on Clash Royale.
+        "opponent_deck": [int(c["cardId"]) for c in opponent_cards],
+        "opponent_deck_forms": [_deck_slot_form(c) for c in opponent_cards],
+        "trophies_start": trophies_start,
+        "placement": _placement_summary(pending_tracker, out),
+        "emote_mode": str(getattr(args, "emotes", "off") or "off"),
+        "emotes_sent": emote_engine.count if emote_engine is not None else 0,
+        "illegal_tiles_skipped": guard["illegal"],
         "final_tick": first.tick, "touches": kept.get("touches", 0) + len(touch.log) - touches_before,
         "crowns": [int(crowns[owner]), int(crowns[1 - owner])],
         "crowns_order": "mine_first",
         "attestation_digest": identity["attestation"].get("attestation_digest"),
     }
+    if gs_model:
+        result["replay_quality"] = pending_tracker.quality(result)
     (out / "result.json").write_text(json.dumps(result, indent=2), "utf-8")
     try:
         import battle_summary
@@ -3881,6 +4722,7 @@ def _load_model_raw(checkpoint, device: str):
     from buttercup_adapter import is_buttercup_checkpoint, load_buttercup_checkpoint
     from cr_rl_adapter import is_cr_rl_checkpoint, load_cr_rl_checkpoint
     from golemsmash_adapter import is_golemsmash_checkpoint, load_golemsmash
+    from planc_adapter import is_planc_checkpoint, load_planc
     try:
         from sfnet_adapter import is_sfnet_checkpoint, load_sfnet
     except ImportError:
@@ -3894,12 +4736,63 @@ def _load_model_raw(checkpoint, device: str):
         loaded = load_golemsmash(checkpoint, device=device)
     elif is_buttercup_checkpoint(checkpoint):
         loaded = load_buttercup_checkpoint(checkpoint, device=device)
+    elif is_planc_checkpoint(checkpoint):
+        loaded = load_planc(checkpoint, device=device)
     elif is_cr_rl_checkpoint(checkpoint):
         loaded = load_cr_rl_checkpoint(checkpoint, device=device)
     else:
         from native_runner.training.v4.policy_session import load_policy_v4
         loaded = load_policy_v4(checkpoint, device=device)
     return loaded
+
+
+def _rating_after_match(rating: Any, automator: "MatchAutomator", won: bool | None) -> str | None:
+    """Session stop rules: reads the +/- trophies (or medals) on the end screen before Play Again is tapped,
+    adds it to the session and returns the reason to stop now, if any. Prints RATING = {...} for the app."""
+    import session_rules as _sr
+    rc = rating.rc
+    unit = _sr.LADDERS[rc.ladder][1]
+    if won is None:
+        print(f"[SESSION] no winner reported: {unit} change not counted", flush=True)
+        return None
+    seen = ""
+    if rc.ladder == "steps":
+        delta = _sr.step_delta(won)
+    else:
+        deadline = time.monotonic() + 12.0
+        while time.monotonic() < deadline:    # the end screen comes a few seconds after the last tick
+            kind = automator._screen_kind()
+            if kind in ("result", "ok"):
+                break
+            if kind == "popup":
+                automator._close_popup()      # it hides the trophies
+            time.sleep(0.5)
+        if automator._friendly_result():
+            print(f"[SESSION] friendly battle: no {unit} change", flush=True)
+            return None
+        delta = None
+        for wait in (1.2, 1.5):               # the +/- number animates in: two tries
+            time.sleep(wait)
+            shot = automator._screen()
+            if shot is None:
+                seen = "no screenshot"
+                continue
+            try:
+                delta, seen = _sr.read_result_delta(_sr.rgba_to_png(*shot), won)
+            except Exception as ocr_err:
+                seen = f"error: {ocr_err}"
+            if delta is not None:
+                break
+        if delta is None:
+            rating.tracker.unread += 1
+            print("RATING = " + json.dumps(rating.status(None, seen)), flush=True)
+            print(f"[SESSION] could not read the {unit} change on the end screen ({seen[:80]})", flush=True)
+            if rc.floor_on and rc.floor:
+                return f"{unit} change unreadable while floor protection is on"
+            return _sr.rating_stop_reason(rc, rating.tracker)      # the game's own count may already meet a rule
+    reason = rating.apply(delta)
+    print("RATING = " + json.dumps(rating.status(delta, seen)), flush=True)
+    return reason
 
 
 def _write_interrupted(out: Path, args, loaded, error: BaseException) -> None:
@@ -3912,6 +4805,29 @@ def _write_interrupted(out: Path, args, loaded, error: BaseException) -> None:
                 "game": "nulls" if _is_nulls_probe(args) else "cr"}, indent=2), "utf-8")
     except OSError:
         pass
+
+
+from golemsmash_rules import ROOT_TEXT as GS_ROOT_TEXT, needs_root as _gs_needs_root  # noqa: E402
+
+
+def _gs_deck_note(session, loaded, raw: dict, owner: int) -> str | None:
+    """GolemSmash is trained for one deck, with its evolutions and its hero. Says so when another deck is played."""
+    try:
+        from golemsmash_adapter import _slot_flags
+        want = dict(zip(loaded.deck, loaded.deck_slots))
+        cards = [d for d in _player(raw, owner).get("deck") or () if d.get("cardId")]
+        have = {loaded.names[session._card_vid(int(d["cardId"]))]: d.get("cardParameter") for d in cards}
+        if len(want) != 8 or len(have) != 8:
+            return None
+        wrong = sorted(set(have) - set(want))
+        kinds = {1: "evolution", 2: "hero"}
+        forms = [f"{n} without its {kinds[want[n]]}" for n in want if want[n] in kinds and isinstance(have.get(n), int) and not _slot_flags(have[n]) & want[n]]
+        if not wrong and not forms:
+            return None
+        full = ", ".join(n + (f" ({kinds[want[n]]})" if want[n] in kinds else "") for n in want)
+        return f"[DECK] WARNING: this is not the deck GolemSmash is trained for, it plays much weaker with it. Different: {', '.join(wrong + forms)}. Its deck: {full}"
+    except Exception:
+        return None
 
 
 def run(args: argparse.Namespace) -> dict:
@@ -3935,11 +4851,17 @@ def run(args: argparse.Namespace) -> dict:
         print(f"probe rootless ready: {identity['attestation'].get('attestation_digest')} (device={args.device})", flush=True)
     else:
         probe = Probe(args.host, args.port)
+        if _is_nulls_probe(args) and args.libg_build_id == EXPECTED_LIBG_BUILD_ID:
+            args.libg_build_id = NULLS_LIBG_BUILD_ID      # it was compared with Clash Royale's: a false warning
         gate = Gate(probe, Path(args.probe), args.libg_build_id, strict=not args.no_strict_gate)
         identity = gate.verify_start()
         print(f"probe attested: {identity['attestation'].get('libg_build_id')} (device={args.device})", flush=True)
 
     loaded = _load_model(args.checkpoint, args.device)
+    if getattr(loaded, "is_golemsmash", False):
+        os.environ["LIGHT_HUMAN_TOUCH"] = "0"      # GolemSmash: plain taps from the start, with root (the tap tool never enters its humanized mode) and in Rootless
+        if use_rootless and not args.observe_only and _gs_needs_root(getattr(loaded, "checkpoint_sha256", None)):
+            raise BridgeError(GS_ROOT_TEXT)
     bundle = production_semantic_bundle()
     resolution = args.resolution or (None if (args.observe_only or use_rootless) else detect_resolution(args.adb, args.serial))
     geometry = Geometry.from_profile(args.geometry_profile, resolution, mirror_x=args.mirror_x)
@@ -3960,8 +4882,11 @@ def run(args: argparse.Namespace) -> dict:
     if _is_nulls_probe(args):
         # Null's Royale : la derniere ligne (derriere le Roi) est plus haute a l'ecran ; a -35 px le toucher
         # tombait sur la cloture / le badge de niveau et la carte n'etait jamais posee (capture 900x2000).
+        # row_shift -1: 1,161 landings were measured, all one tile nearer the own King than asked. The same
+        # formula did the same on Clash Royale before it was measured (see Geometry). _check_row_shift watches it.
+        # Left / right keep the measured edges: 40..860 squeezed the outer columns half a tile inwards.
         geometry = dataclasses.replace(geometry, bottom_margin=70.0 * geometry.height / 2000.0,
-                                       tap_top=None, tap_bottom=None, tap_left=None, tap_right=None)
+                                       tap_top=None, tap_bottom=None, row_shift=-1.0)
         if use_rootless:
             touch.geometry = geometry
     if not use_rootless:
@@ -3969,12 +4894,30 @@ def run(args: argparse.Namespace) -> dict:
     automator = MatchAutomator(touch, geometry, max_gem_restarts=args.max_gem_restarts, probe=probe,
                                loss_limit=getattr(args, "stop_after_losses", 3))
 
+    rating = None
+    if getattr(args, "rating_rules", ""):
+        try:
+            import session_rules as _sr
+            rc = _sr.RuleConfig.from_dict(json.loads(args.rating_rules))
+            if rc.active:
+                rating = _sr.SessionRating(rc)
+                print(f"[SESSION] stop rules on {_sr.LADDERS[rc.ladder][1]}: {json.dumps(rc.to_dict())}", flush=True)
+                already = rating.start_reason()
+                if already and not args.observe_only and not automator._in_battle():    # never drop a battle under way
+                    print(f"AUTO STOP: {already}", flush=True)
+                    touch.close()
+                    return {"matches": []}
+        except Exception as rules_err:
+            print(f"[SESSION] stop rules off: {rules_err}", flush=True)
+
     results: list[dict] = []
     total_matches = max(1, int(args.loop_matches))
     base_dir = args.artifact_dir or (HERE / "runs" / time.strftime("%Y-%m-%d_%Hh%Mm%Ss"))
     _tee_stdout(Path(base_dir) / "bridge.log")
     failures = 0
-    if args.auto_ui and not args.observe_only and total_matches > 1 and not automator._in_battle()             and automator._screen_kind() == "result":
+    if getattr(args, "start_battle", False) and not args.observe_only:
+        automator.start_first_match()
+    elif args.auto_ui and not args.observe_only and total_matches > 1 and not automator._in_battle()             and automator._screen_kind() == "result":
         # Light lance pendant que l'ecran de fin (Rejouer / OK) est affiche : rien ne demarrerait sinon.
         print("[AUTO-UI] End screen at start: tapping Play Again", flush=True)
         automator.start_next_match(last_won=None)
@@ -3982,7 +4925,7 @@ def run(args: argparse.Namespace) -> dict:
         for match_idx in range(total_matches):
             match_dir = base_dir if total_matches == 1 else (base_dir / f"match_{match_idx + 1:02d}")
             print(f"MATCH {match_idx + 1}/{total_matches}", flush=True)
-            res, force_owner, tally = None, None, {}
+            res, force_owner, tally, rounds = None, None, {}, 1
             while res is None:
                 try:
                     res = run_single_match(
@@ -3991,6 +4934,15 @@ def run(args: argparse.Namespace) -> dict:
                         force_owner=force_owner, tally=tally,
                     )
                     failures = 0
+                except NextRound:
+                    rounds += 1
+                    print(f"[DUEL] round {rounds}: the AI goes on with the new deck", flush=True)
+                    if hasattr(touch, "new_round"):
+                        touch.new_round()
+                    _write_interrupted(match_dir, args, loaded, BridgeError(f"duel, round {rounds - 1} over"))
+                    match_dir = match_dir.parent / f"{match_dir.name.split('_round')[0]}_round{rounds}" \
+                        if total_matches > 1 else base_dir / f"round_{rounds}"
+                    tally = {}
                 except SideSwitch as switch:
                     if force_owner is not None:
                         raise
@@ -4020,6 +4972,16 @@ def run(args: argparse.Namespace) -> dict:
                         raise
                     res = res or {"terminated": False, "won": None, "error": str(error)}
             results.append(res)
+            if rating is not None and res.get("terminated") and not args.observe_only:
+                try:
+                    rating.sync(res.get("trophies_start"))
+                    reason = _rating_after_match(rating, automator, res.get("won"))
+                except Exception as rating_err:
+                    reason = None
+                    print(f"[SESSION] rating not read: {rating_err}", flush=True)
+                if reason:
+                    print(f"AUTO STOP: {reason}", flush=True)
+                    break
             if _FINISH["asked"]:
                 print("[AUTO-UI] Stop after this match: no new battle", flush=True)
                 break
@@ -4032,12 +4994,16 @@ def run(args: argparse.Namespace) -> dict:
                     break
                 # Rejouer peut ne pas prendre (popup, animation, ami qui n'a pas encore accepte) : on retente.
                 started = automator.wait_new_battle(45.0)
+                if not started and automator._screen_kind() == "searching":
+                    started = automator.wait_search()
                 for attempt in range(3):
                     if started:
                         break
                     print(f"[AUTO-UI] No new battle, retry {attempt + 1}/3...", flush=True)
                     automator.start_next_match(last_won=None)
                     started = automator.wait_new_battle(60.0)
+                    if not started and automator._screen_kind() == "searching":
+                        started = automator.wait_search()
                 if not started:
                     print("AUTO STOP: could not start a new battle after 4 tries "
                           f"({match_idx + 1}/{total_matches} matches played)", flush=True)
@@ -4078,7 +5044,7 @@ def _watch_stop_requests() -> None:
     threading.Thread(target=_wait, daemon=True).start()
 
 
-def _raise_priority() -> bool:
+def _raise_priority(level: int = 0x00008000) -> bool:
     """PC charge : sans cela l'IA attend son tour et une decision peut durer plusieurs secondes."""
     if sys.platform != "win32":
         return False
@@ -4087,7 +5053,7 @@ def _raise_priority() -> bool:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.GetCurrentProcess.restype = ctypes.c_void_p
         k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-        return bool(k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00008000))     # ABOVE_NORMAL
+        return bool(k32.SetPriorityClass(k32.GetCurrentProcess(), level))     # ABOVE_NORMAL
     except Exception:
         return False
 
@@ -4100,6 +5066,10 @@ def main(argv=None) -> int:
     except BridgeError as error:
         print("STOP:", error, file=sys.stderr, flush=True)
         return 2
+    except Exception:                         # any crash: written where the run's log keeps it
+        import traceback
+        print("CRASH: the bridge stopped on an error\n" + traceback.format_exc(), file=sys.stderr, flush=True)
+        return 1
     return 0
 
 

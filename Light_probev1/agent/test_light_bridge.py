@@ -408,7 +408,7 @@ class TestLightBridge(unittest.TestCase):
         self.assertTrue(sent[0].startswith("stroke "))
         self.assertIn(" | ", sent[0])
 
-        # Verifie budget 40ms (ZilchAI), overshoot sur drag, hover et bornes
+        # Verifie budget 40ms, overshoot sur drag, hover et bornes
         finger = human_touch.HumanFinger(900, 2000, seed=42)
         p_strokes = finger.play((280, 1825), (450, 900), (120.0, 130.0), (46.0, 40.0))
         self.assertGreaterEqual(human_touch.duration_ms(p_strokes), 36)

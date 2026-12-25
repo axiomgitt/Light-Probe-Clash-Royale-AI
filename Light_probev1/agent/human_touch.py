@@ -1,6 +1,6 @@
-"""Humanisateur tactile local pour Light AI aligne sur les parametres ZilchAI (`tapper.py` v6).
+"""Humanisateur tactile local pour Light AI.
 
-Parametres alignes sur ZilchAI :
+Parametres :
 - double-tap exactement cale sur `PLAY_MS = 40 ms` (`card_hold 8..22` + `gap 4..16` + `tile_hold >= 6`),
   zero perte de reactivite par rapport au mode robot ;
 - decalage gaussien borne : carte <= 42 %, case <= 35 % (reste garanti dans la case cible < 50 %),
@@ -57,7 +57,7 @@ class HumanFinger:
         return (center[0] + fx * card_size[0], center[1] + fy * card_size[1])
 
     def tile_point(self, center: tuple[float, float], tile_size: tuple[float, float]) -> tuple[float, float]:
-        # Borne a 35 % de la case (ZilchAI: 37 %) -> reste garanti a l'interieur de la case cible
+        # Borne a 35 % de la case -> reste garanti a l'interieur de la case cible
         fx = _clamp(self.tile_bias[0] + self.rng.gauss(0.0, 0.12), -0.35, 0.35)
         fy = _clamp(self.tile_bias[1] + self.rng.gauss(0.0, 0.12), -0.35, 0.35)
         return (center[0] + fx * tile_size[0], center[1] + fy * tile_size[1])
@@ -116,7 +116,7 @@ class HumanFinger:
         card_size: tuple[float, float],
         tile_size: tuple[float, float],
     ) -> list[list[tuple[int, int, int, int, int, int, int]]]:
-        """Double-tap humanise cale sur `PLAY_MS = 40 ms` (comme ZilchAI `play_shaped`)."""
+        """Double-tap humanise cale sur `PLAY_MS = 40 ms`."""
         c_pt = self.card_point(card_center, card_size)
         t_pt = self.tile_point(tile_center, tile_size)
         card_hold = int(round(_clamp(self.rng.gauss(15.0, 3.0), 8.0, 22.0)))
@@ -176,7 +176,7 @@ class HumanFinger:
         shake: float = 2.5,
         overshoot_prob: float = 0.30,
     ) -> list[tuple[float, int, int]]:
-        """Trajectoire courbe 60 Hz (16 ms/pas) avec courbure +/-18 % et overshoot naturel (ZilchAI)."""
+        """Trajectoire courbe 60 Hz (16 ms/pas) avec courbure +/-18 % et overshoot naturel."""
         x0, y0 = float(start[0]), float(start[1])
         x1, y1 = float(end[0]), float(end[1])
         dist = math.hypot(x1 - x0, y1 - y0)
