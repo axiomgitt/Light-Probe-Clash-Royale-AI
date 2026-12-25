@@ -1,4 +1,4 @@
-// Lecteur hors processus de l'etat de bataille Clash Royale (build 160635013, x86_64).
+// Lecteur hors processus de l'etat de bataille Clash Royale (build 172612006, x86_64).
 //
 // Rien n'est ecrit dans le processus du jeu : un binaire racine lit /proc/<pid>/mem
 // et sert le meme contrat que la sonde sur 127.0.0.1:<port>.

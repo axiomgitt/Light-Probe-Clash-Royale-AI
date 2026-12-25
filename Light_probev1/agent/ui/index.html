@@ -525,7 +525,7 @@ function renderModelSelect(){const sel=$("sel-model"),key=S.filtered.join("|");
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,modelLabel)}
   if(S.selected&&sel.value!==S.selected)sel.value=S.selected}
 function applyCfg(){const c=S.cfg;
-  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=gsLocked(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!lk);b.disabled=lk;b.style.opacity=lk?".45":"";b.title=lk?(k==="rootless"?"This GolemSmash only plays with root (rule of its author)":"GolemSmash always uses plain taps (rule of its author)"):""});
+  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=gsLocked(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!lk);b.disabled=lk;b.style.opacity=lk?".45":"";b.title=lk?(k==="rootless"?"Root mode is already selected for this model: nothing to change here. Root itself is turned on in the MuMu settings.":"GolemSmash always uses plain taps (rule of its author)"):""});
   document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num]});
   document.querySelectorAll("[data-txt]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.txt]});
   document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v)));
@@ -557,7 +557,8 @@ const gsLocked=k=>k==="rootless"?!!S.gsRoot:(k==="human"||k==="human_drag")&&!!S
 const probeName=()=>rootless()?"Rootless reader":W[S.world].probe;
 function applyReader(){const c=S.cfg,rl=rootless();
   setText("tag-adb",rl?"Rootless":"ADB "+c.adb);setText("tag-port",rl?"MuMu touch":"Probe port "+c.port);
-  $("rl-row").firstElementChild.textContent=S.gsRoot?"Rootless: off for GolemSmash":"Rootless (RAM)";
+  $("rl-row").firstElementChild.textContent=S.gsRoot?"Rootless off: root mode in use":"Rootless (RAM)";
+  $("rl-row2").querySelector("small").textContent=S.gsRoot?"Root mode is already selected for GolemSmash v3, nothing to change here. Turn root on in the MuMu settings.":"Clash Royale only · ON = no root, no ADB · OFF = ADB + root";
   setText("probe-n",probeName());setText("set-probe-n",probeName());
   setText("prep2",rl?"⚡ Check MuMu":"⚡ Prepare probe");$("prep").dataset.n=rl?"⚡ Check MuMu (Rootless)":"⚡ Prepare probe (MuMu)";
   ["rl-row","rl-row2"].forEach(i=>{$(i).hidden=S.world!=="cr";$(i).style.display=S.world==="cr"?"":"none"})}

@@ -179,6 +179,11 @@ class DownloadTest(unittest.TestCase):
             self.assertEqual(len(e["sha256"]), 64)
             self.assertGreater(e["size"], 1_000_000)
 
+    def test_golemsmash_versions_follow_the_root_rule(self):
+        import golemsmash_rules
+        root = {e["id"]: golemsmash_rules.needs_root(e["sha256"]) for e in MC.CATALOG if e["bridge_tag"] == "GolemSmash"}
+        self.assertEqual(root, {"golemsmash-v3": True, "golemsmash-v2": False, "golemsmash-v1": False})
+
 
 if __name__ == "__main__":
     unittest.main()

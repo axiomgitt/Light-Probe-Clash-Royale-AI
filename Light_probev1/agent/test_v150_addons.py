@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -208,7 +209,7 @@ class SetupTest(unittest.TestCase):
         return ask
 
     GOOD = {"getprop": "12\n", "wm size": "Physical size: 900x2000\n", "su -c id": "uid=0(root) gid=0(root)\n",
-            "dumpsys package": "    versionCode=160635013 minSdk=24\n    versionName=16.635.13\n",
+            "dumpsys package": "    versionCode=172612006 minSdk=32\n    versionName=17.456.261206\n",
             "pidof": "4242\n"}
 
     def test_parsers(self):
@@ -220,9 +221,17 @@ class SetupTest(unittest.TestCase):
         items = SC.adb_items("127.0.0.1:16384", "cr", True, self.ask_for(self.GOOD))
         self.assertTrue(all(i["ok"] is True for i in items), items)
 
+    def test_root_build_is_the_one_the_reader_was_made_for(self):
+        """The build Check setup asks for in root mode has the addresses written in cr_reader.c."""
+        import build_profiles
+        source = (Path(SC.__file__).resolve().parent.parent / "probe" / "cr_reader.c").read_text(encoding="utf-8")
+        reader = {int(v, 16) for v in re.findall(r"static const uintptr_t k\w+Vtable = (0x[0-9a-fA-F]+)", source)}
+        self.assertTrue(reader & set(build_profiles.get_profile(SC.CR_ADB_BUILD, "x86_64")["vtables"]))
+        self.assertFalse(reader & set(build_profiles.get_profile(160635013, "x86_64")["vtables"]))
+
     def test_adb_problems_have_fixes(self):
         bad = {**self.GOOD, "wm size": "Physical size: 1080x1920\n", "su -c id": "su: not found\n",
-               "dumpsys package": "versionCode=172612006\nversionName=17.456\n", "pidof": ""}
+               "dumpsys package": "versionCode=160635013\nversionName=16.635.13\n", "pidof": ""}
         items = {i["name"]: i for i in SC.adb_items("s", "cr", True, self.ask_for(bad))}
         for name in ("Screen size", "Root", "Clash Royale version"):
             self.assertIs(items[name]["ok"], False)

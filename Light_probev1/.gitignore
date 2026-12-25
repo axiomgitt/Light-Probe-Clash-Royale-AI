@@ -49,3 +49,7 @@ docs/captures_trails/
 build/
 dist/
 *.spec
+
+# macOS
+.DS_Store
+__MACOSX/
