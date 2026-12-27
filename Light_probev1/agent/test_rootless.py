@@ -424,5 +424,33 @@ class RichViewTest(unittest.TestCase):
         self.assertFalse(supported(172612006, "arm64-v8a"))
 
 
+class DiscoverMumuDirTests(unittest.TestCase):
+    def test_prefers_nx_main_over_nx_device_shell_on_custom_drive(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest import mock
+        from rootless import ipc_touch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "MuMuPlayerGlobal"
+            nx_main = root / "nx_main"
+            nx_shell = root / "nx_device" / "12.0" / "shell"
+            (nx_main / "sdk").mkdir(parents=True)
+            (nx_main / "sdk" / "external_renderer_ipc.dll").write_bytes(b"")
+            (nx_shell / "sdk").mkdir(parents=True)
+            (nx_shell / "sdk" / "external_renderer_ipc.dll").write_bytes(b"")
+            dev_exe = nx_shell / "MuMuNxDevice.exe"
+            dev_exe.write_bytes(b"")
+
+            fake_run = SimpleNamespace(stdout=f"{dev_exe}\n")
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                 mock.patch.object(ipc_touch, "DEFAULT_MUMU_DIRS", ()), \
+                 mock.patch.object(ipc_touch.subprocess, "run", return_value=fake_run):
+                os.environ.pop("LIGHT_MUMU_DIR", None)
+                self.assertEqual(ipc_touch.discover_mumu_dir(), nx_main)
+
+
 if __name__ == "__main__":
     unittest.main()
