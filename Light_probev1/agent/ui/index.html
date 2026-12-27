@@ -591,7 +591,7 @@ function confirmUninstall(e){
 /* the folder can change outside Light AI (files deleted, copied in): rescan each time the page opens */
 async function refreshModelsPage(){const m=await call("models");if(Array.isArray(m))S.models=m;await loadCatalog();renderModels();loop()}
 async function loadCatalog(){const c=await call("model_catalog");if(Array.isArray(c)){S.catalog=c;renderCatalog()}}
-const BRIDGES_UI=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Plan C","PlanCSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"]];
+const BRIDGES_UI=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Plan C","PlanCSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"],["Mastermind","MastermindSession"]];
 function dlRow(e,d,busy){let st,act,prog="";const mine=busy&&d.id===e.id;
   if(mine){const pc=d.total?Math.floor(100*d.got/d.total):0;
     st="";act=`<button class="btn" id="dl-cancel">Cancel</button>`;prog=`<div class="prog"><span class="bar"><i style="width:${pc}%"></i></span><span class="mono note">${pc}%</span></div>`}

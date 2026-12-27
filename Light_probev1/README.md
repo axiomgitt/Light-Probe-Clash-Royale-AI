@@ -36,6 +36,7 @@ For any other model, use **+ Import model** or put the file in `modele/`. Light 
 | Plan C (Entity V2) | by Superbaaaaber, install it from *Models & Bridges* | Graveyard Poison |
 | Kylmaro Plan C | Plan C trained further, install it from *Models & Bridges* | Evo Furnace / Hero E-Wiz |
 | Buttercup by B) | huggingface.co/beeahk/buttercup-clash-royale-ai-model | Elite Barbarians / Battle Ram |
+| Mastermind v1 | github.com/Mr-Badass2/mastermind-v1, install it from *Models & Bridges* | Any deck |
 | cr-rl / PPO | github.com/Superbaaaaber/cr-rl-public (releases) | General |
 
 **GolemSmash** follows the rules of its author: always plain taps, and from v3 on ADB + root only (Rootless is switched off
@@ -86,10 +87,10 @@ It takes about 0.5 MB per battle. You can delete the file at any time when Light
 
 ```
 cd agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind
 ```
 
 ## Licence and credits
 
 MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/Light_probev1/CREDITS.md): other parts keep their own licences.
-Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · CRForge · TowerBench ·
+Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by Mr-Badass2 · CRForge · TowerBench ·

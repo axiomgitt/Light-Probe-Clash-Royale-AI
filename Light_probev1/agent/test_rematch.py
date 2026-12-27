@@ -45,6 +45,7 @@ class RematchTest(unittest.TestCase):
         self.auto = B.MatchAutomator(touch, geometry, probe=mock.Mock())
         self.auto._in_battle = lambda: self.battle
         self.auto._screen = lambda: self.show()
+        self.auto._save_unknown = lambda shot, keep=40: ""        # no test picture among the real ones
         self.on_play_again = lambda: None
         self.on_ok = lambda: None
         self.on_close = lambda: None
@@ -138,7 +139,7 @@ class RematchTest(unittest.TestCase):
         self.show = lambda: TROPHY
         self.assertTrue(self.auto.quick_rematch(ranked_wait_s=15))
         self.assertFalse(self.auto.friendly)
-        self.assertEqual(len(self.taps), 3)
+        self.assertEqual([t[1:] for t in self.taps], [(310, 1652)] * 3 + [(640, 1652)] * 2)     # then OK, twice at most
 
     def test_classic_challenge_ok_then_reward_then_combat(self):
         self.show = lambda: CLASSIC
@@ -242,6 +243,7 @@ class RematchTest(unittest.TestCase):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as folder:
             self.auto.UNKNOWN_DIR = Path(folder) / "u"
+            del self.auto._save_unknown
             names = []
             for left in range(3):
                 self.auto._unknown_left = left
@@ -295,11 +297,91 @@ class RematchTest(unittest.TestCase):
         self.assertEqual(self.taps, [])
         self.assertTrue(self.auto.friendly)
 
+    def _dead_play_again(self, then):
+        """Play Again never answers; the OK button next to it leads to `then`."""
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.auto.UNKNOWN_DIR = Path(folder.name)
+        del self.auto._save_unknown
+        self.show = lambda: TROPHY
+        tap = self.auto.touch.raw_tap.side_effect
+
+        def on_tap(x, y):
+            tap(x, y)
+            if y == 1652 and x > 600:
+                self.show = lambda: then
+        self.auto.touch.raw_tap.side_effect = on_tap
+
+    def test_play_again_without_effect_goes_through_ok_then_battle(self):
+        self._dead_play_again(HOME)
+        self.on_combat = self.start_battle
+        self.assertTrue(self.auto.start_next_match(last_won=True, known_end=True))
+        self.assertTrue(self.battle)
+        self.assertEqual([t[1:] for t in self.taps], [(310, 1652)] * 3 + [(640, 1652), (450, 1622)])
+        self.assertEqual(len(list(self.auto.UNKNOWN_DIR.glob("*.png"))), 1)
+
+    def test_play_again_without_effect_never_enters_a_challenge(self):
+        self._dead_play_again(COMBAT)                     # a yellow button, but not on the home page
+        self.auto.quick_rematch()
+        self.assertEqual([t[1:] for t in self.taps], [(310, 1652)] * 3 + [(640, 1652)])
+
+    def test_search_that_starts_late_is_not_cancelled(self):
+        self._dead_play_again(HOME)
+        searching = screen(((330, 1530, 580, 1665), (230, 60, 60)))
+        self.show = lambda: TROPHY if self.now < 12 else searching
+        self.assertTrue(self.auto.quick_rematch())
+        self.assertEqual([t[1:] for t in self.taps], [(310, 1652)] * 3)
+
+    def test_a_friend_end_screen_is_never_left(self):
+        self.show = lambda: FRIENDLY
+        self.auto.quick_rematch()
+        self.assertEqual({t[1:] for t in self.taps}, {(310, 1652)})
+
     def test_three_losses_still_stop(self):
         self.show = lambda: FRIENDLY
         self.auto.consecutive_losses = 2
         self.assertFalse(self.auto.start_next_match(last_won=False, known_end=True))
         self.assertEqual(self.taps, [])
+
+
+class MenuFingerTest(unittest.TestCase):
+    """A menu is tapped on the touch screen that played the battle (Null's ignored the other one)."""
+
+    def touch(self, human_ready):
+        import human_touch
+        t = B.Touch.__new__(B.Touch)
+        t.dry_run, t._touch_dev = False, ("/dev/input/event4", 900, 2000)
+        t.geometry = B.Geometry.from_profile(B.DEFAULT_GEOMETRY_PROFILES, "900x2000")
+        t._human = human_touch.HumanFinger(900, 2000)
+        t._fast = mock.Mock(human_ready=human_ready)
+        t._fast.stroke.side_effect = lambda command: self.sent.append(command) or self.works
+        t._adb_shell = lambda *a: self.sent.append(a[0])
+        self.sent, self.works = [], True
+        return t
+
+    def kinds(self):
+        return ["virtual" if c.startswith("stroke ") else "event4" for c in self.sent]
+
+    def test_humanized_battle_then_menu(self):
+        t = self.touch(True)
+        with mock.patch.object(B.time, "monotonic", side_effect=[100.0, 102.6, 105.2, 130.0]):
+            for _ in range(4):
+                t.raw_tap(310, 1652)
+        self.assertEqual(self.kinds(), ["virtual", "event4", "virtual", "virtual"])
+        x, y = map(int, self.sent[0].split()[2:4])
+        self.assertTrue(200 < x < 420 and 1610 < y < 1700, (x, y))              # well inside Play Again
+
+    def test_plain_battle_keeps_the_plain_tap(self):
+        t = self.touch(False)
+        t.raw_tap(310, 1652)
+        self.assertEqual(self.kinds(), ["event4"])
+
+    def test_a_lost_virtual_screen_falls_back(self):
+        t = self.touch(True)
+        self.works = False
+        t.raw_tap(310, 1652)
+        self.assertEqual(self.kinds(), ["virtual", "event4"])
 
 
 if __name__ == "__main__":
