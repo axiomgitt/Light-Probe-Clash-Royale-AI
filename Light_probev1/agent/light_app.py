@@ -78,7 +78,7 @@ def _find_agent_dir() -> Path:
 
 AGENT_DIR = _find_agent_dir()
 _setup_crash_log(AGENT_DIR)
-UI_DIR = (Path(sys._MEIPASS) if FROZEN else AGENT_DIR) / "ui"  # type: ignore[attr-defined]
+UI_DIR = (AGENT_DIR / "ui") if (AGENT_DIR / "ui" / "index.html").is_file() else (Path(sys._MEIPASS) if FROZEN else AGENT_DIR) / "ui"  # type: ignore[attr-defined]
 if FROZEN:
     L.AGENT_DIR = AGENT_DIR
     L.SONDE_DIR = AGENT_DIR.parent
@@ -362,6 +362,12 @@ BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BR
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
 VERSION = "1.5.4"
+DEFAULT_TELEMETRY_URL = "https://telemetry.ofthevalley.cc/v1/replays"
+
+
+def _telemetry_url() -> str:
+    return (os.environ.get("LIGHT_TELEMETRY_URL") or DEFAULT_TELEMETRY_URL).strip()
+
 
 DEFAULT_CFG = {
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
@@ -371,6 +377,8 @@ DEFAULT_CFG = {
     "stop3": False, "top": False, "sound": True,
     "overlay": False, "overlay_trails": False, "compact": False, "c_log": True,      # c_log: the log is shown in the compact window
     "human": True, "human_drag": False, "rootless": True,
+    "record_replays": True,
+    "telemetry": False, "telemetry_prompted": False,
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
     # Session stop rules on the rating (0 = off). The ladder says what the end screen's +/- number counts.
@@ -601,6 +609,8 @@ class Api:
         self._world_models: dict[str, str] = {}
         self._prefs: dict = {}
         self._load_prefs()
+        if self._cfg.get("telemetry"):
+            threading.Thread(target=self.upload_replays, name="telemetry-startup", daemon=True).start()
 
         # Shims used by the reused light_launcher methods
         self._adb_serial_var = _Var(lambda: str(self._cfg["adb"]))
@@ -1067,6 +1077,8 @@ class Api:
         if key == "rootless":
             mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
             self._log(f"Reader mode → {mode_lbl}", "ok")
+        if key == "telemetry" and value:
+            threading.Thread(target=self.upload_replays, name="telemetry-backfill", daemon=True).start()
         self._save_prefs()
         return {"ok": True, "value": value}
 
@@ -1227,9 +1239,27 @@ class Api:
             self._log(f"Display error: {msg}", "warn")
         return {"ok": True}
 
+    @_safe(lambda: {"ok": False, "error": "upload failed", "total": 0, "uploaded": [], "failed": []})
+    def upload_replays(self) -> dict:
+        url = _telemetry_url()
+        if not url:
+            return {"ok": False, "error": "Set a telemetry endpoint URL first.", "total": 0, "uploaded": [], "failed": []}
+        import telemetry_uploader
+        db_path = L.SONDE_DIR / "recordings" / "replays.db"
+        res = telemetry_uploader.upload_pending(db_path, url, should_pause=self._running)
+        if res["total"] > 0 or not res["ok"]:
+            self._log(f"[TELEMETRY] Uploaded {len(res['uploaded'])}/{res['total']} replays to {url}",
+                      "ok" if res["ok"] else "warn")
+        return res
+
     @_safe(lambda: {"ok": False})
     def open_folder(self, which: str) -> None:
-        d = L.MODELE_DIR if which == "models" else L.RUNS_DIR
+        if which == "models":
+            d = L.MODELE_DIR
+        elif which == "recordings":
+            d = L.SONDE_DIR / "recordings"
+        else:
+            d = L.RUNS_DIR
         d.mkdir(parents=True, exist_ok=True)
         os.startfile(str(d))
         return {"ok": True}
@@ -1660,6 +1690,10 @@ class Api:
                 cmd.append("--start-battle")
             # Le bridge ne s'arrete sur une serie de defaites que si l'option est cochee dans l'app.
             cmd += ["--stop-after-losses", "3" if c["stop3"] else "0"]
+            if not c.get("record_replays", True):
+                cmd.append("--no-record")
+            elif c.get("telemetry") and _telemetry_url():
+                cmd += ["--telemetry-url", _telemetry_url()]
             if c.get("emotes", "off") != "off":
                 cmd += ["--emotes", c["emotes"], "--emote-button", str(c.get("emote_btn") or EM.DEFAULT_BUTTON)]
             rc = SR.RuleConfig.from_cfg(c)

@@ -431,6 +431,9 @@ tr.on td{background:var(--srf2)}
               <div class="note">Looks at MuMu, the game, the model and the PC, and says how to fix what is wrong. Read-only: it changes nothing.</div>
               <ol class="sulist" id="su-list"></ol>
               <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="su-copy" disabled title="No account, device or Windows user names in it">Copy report</button><button class="btn acc" id="su-run">✓ Check setup</button></div></div>
+            <div class="box"><h3>Replay recording &amp; telemetry <span class="note" id="tel-note">local only</span></h3>
+              <div class="tg" style="border-top:0"><span>Record replays locally<small>Save battle replays on your device (<button type="button" id="tel-open" class="mono" style="background:none;border:0;padding:0;color:inherit;font:inherit;text-decoration:underline;cursor:pointer">recordings/replays.db</button>). Replays stay local unless you choose to share them.</small></span><button class="sw" role="switch" data-sw="record_replays"></button></div>
+              <div class="tg"><span>Upload replays<small>Help open-source developers train better AI models by sharing your recorded battles. Sharing is optional and <b>off</b> by default.</small></span><button class="sw" role="switch" data-sw="telemetry"></button></div></div>
           </div>
           <div class="col">
             <div class="box"><h3><span id="set-probe-n">Probe CR</span> <span class="note" id="set-probe">…</span></h3>
@@ -439,6 +442,10 @@ tr.on td{background:var(--srf2)}
               <div class="tg"><span>Prepare probe on start<small>Skip the manual Prepare step</small></span><button class="sw" role="switch" data-sw="prep"></button></div>
               <div class="tg"><span>Rich observation (v3)<small>Full spatial + elixir telemetry</small></span><button class="sw" role="switch" data-sw="rich"></button></div>
               <div class="tg"><span>Safe mode (unknown cards)<small>Allow --allow-unknown-semantics</small></span><button class="sw" role="switch" data-sw="safe"></button></div></div>
+            <div class="box"><h3>Emotes <span class="note" id="em-note">off</span></h3>
+              <div class="tg" style="border-top:0"><span>Emote mode<small id="em-desc">No emotes</small></span><div class="seg" data-segk="emotes"><button data-v="off">Off</button><button data-v="nice_low">Few</button><button data-v="nice_medium">Friendly</button><button data-v="random">Random</button></div></div>
+              <div class="tg"><span>Emote button (x,y)<small>The speech bubble with the menu closed, on a 900×2000 screen</small></span><input type="text" class="mono" data-txt="emote_btn" placeholder="86,1770" style="width:110px;margin:0"></div>
+              <div class="tg"><span>Test emote<small>Opens the menu and sends one emote. Try it in a friendly battle, not in Training Camp.</small></span><button class="btn" id="em-test" style="white-space:nowrap">Test</button></div></div>
           </div>
           <div class="col">
             <div class="box"><h3>Session</h3>
@@ -462,10 +469,6 @@ tr.on td{background:var(--srf2)}
               <div class="tg"><span>Stop on reaching<small>New arena / league · 0 = off</small></span><input type="number" min="0" max="99999" class="rin" style="width:78px;margin:0" data-rule="target"></div>
               <div class="rnow" id="r-now"></div>
               <div class="tg"><span>Test the reading<small>Open a won battle's end screen in MuMu first (Windows OCR)</small></span><button class="btn" id="r-test" style="white-space:nowrap">Test read</button></div></div>
-            <div class="box"><h3>Emotes <span class="note" id="em-note">off</span></h3>
-              <div class="tg" style="border-top:0"><span>Emote mode<small id="em-desc">No emotes</small></span><div class="seg" data-segk="emotes"><button data-v="off">Off</button><button data-v="nice_low">Few</button><button data-v="nice_medium">Friendly</button><button data-v="random">Random</button></div></div>
-              <div class="tg"><span>Emote button (x,y)<small>The speech bubble with the menu closed, on a 900×2000 screen</small></span><input type="text" class="mono" data-txt="emote_btn" placeholder="86,1770" style="width:110px;margin:0"></div>
-              <div class="tg"><span>Test emote<small>Opens the menu and sends one emote. Try it in a friendly battle, not in Training Camp.</small></span><button class="btn" id="em-test" style="white-space:nowrap">Test</button></div></div>
           </div>
         </div>
         <div class="note" style="padding-top:8px">Light AI <span id="ver"></span> · Credits: Buttercup by B) · GolemSmash · cr-rl-public · Plan C by Superbaaaaber · CRForge</div>
@@ -549,6 +552,8 @@ function applyCfg(){const c=S.cfg;
   const needCur=c.floor_on&&(c[rp+"_floor"]||c[rp+"_target"])&&!c[rp+"_cur"]&&c.ladder!=="steps";
   setText("r-note",needCur?"fill in Current":on?"on":"off");$("r-note").style.color=needCur?"var(--warn)":on?"var(--ok)":"";
   setText("em-note",c.emotes==="off"?"off":"on");$("em-note").style.color=c.emotes==="off"?"":"var(--ok)";
+  const tNote=!c.record_replays?"off":(c.telemetry?"upload on":"local only");
+  setText("tel-note",tNote);$("tel-note").style.color=c.record_replays&&c.telemetry?"var(--ok)":"";
   setText("em-desc",{off:"No emotes",nice_low:"2 to 4 a match: the 2nd emote of the 2nd row of your emote menu. Put a nice one there",nice_medium:"About 10 a match: friendly phrases, and the 2nd emote of the 2nd row of your menu. Put a nice one there",random:"About 10 a match, drawn from the 8 pictures of your emote menu (first page). No phrases"}[c.emotes]||"");
   setText("cfgchip",`${c.dev} · ${c.mode}`);applyReader()}
 const rulePrefix=()=>({trophies:"tr",medals:"md",steps:"st"}[S.cfg.ladder]||"tr");
@@ -595,8 +600,8 @@ function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.cl
   if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play")logEnd()}
 
 /* ---------- confirm dialog (in the app, not a Windows dialog) ---------- */
-function askConfirm(title,html,ok,danger){return new Promise(res=>{const d=$("dlg"),okb=$("dlg-ok"),no=$("dlg-no");
-  $("dlg-t").textContent=title;$("dlg-b").innerHTML=html;okb.textContent=ok;okb.className="btn "+(danger?"dng":"acc");d.hidden=false;okb.focus();
+function askConfirm(title,html,ok,danger,cancel){return new Promise(res=>{const d=$("dlg"),okb=$("dlg-ok"),no=$("dlg-no");
+  $("dlg-t").textContent=title;$("dlg-b").innerHTML=html;okb.textContent=ok;no.textContent=cancel||"Cancel";okb.className="btn "+(danger?"dng":"acc");d.hidden=false;okb.focus();
   const done=v=>{d.hidden=true;okb.onclick=no.onclick=d.onclick=null;document.removeEventListener("keydown",key,true);res(v)};
   const key=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();done(false)}else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();done(true)}else if(e.key!=="Tab"){e.stopPropagation();if(e.key==="F5")e.preventDefault()}};
   okb.onclick=()=>done(true);no.onclick=()=>done(false);d.onclick=e=>{if(e.target===d)done(false)};document.addEventListener("keydown",key,true)})}
@@ -867,6 +872,7 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
     toast("Uninstalled (in the Recycle Bin)");const m=await call("models");if(Array.isArray(m))S.models=m;await loop();renderModels();return loadCatalog()}
   if(t.id==="h-open")return call("open_folder","runs");
   if(t.id==="h-refresh")return loadHistory();
+  if(t.id==="tel-open"){e.preventDefault();return call("open_folder","recordings")}
   if(t.id==="d-rapi"){t.disabled=true;await call("open_royaleapi");t.disabled=false;return}
   if(t.dataset.dview){S.dview=t.dataset.dview;return loadDecks()}
   if(t.id==="d-load"){t.disabled=true;const o=t.textContent;t.textContent="Loading… (10-30 s)";const r=await call("load_rapi_decks");t.disabled=false;t.textContent=o;
@@ -897,7 +903,14 @@ async function boot(){if(api)return;api=window.pywebview.api;let r=null;
   if(!(r&&r.cfg)){toast("Backend not responding — restart Light AI");return}
   S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; setText("ver","v"+(r.version||""));
   fillSelect($("sel-bridge"),r.bridges,r.cfg.bridge);fillSelect($("sel-deck"),r.decks,r.cfg.deck);
-  applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop();pollDownload()}
+  applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop();pollDownload();
+  if(!r.cfg.telemetry_prompted){setTimeout(async()=>{
+    const yes=await askConfirm("Share your battles to improve the AI?",
+      "<p>Help open-source developers train stronger Clash Royale AI models by sharing your recorded battles. No account IDs, player/clan names, IP addresses are stored. You can change this anytime.</p>",
+      "Share my battles",false,"No thanks");
+    await setCfg("telemetry_prompted",true);
+    if(yes)await setCfg("telemetry",true);
+  },400)}}
 slotsInit();segs("c-exb0");segs("c-exb1");showPage("play");
 if(window.pywebview&&window.pywebview.api)boot();else window.addEventListener("pywebviewready",boot);
 })();

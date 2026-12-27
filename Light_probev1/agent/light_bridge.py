@@ -3250,6 +3250,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--no-record", action="store_true",
                         help="N'enregistre pas les combats tick par tick (recordings/replays.db).")
     parser.add_argument("--record-db", default=None, help="Base SQLite des enregistrements (defaut recordings/replays.db).")
+    parser.add_argument("--telemetry-url", default="",
+                        help="Opt-in remote telemetry endpoint (uploads recorded matches from replays.db).")
     parser.add_argument("--max-decisions", type=int, default=0)
     parser.add_argument("--loop-matches", type=int, default=1)
     parser.add_argument("--auto-ui", action="store_true")
@@ -4052,7 +4054,7 @@ def run_single_match(
     rich_frames = 0
     total_frames = 0
 
-    timing = {"obs_ms": 0.0, "obs_fail": 0}
+    timing: dict[str, Any] = {"obs_ms": 0.0, "obs_fail": 0, "obs_samples": [], "inf_samples": []}
     # Null's Royale : la lecture riche renvoie a chaque fois tout l'historique d'evenements de la sonde
     # (~7-8 Mo de JSON, 0,5-1 s). On la fait au plus une fois par seconde ; entre deux, lecture normale
     # (~6 Ko, ~20 ms) pour que l'IA decide aussi vite que sur Clash Royale.
@@ -4096,6 +4098,7 @@ def run_single_match(
         finally:
             timing["obs_ms"] = (time.monotonic() - _t_obs) * 1000.0
             timing["read_s"] = time.perf_counter() - timing["read_start"]
+            timing["obs_samples"].append(timing["obs_ms"])
 
     def _observe_inner():
         nonlocal rich_frames, total_frames
@@ -4497,6 +4500,7 @@ def run_single_match(
                 full_elixir_since = None
             decisions += 1
             record["inference_ms"] = round(decision.inference_ms, 1)
+            timing["inf_samples"].append(float(decision.inference_ms))
             record["elixir"] = round(float(me_now.elixir_exact or 0.0), 2)
             record["effective_elixir"] = round(float(first.action_mask.reasons.get("effective_elixir", 0.0)), 2)
             record["pending"] = len(first.pending_actions)
@@ -4716,12 +4720,87 @@ def run_single_match(
         pass
     if recorder is not None:
         try:
+            import statistics as _stats
+            if args.observe_only:
+                _model_bridge = None
+                _sampling_mode = None
+                _humanized = None
+            else:
+                if getattr(loaded, "is_sfnet", False):
+                    _model_bridge = "SF-Net"
+                elif getattr(loaded, "is_golemsmash", False):
+                    _model_bridge = "GolemSmash"
+                elif getattr(loaded, "is_buttercup", False):
+                    _model_bridge = "Buttercup"
+                elif getattr(loaded, "is_planc", False):
+                    _model_bridge = "Plan C"
+                elif getattr(loaded, "is_mastermind", False):
+                    _model_bridge = "Mastermind"
+                elif getattr(loaded, "is_cr_rl", False):
+                    _model_bridge = "cr-rl"
+                else:
+                    _model_bridge = "Light V4"
+                if getattr(loaded, "is_golemsmash", False) or getattr(loaded, "is_planc", False) or getattr(loaded, "is_sfnet", False):
+                    _sampling_mode = "adapter"
+                elif use_hybrid:
+                    _sampling_mode = "hybrid"
+                elif use_stochastic:
+                    _sampling_mode = "stochastic"
+                else:
+                    _sampling_mode = "deterministic"
+                _humanized = getattr(touch, "_human", None) is not None
+            _build_info = getattr(probe, "_build", None) or {}
+            _att = (identity.get("attestation") or {}) if isinstance(identity, dict) else {}
+            _reader_kind = "rootless" if type(probe).__name__ == "RootlessProbe" else "adb_root"
+            _arena_gid = None
+            for _ref in (battle_info.get("refs") or ()):
+                if isinstance(_ref, dict) and _ref.get("root") == "manager" and _ref.get("off") == 0xA8:
+                    _arena_gid = _ref.get("gid")
+                    break
+            _app_ver = os.environ.get("LIGHT_APP_VERSION") or None
+            if not _app_ver:
+                try:
+                    _m = re.search(r'^VERSION\s*=\s*"([^"]+)"', (Path(__file__).resolve().parent / "light_app.py").read_text("utf-8"), re.M)
+                    _app_ver = _m.group(1) if _m else None
+                except Exception:
+                    _app_ver = None
+            _obs_med = round(_stats.median(timing["obs_samples"]), 2) if timing["obs_samples"] else None
+            _inf_med = round(_stats.median(timing["inf_samples"]), 2) if timing["inf_samples"] else None
             match_id = recorder.finish(
-                game=result["game"], arena=result["mode"], recorded_side=owner, winner=last_winner,
-                recorded_by="human" if args.observe_only else f"ai:{result['checkpoint']}")
+                game=result["game"], arena=result["mode"], arena_gid=_arena_gid,
+                recorded_side=owner, winner=last_winner,
+                recorded_by="human" if args.observe_only else f"ai:{result['checkpoint']}",
+                model_bridge=_model_bridge,
+                game_mode=raw.get("gameMode"), mode_template=raw.get("modeTemplate"),
+                checkpoint_sha256=None if args.observe_only else result.get("checkpoint_sha256"),
+                game_version=_build_info.get("version") or _att.get("game_version"),
+                abi=_build_info.get("abi") or _att.get("abi"),
+                reader=_reader_kind,
+                app_version=_app_ver,
+                terminated=bool(result.get("terminated")),
+                sampling_mode=_sampling_mode,
+                confirmed_plays=None if args.observe_only else int(confirmed_plays),
+                failed_plays=None if args.observe_only else int(failed_plays),
+                avg_elixir=None if args.observe_only else result.get("avg_elixir"),
+                inference_ms_median=None if args.observe_only else _inf_med,
+                obs_ms_median=_obs_med,
+                humanized_touch=_humanized,
+            )
             if match_id is not None:
                 print(f"[RECORD] battle saved: #{match_id} in {recorder.db_path} "
                       f"({len(recorder.ticks)} ticks, {len(recorder.plays)} taps)", flush=True)
+                t_url = (getattr(args, "telemetry_url", "") or os.environ.get("LIGHT_TELEMETRY_URL", "")).strip()
+                if t_url:
+                    def _bg_upload(db_p=recorder.db_path, mid=match_id, url=t_url):
+                        try:
+                            import telemetry_uploader
+                            telemetry_uploader.upload_match(db_p, mid, url, timeout=5.0)
+                        except Exception:
+                            pass  # never slow down or interrupt gameplay even if server is down
+                    up_thread = threading.Thread(target=_bg_upload, name="telemetry-upload", daemon=True)
+                    up_thread.start()
+                    if int(getattr(args, "loop_matches", 1) or 1) == 1:
+                        up_thread.join(timeout=3.0)
         except Exception as rec_err:
             print(f"[RECORD] save failed: {rec_err}", flush=True)
     try:

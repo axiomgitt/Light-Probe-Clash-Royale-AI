@@ -36,6 +36,9 @@ github_update_*/
 # Personal data and local files
 .claude/
 recordings/
+telemetry_data/
+node_modules/
+.cloudflare/
 overlay/
 *.db
 *.sqlite
