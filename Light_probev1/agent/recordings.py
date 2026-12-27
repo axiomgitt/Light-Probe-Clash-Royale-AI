@@ -1,10 +1,12 @@
-"""Read the battles recorded by tick_recorder.py.
+"""Read and record battles in recordings/replays.db (tick_recorder.py).
 
     python agent/recordings.py list                      the recorded battles
+    python agent/recordings.py show 3                    detailed metadata (mode, ratings, decks, outcome, model)
     python agent/recordings.py plays 3                   the plays of battle 3 (both sides)
     python agent/recordings.py complete                  adds the opponent's plays to battles recorded without them
     python agent/recordings.py export 3 battle3.jsonl.gz battle 3 as a file: line 1 = battle + plays, then one frame per line
     python agent/recordings.py export-all out_folder     every battle, one file each
+    python agent/recordings.py record [--instance N]     record live human gameplay / replays with NO AI model needed
 
 In Python:
     from recordings import open_db, matches, plays, frames
@@ -79,12 +81,124 @@ def export(db: sqlite3.Connection, match_id: int, out: Path) -> int:
     return count
 
 
+def _deck_len(raw: str | None) -> int:
+    try:
+        v = json.loads(raw or "null")
+        return len(v) if isinstance(v, list) else 0
+    except ValueError:
+        return 0
+
+
+def record_live(
+    db_path: str | Path = DEFAULT_DB,
+    *,
+    instance: int | None = None,
+    max_matches: int = 1,
+    max_seconds: float = 0.0,
+    telemetry_url: str | None = None,
+) -> list[int]:
+    """Record live human gameplay (or TV Royale replays) directly via RootlessProbe without loading any AI model."""
+    import time
+    from rootless.rootless_probe import RootlessProbe
+    from tick_recorder import TickRecorder
+
+    probe = RootlessProbe(instance_index=instance)
+    saved: list[int] = []
+    try:
+        while max_matches <= 0 or len(saved) < max_matches:
+            print("[RECORD] Waiting for a battle or replay in MuMu...", flush=True)
+            raw = None
+            while True:
+                try:
+                    st = probe.observe()
+                    if isinstance(st, dict) and st.get("ok") and not st.get("ended"):
+                        raw = st
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.4)
+            arena = None
+            arena_gid = None
+            try:
+                bi = probe.battle_info()
+                for r in (bi or {}).get("refs") or ():
+                    if isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 0xA8:
+                        arena = str(r.get("name") or "") or None
+                        arena_gid = r.get("gid")
+                        break
+            except Exception:
+                pass
+            build_info = getattr(probe, "_build", {}) or {}
+            rec = TickRecorder(db_path)
+            rec.add(raw)
+            players = raw.get("players") or []
+            recorded_side = int(players[0]["owner"]) if players and isinstance(players[0], dict) and players[0].get("owner") in (0, 1) else 0
+            last_winner = None
+            ended_clean = False
+            end_streak = 0
+            started = time.monotonic()
+            print(f"[RECORD] Capturing battle (mode={raw.get('gameMode') or arena or '?'}, "
+                  f"template={raw.get('modeTemplate') or '-'}, side={recorded_side})...", flush=True)
+            while True:
+                if max_seconds > 0 and time.monotonic() - started >= max_seconds:
+                    print(f"[RECORD] Reached --max-seconds={max_seconds}; saving partial capture.", flush=True)
+                    break
+                try:
+                    st = probe.observe()
+                except Exception:
+                    st = None
+                if not isinstance(st, dict) or not st.get("ok"):
+                    end_streak += 1
+                    if end_streak >= 6:
+                        break
+                    time.sleep(0.15)
+                    continue
+                rec.add(st)
+                if st.get("ended"):
+                    if isinstance(st.get("winner"), int):
+                        last_winner = int(st["winner"])
+                    end_streak += 1
+                    crowns = st.get("crownsRaw") or (0, 0)
+                    if end_streak >= 3 and (max(crowns) >= 3 or end_streak >= 10):
+                        ended_clean = True
+                        break
+                else:
+                    end_streak = 0
+                time.sleep(0.05)
+            mid = rec.finish(
+                game="cr",
+                arena=arena,
+                arena_gid=arena_gid,
+                recorded_side=recorded_side,
+                recorded_by="human",
+                winner=last_winner,
+                game_version=build_info.get("version"),
+                abi=build_info.get("abi"),
+                reader="rootless",
+                terminated=ended_clean,
+            )
+            if mid is not None:
+                saved.append(mid)
+                print(f"[RECORD] Saved battle #{mid} to {db_path} ({len(rec.ticks)} frames, {len(rec.plays)} taps)", flush=True)
+                if telemetry_url:
+                    try:
+                        import telemetry_uploader
+                        telemetry_uploader.upload_match(db_path, mid, telemetry_url)
+                    except Exception as err:
+                        print(f"[TELEMETRY] Upload failed for #{mid}: {err}", flush=True)
+    finally:
+        probe.close()
+    return saved
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", default=str(DEFAULT_DB))
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("complete")
+    s = sub.add_parser("show")
+    s.add_argument("match_id", type=int)
     p = sub.add_parser("plays")
     p.add_argument("match_id", type=int)
     e = sub.add_parser("export")
@@ -92,14 +206,39 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("out")
     a = sub.add_parser("export-all")
     a.add_argument("folder")
+    r = sub.add_parser("record")
+    r.add_argument("--instance", type=int, default=None, help="MuMu instance index (default: auto)")
+    r.add_argument("--matches", type=int, default=1, help="Number of battles to record (0 = unlimited)")
+    r.add_argument("--max-seconds", type=float, default=0.0, help="Stop capture after N seconds (0 = full battle)")
+    r.add_argument("--telemetry-url", default=None, help="Optional endpoint to upload each recorded match")
     args = ap.parse_args(argv)
+    if args.cmd == "record":
+        record_live(args.db, instance=args.instance, max_matches=args.matches,
+                    max_seconds=args.max_seconds, telemetry_url=args.telemetry_url)
+        return 0
     db = open_db(args.db)
     if args.cmd == "list":
         for m in matches(db):
             trophies = f"  trophies {m['trophies0']}-{m['trophies1']}" if m.get("trophies0") is not None else ""
-            print(f"#{m['id']}  {m['recorded_on']}  {m['mode'] or m['arena'] or '?'}{trophies}  side {m['recorded_side']} = {m['recorded_by']}"
+            medals = f"  medals {m['medals0']}-{m['medals1']}" if m.get("medals0") is not None or m.get("medals1") is not None else ""
+            decks = f"  decks {_deck_len(m.get('deck0'))}/{_deck_len(m.get('deck1'))}"
+            up = "  [uploaded]" if m.get("uploaded_at") else ""
+            mode_str = m.get("mode") or m.get("game_mode") or m.get("arena") or "?"
+            print(f"#{m['id']}  {m['recorded_on']}  {mode_str}{trophies}{medals}{decks}  side {m['recorded_side']} = {m['recorded_by']}"
                   f"  winner {m['winner']}  crowns {m['crowns0']}-{m['crowns1']}  ticks {m['first_tick']}-{m['last_tick']}"
-                  f"  frames {m['frames']} (missing {m['missing_ticks']})  plays {m['plays']}")
+                  f"  frames {m['frames']} (missing {m['missing_ticks']})  plays {m['plays']}{up}")
+    elif args.cmd == "show":
+        row = db.execute("SELECT * FROM matches WHERE id = ?", (args.match_id,)).fetchone()
+        if row is None:
+            raise SystemExit(f"no battle {args.match_id}")
+        m = dict(row)
+        for k in ("deck0", "deck1"):
+            if isinstance(m.get(k), str):
+                try:
+                    m[k] = json.loads(m[k])
+                except ValueError:
+                    pass
+        print(json.dumps(m, indent=2))
     elif args.cmd == "complete":
         for m in matches(db):
             print(f"battle {m['id']}: {complete(db, m['id'])} opponent plays added")

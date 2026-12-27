@@ -450,29 +450,91 @@ class RichView:
                         "remainingCharges": _i32(c, 0x80), "objectIds": [r[2] for r in refs if r and r[0] == owner]})
         return out
 
-    def _trophies(self, manager: int, keys: list) -> list[int | None]:
-        """Trophees des deux joueurs au debut du combat ; None si la fiche n'est pas surement la sienne."""
-        out: list[int | None] = [None, None]
+    def _player_ratings(self, manager: int, keys: list) -> tuple[list[int | None], list[int | None]]:
+        """Trophies (+0x88) and UC medals (+0x1D0) for both players from manager+0xD8/0xE0."""
+        trophies: list[int | None] = [None, None]
+        medals: list[int | None] = [None, None]
         ptrs = self._read(manager + 0xD8, 16)
         for ptr in struct.unpack("<2Q", ptrs) if ptrs else ():
-            info = self._read(ptr, 0x98) if not ptr & 7 else None
+            if ptr & 7:
+                continue
+            info = self._read(ptr, 0x1D8)
+            if info is None:
+                info = self._read(ptr, 0x98)
             if info is not None and info[0x18:0x20] in keys:
-                value = _i32(info, 0x88)
-                out[keys.index(info[0x18:0x20])] = value if 0 <= value <= 100000 else None
+                seat = keys.index(info[0x18:0x20])
+                tval = _i32(info, 0x88)
+                trophies[seat] = tval if 0 <= tval <= 100000 else None
+                if len(info) >= 0x1D4:
+                    mval = _i32(info, 0x1D0)
+                    medals[seat] = mval if 0 < mval <= 100000 else None
+        return trophies, medals
+
+    def _trophies(self, manager: int, keys: list) -> list[int | None]:
+        """Trophees des deux joueurs au debut du combat ; None si la fiche n'est pas surement la sienne."""
+        return self._player_ratings(manager, keys)[0]
+
+    def _logic_data_ref(self, ptr: int) -> tuple[str | None, int | None]:
+        """Read (name, gid) of a LogicData object whose vtable is inside libg."""
+        data = self._read(ptr, 0x48) if ptr and not (ptr & 7) else None
+        if data is None or not self.proc.is_game_ptr(_u64(data, 0)):
+            return None, None
+        return self._name(ptr + 0x28), _u32(data, 0x44)
+
+    def game_mode_info(self, manager: int) -> dict[str, Any]:
+        """Exact game mode (world+0x1B0->+0x18, LogicGameModeData) and template (world+0x1B0->+0x38)."""
+        key = ("game_mode", manager)
+        if key in self._static:
+            return self._static[key]
+        out: dict[str, Any] = {"game_mode": None, "game_mode_gid": None,
+                               "mode_template": None, "mode_template_gid": None}
+        head = self._read(manager + 0xA8, 8)
+        world_addr = _u64(head, 0) if head else 0
+        holder_raw = self._read(world_addr + 0x1B0, 8) if world_addr and not (world_addr & 7) else None
+        holder_addr = _u64(holder_raw, 0) if holder_raw else 0
+        holder = self._read(holder_addr, 0x48) if holder_addr and not (holder_addr & 7) else None
+        if holder is not None:
+            gm_name, gm_gid = self._logic_data_ref(_u64(holder, 0x18))
+            tpl_name, tpl_gid = self._logic_data_ref(_u64(holder, 0x38))
+            out = {"game_mode": gm_name, "game_mode_gid": gm_gid,
+                   "mode_template": tpl_name, "mode_template_gid": tpl_gid}
+        if out["game_mode"] is not None or out["mode_template"] is not None:
+            self._static[key] = out
         return out
 
-    def arena(self, manager: int) -> list[dict]:
-        """Arene du combat, au format de la commande `battle-info` de cr_reader : elle donne aussi le mode de jeu."""
+    def arena_info(self, manager: int) -> dict[str, Any]:
+        """Arena reference from world pointers (matches arenas.csv gid 54xxxxxx or Arena*/TrainingCamp name)."""
+        key = ("arena", manager)
+        if key in self._static:
+            return self._static[key]
+        out: dict[str, Any] = {"arena": None, "arena_gid": None, "sub": None}
         head = self._read(manager + 0xA8, 8)
         world = self._read(_u64(head, 0), 0x200) if head else None
         for sub, ptr in enumerate(struct.unpack("<64Q", world) if world else ()):
             data = self._read(ptr, 0x48) if not ptr & 7 else None
             if data is None or not self.proc.is_game_ptr(_u64(data, 0)):
                 continue
+            gid = _u32(data, 0x44)
             name = self._name(ptr + 0x28)
-            if name and (name.startswith("Arena_") or name == "TrainingCamp"):
-                return [{"root": "manager", "off": 0xA8, "sub": sub * 8, "name": name, "gid": _u32(data, 0x44)}]
-        return []
+            is_arena = (gid // 1_000_000 == 54) or (bool(name) and (name.startswith("Arena") or name == "TrainingCamp"))
+            if is_arena and (name or gid):
+                out = {"arena": name or f"gid:{gid}", "arena_gid": gid, "sub": sub * 8}
+                self._static[key] = out
+                break
+        return out
+
+    def arena(self, manager: int) -> list[dict]:
+        """Arene et mode de jeu du combat, au format de la commande `battle-info` de cr_reader."""
+        refs: list[dict] = []
+        ar = self.arena_info(manager)
+        if ar.get("arena"):
+            refs.append({"root": "manager", "off": 0xA8, "sub": ar["sub"], "name": ar["arena"], "gid": ar["arena_gid"]})
+        gm = self.game_mode_info(manager)
+        if gm.get("game_mode"):
+            refs.append({"root": "world", "off": 0x1B0, "sub": 0x18, "name": gm["game_mode"], "gid": gm["game_mode_gid"]})
+        if gm.get("mode_template"):
+            refs.append({"root": "world", "off": 0x1B0, "sub": 0x38, "name": gm["mode_template"], "gid": gm["mode_template_gid"]})
+        return refs
 
     def extras(self, raw_state: dict, ordinary: dict) -> None:
         """Ce que le lecteur root met dans la vue ordinaire et que la lecture de base n'a pas."""
@@ -498,9 +560,23 @@ class RichView:
             if world.get(field):
                 timers += self._timers(int(world[field], 16), owner)
         ordinary["abilityTimers"] = timers
-        trophies = self._trophies(manager, keys) if None not in keys else [None, None]
+        trophies, medals = self._player_ratings(manager, keys) if None not in keys else ([None, None], [None, None])
         for p in ordinary["players"]:
-            p["trophies"] = trophies[int(p["owner"])]
+            seat = int(p["owner"])
+            p["trophies"] = trophies[seat]
+            if medals[seat] is not None:
+                p["medals"] = medals[seat]
+        ar = self.arena_info(manager)
+        if ar.get("arena"):
+            ordinary["arena"] = ar["arena"]
+            ordinary["arenaGid"] = ar["arena_gid"]
+        gm = self.game_mode_info(manager)
+        if gm.get("game_mode"):
+            ordinary["gameMode"] = gm["game_mode"]
+            ordinary["gameModeGid"] = gm["game_mode_gid"]
+        if gm.get("mode_template"):
+            ordinary["modeTemplate"] = gm["mode_template"]
+            ordinary["modeTemplateGid"] = gm["mode_template_gid"]
 
     # ------------------------------------------------------------------ assemblage
     def build(self, raw_state: dict, ordinary: dict) -> dict:

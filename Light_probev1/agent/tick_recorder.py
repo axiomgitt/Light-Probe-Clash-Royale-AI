@@ -45,17 +45,39 @@ CREATE TABLE IF NOT EXISTS matches (
     format TEXT NOT NULL,
     recorded_on TEXT NOT NULL,          -- date only
     game TEXT,                          -- cr / nulls
-    arena TEXT,                         -- e.g. Arena_L3
-    mode TEXT,                          -- Trophy Road, Classic Challenge, ... (from the arena)
+    arena TEXT,                         -- raw arena name (e.g. Arena_L17, Arena1)
+    arena_gid INTEGER,                  -- raw arenas.csv gid (54xxxxxx)
+    mode TEXT,                          -- display label (raw game_mode/arena fallback if unknown)
+    game_mode TEXT,                     -- raw LogicGameModeData name (e.g. Ranked1v1_NewArena, Ladder)
+    game_mode_gid INTEGER,              -- raw LogicGameModeData gid (72xxxxxx)
+    mode_template TEXT,                 -- raw mode template (e.g. Template_48_Ranked10)
+    mode_template_gid INTEGER,          -- raw mode template gid
     recorded_side INTEGER,              -- the side of this device's account (0 or 1)
     recorded_by TEXT,                   -- who played recorded_side: 'human' (observe-only) or 'ai:<model file>'
-    deck0 TEXT, deck1 TEXT,             -- JSON: the 8 cards of each side as the reader gives them
+    model_bridge TEXT,                  -- model adapter/architecture (e.g. Light V4, Mastermind, Plan C, ...)
+    checkpoint_sha256 TEXT,             -- SHA-256 of AI checkpoint (NULL for human)
+    game_version TEXT,                  -- Clash Royale build version (e.g. 172612006)
+    abi TEXT,                           -- game ABI (e.g. x86_64, arm64-v8a)
+    reader TEXT,                        -- reader backend ('rootless' or 'adb_root')
+    app_version TEXT,                   -- Light AI version (e.g. 1.5.1)
+    deck0 TEXT, deck1 TEXT,             -- JSON: raw deck entries from reader (or observed plays if hidden)
+    deck0_complete INTEGER, deck1_complete INTEGER, -- 1 when all 8 cards are known, 0 if partial observed
     winner INTEGER, crowns0 INTEGER, crowns1 INTEGER,
-    trophies0 INTEGER, trophies1 INTEGER,   -- each side's trophies at the start (when the reader gives them)
+    terminated INTEGER,                 -- 1 = full normal finish, 0 = partial/aborted
+    trophies0 INTEGER, trophies1 INTEGER,   -- each side's trophies at the start (raw memory read)
+    medals0 INTEGER, medals1 INTEGER,       -- each side's UC medals at the start (raw memory read)
+    sampling_mode TEXT,                 -- AI sampling mode ('hybrid', 'stochastic', 'deterministic', 'adapter')
+    confirmed_plays INTEGER,            -- AI tap plays confirmed on board
+    failed_plays INTEGER,               -- AI tap plays expired/unconfirmed
+    avg_elixir REAL,                    -- average elixir held across decisions
+    inference_ms_median REAL,           -- median model inference latency (ms)
+    obs_ms_median REAL,                 -- median probe observation latency (ms)
+    humanized_touch INTEGER,            -- 1 = humanized touch active, 0 = plain taps
     first_tick INTEGER, last_tick INTEGER,
     frames INTEGER,                     -- frames stored (one per tick read)
     missing_ticks INTEGER,              -- ticks between first and last that were not read
-    plays INTEGER
+    plays INTEGER,
+    uploaded_at TEXT                    -- UTC ISO timestamp when uploaded via opt-in telemetry (NULL = pending)
 );
 CREATE TABLE IF NOT EXISTS plays (
     match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
@@ -79,7 +101,35 @@ CREATE TABLE IF NOT EXISTS frames (
 
 
 # columns added after the first version: an older database gets them on open
-ADDED_COLUMNS = {"mode": "TEXT", "trophies0": "INTEGER", "trophies1": "INTEGER"}
+ADDED_COLUMNS = {
+    "arena_gid": "INTEGER",
+    "mode": "TEXT",
+    "game_mode": "TEXT",
+    "game_mode_gid": "INTEGER",
+    "mode_template": "TEXT",
+    "mode_template_gid": "INTEGER",
+    "model_bridge": "TEXT",
+    "checkpoint_sha256": "TEXT",
+    "game_version": "TEXT",
+    "abi": "TEXT",
+    "reader": "TEXT",
+    "app_version": "TEXT",
+    "deck0_complete": "INTEGER",
+    "deck1_complete": "INTEGER",
+    "terminated": "INTEGER",
+    "trophies0": "INTEGER",
+    "trophies1": "INTEGER",
+    "medals0": "INTEGER",
+    "medals1": "INTEGER",
+    "sampling_mode": "TEXT",
+    "confirmed_plays": "INTEGER",
+    "failed_plays": "INTEGER",
+    "avg_elixir": "REAL",
+    "inference_ms_median": "REAL",
+    "obs_ms_median": "REAL",
+    "humanized_touch": "INTEGER",
+    "uploaded_at": "TEXT",
+}
 
 
 def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
@@ -98,15 +148,49 @@ def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     return db
 
 
-def mode_of(arena: str | None) -> str | None:
-    """Arena_L<n> = Trophy Road, Arena_Legendary = Classic Challenge (seen on labelled games); else unknown."""
+def mode_of(
+    arena: str | None,
+    game_mode: str | None = None,
+    mode_template: str | None = None,
+    *,
+    has_medals: bool = False,
+) -> str | None:
+    """Classify the battle mode from authoritative LogicGameModeData / template first, then arena fallback."""
+    gm = (game_mode or "").strip()
+    tpl = (mode_template or "").strip()
+    gm_low = gm.lower()
+    tpl_low = tpl.lower()
+    if gm:
+        if "ranked1v1" in gm_low or "pathoflegends" in gm_low:
+            if "ranked10" in tpl_low or has_medals:
+                return "Ultimate Champion"
+            return "Path of Legends"
+        if "pve" in gm_low or "training" in gm_low:
+            return "Training Camp"
+        if "friendly" in gm_low:
+            return "Friendly Battle"
+        if "duel" in gm_low:
+            return "Duel"
+        if "teamvsteam" in gm_low or "2v2" in gm_low:
+            return "2v2"
+        if "challenge" in gm_low:
+            if "grand" in gm_low or "grand" in tpl_low:
+                return "Grand Challenge"
+            if "classic" in gm_low or "classic" in tpl_low:
+                return "Classic Challenge"
+            return "Challenge"
+        if "ladder" in gm_low:
+            return "Trophy Road"
+        return gm
     if not arena:
         return None
-    if re.fullmatch(r"Arena_L\d+", arena):
+    if arena == "TrainingCamp":
+        return "Training Camp"
+    if re.fullmatch(r"Arena_?L?\d+", arena):
         return "Trophy Road"
     if arena == "Arena_Legendary":
         return "Classic Challenge"
-    return None
+    return arena
 
 
 def trophies_of(frame: dict | None, side: int) -> int | None:
@@ -114,6 +198,15 @@ def trophies_of(frame: dict | None, side: int) -> int | None:
     for p in (frame or {}).get("players") or ():
         if isinstance(p, dict) and _int(p.get("owner")) == side:
             return _int(p.get("trophies"))
+    return None
+
+
+def medals_of(frame: dict | None, side: int) -> int | None:
+    """A side's Ultimate Champion medals, from the player's "medals" field."""
+    for p in (frame or {}).get("players") or ():
+        if isinstance(p, dict) and _int(p.get("owner")) == side:
+            val = _int(p.get("medals"))
+            return val if val is not None and val > 0 else None
     return None
 
 
@@ -233,6 +326,13 @@ class TickRecorder:
         self.plays: dict[tuple, dict] = {}
         self.board = BoardPlays()
         self.decks: dict[int, list] = {}
+        self.arena: str | None = None
+        self.arena_gid: int | None = None
+        self.game_mode: str | None = None
+        self.game_mode_gid: int | None = None
+        self.mode_template: str | None = None
+        self.mode_template_gid: int | None = None
+        self.ended_seen: bool = False
         self.last_frame: dict | None = None
         self.first_frame: dict | None = None
         self._queue: "queue.Queue[bytes | None]" = queue.Queue()
@@ -264,6 +364,20 @@ class TickRecorder:
             self.first_frame = frame
         self.ticks.add(tick)
         self.last_frame = frame
+        if frame.get("ended"):
+            self.ended_seen = True
+        if self.arena is None and isinstance(frame.get("arena"), str) and frame["arena"]:
+            self.arena = frame["arena"]
+        if self.arena_gid is None:
+            self.arena_gid = _int(frame.get("arenaGid"))
+        if self.game_mode is None and isinstance(frame.get("gameMode"), str) and frame["gameMode"]:
+            self.game_mode = frame["gameMode"]
+        if self.game_mode_gid is None:
+            self.game_mode_gid = _int(frame.get("gameModeGid"))
+        if self.mode_template is None and isinstance(frame.get("modeTemplate"), str) and frame["modeTemplate"]:
+            self.mode_template = frame["modeTemplate"]
+        if self.mode_template_gid is None:
+            self.mode_template_gid = _int(frame.get("modeTemplateGid"))
         for p in frame.get("players") or ():
             seat = _int(p.get("owner")) if isinstance(p, dict) else None
             deck = p.get("deck") if seat is not None else None
@@ -279,8 +393,34 @@ class TickRecorder:
         self.board.add(frame)
         self._queue.put(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
 
-    def finish(self, *, game: str | None, arena: str | None, recorded_side: int | None, recorded_by: str,
-               winner: int | None) -> int | None:
+    def finish(
+        self,
+        *,
+        game: str | None,
+        arena: str | None,
+        recorded_side: int | None,
+        recorded_by: str,
+        winner: int | None,
+        game_mode: str | None = None,
+        mode_template: str | None = None,
+        checkpoint_sha256: str | None = None,
+        model_bridge: str | None = None,
+        game_version: str | None = None,
+        abi: str | None = None,
+        reader: str | None = None,
+        app_version: str | None = None,
+        terminated: bool | int | None = None,
+        sampling_mode: str | None = None,
+        confirmed_plays: int | None = None,
+        failed_plays: int | None = None,
+        avg_elixir: float | None = None,
+        inference_ms_median: float | None = None,
+        obs_ms_median: float | None = None,
+        humanized_touch: bool | int | None = None,
+        arena_gid: int | None = None,
+        game_mode_gid: int | None = None,
+        mode_template_gid: int | None = None,
+    ) -> int | None:
         """Writes the battle to the database; returns its match id (None if nothing was recorded)."""
         if self.closed:
             return None
@@ -302,18 +442,74 @@ class TickRecorder:
                          _int(c.get("deckSlot")), _int(c.get("cardParameter")), _int(c.get("x")), _int(c.get("y")),
                          _int(c.get("playNumber")), _int(c.get("sourceObjectId")), "tap"))
         rows = sorted(with_board_plays(rows, self.board, recorded_side), key=lambda r: (r[2] or 0, r[0] or 0))
+
+        # Reconstruct observed deck from plays for any side whose 8-card deck was not sent by the reader (e.g. opponent on CR).
+        final_decks: dict[int, list | None] = {}
+        deck_complete: dict[int, int] = {}
+        for seat in (0, 1):
+            full = self.decks.get(seat)
+            if isinstance(full, list) and len(full) == 8:
+                final_decks[seat] = full
+                deck_complete[seat] = 1
+            else:
+                seen_ids: list[int] = []
+                observed: list[dict[str, Any]] = []
+                for r in rows:
+                    if r[0] == seat and r[1] == "play" and r[4] is not None and r[4] not in seen_ids:
+                        seen_ids.append(r[4])
+                        observed.append({"cardId": r[4], "name": r[5], "observed": True})
+                final_decks[seat] = observed if observed else None
+                deck_complete[seat] = 1 if len(observed) == 8 else 0
+
+        ar = arena or self.arena
+        ar_gid = arena_gid if arena_gid is not None else self.arena_gid
+        gm = game_mode or self.game_mode
+        gm_gid = game_mode_gid if game_mode_gid is not None else self.game_mode_gid
+        tpl = mode_template or self.mode_template
+        tpl_gid = mode_template_gid if mode_template_gid is not None else self.mode_template_gid
+        m0 = medals_of(self.first_frame, 0) or medals_of(self.last_frame, 0)
+        m1 = medals_of(self.first_frame, 1) or medals_of(self.last_frame, 1)
+        t0 = trophies_of(self.first_frame, 0)
+        t1 = trophies_of(self.first_frame, 1)
+        if t0 is None:
+            t0 = trophies_of(self.last_frame, 0)
+        if t1 is None:
+            t1 = trophies_of(self.last_frame, 1)
+        term_val = (1 if terminated else 0) if terminated is not None else (1 if self.ended_seen else 0)
+        hum_val = (1 if humanized_touch else 0) if humanized_touch is not None else None
+
         db = connect(self.db_path)
         try:
             with db:
-                cur = db.execute(
-                    "INSERT INTO matches (format, recorded_on, game, arena, mode, recorded_side, recorded_by, deck0, deck1,"
-                    " winner, crowns0, crowns1, trophies0, trophies1, first_tick, last_tick, frames, missing_ticks, plays)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (FORMAT, time.strftime("%Y-%m-%d"), game, arena, mode_of(arena), recorded_side, recorded_by,
-                     json.dumps(self.decks.get(0)), json.dumps(self.decks.get(1)), winner,
-                     _int(crowns[0]) if len(crowns) > 0 else None, _int(crowns[1]) if len(crowns) > 1 else None,
-                     trophies_of(self.first_frame, 0), trophies_of(self.first_frame, 1),
-                     first, last, len(self.ticks), (last - first + 1) - len(self.ticks), len(rows)))
+                cols = (
+                    "format, recorded_on, game, arena, arena_gid, mode, game_mode, game_mode_gid,"
+                    " mode_template, mode_template_gid, recorded_side, recorded_by, model_bridge,"
+                    " checkpoint_sha256, game_version, abi, reader, app_version,"
+                    " deck0, deck1, deck0_complete, deck1_complete,"
+                    " winner, crowns0, crowns1, terminated,"
+                    " trophies0, trophies1, medals0, medals1,"
+                    " sampling_mode, confirmed_plays, failed_plays, avg_elixir,"
+                    " inference_ms_median, obs_ms_median, humanized_touch,"
+                    " first_tick, last_tick, frames, missing_ticks, plays"
+                )
+                vals = (
+                    FORMAT, time.strftime("%Y-%m-%d"), game, ar, ar_gid,
+                    mode_of(ar, gm, tpl, has_medals=(m0 is not None or m1 is not None)),
+                    gm, gm_gid, tpl, tpl_gid, recorded_side, recorded_by, model_bridge,
+                    checkpoint_sha256, str(game_version) if game_version is not None else None,
+                    str(abi) if abi is not None else None, reader, app_version,
+                    json.dumps(final_decks.get(0)), json.dumps(final_decks.get(1)),
+                    deck_complete[0], deck_complete[1],
+                    winner,
+                    _int(crowns[0]) if len(crowns) > 0 else None,
+                    _int(crowns[1]) if len(crowns) > 1 else None,
+                    term_val,
+                    t0, t1, m0, m1,
+                    sampling_mode, confirmed_plays, failed_plays, avg_elixir,
+                    inference_ms_median, obs_ms_median, hum_val,
+                    first, last, len(self.ticks), (last - first + 1) - len(self.ticks), len(rows),
+                )
+                cur = db.execute(f"INSERT INTO matches ({cols}) VALUES ({','.join('?' * len(vals))})", vals)
                 match_id = int(cur.lastrowid)
                 db.executemany(f"INSERT INTO plays ({PLAY_COLUMNS}) VALUES ({','.join('?' * 15)})",
                                [(match_id, *r) for r in rows])

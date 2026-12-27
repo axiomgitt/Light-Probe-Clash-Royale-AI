@@ -1,0 +1,13 @@
+name = "light-replay-telemetry"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Create the free D1 database with:
+#   npx wrangler d1 create light-replay-telemetry
+# Then paste the returned database_id below and run:
+#   npx wrangler d1 execute light-replay-telemetry --remote --file=schema.sql
+#   npx wrangler deploy
+[[d1_databases]]
+binding = "DB"
+database_name = "light-replay-telemetry"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
