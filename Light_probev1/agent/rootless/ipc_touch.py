@@ -47,7 +47,7 @@ def discover_mumu_dir() -> Path | None:
     for cand in DEFAULT_MUMU_DIRS:
         if find_mumu_ipc_dll(cand):
             return Path(cand)
-    # Fallback : interroge les processus MuMu actifs
+    # Fallback : interroge les processus MuMu actifs (preferer nx_main a nx_device/<ver>/shell pour nemu_connect)
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
@@ -55,10 +55,20 @@ def discover_mumu_dir() -> Path | None:
             capture_output=True, text=True, timeout=4,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout or ""
+        fallback: Path | None = None
         for line in out.splitlines():
             p = Path(line.strip())
-            if p.is_file() and find_mumu_ipc_dll(p.parent):
-                return p.parent
+            if not p.is_file():
+                continue
+            # If the process is under .../nx_device/<ver>/shell/, prefer .../nx_main when present.
+            for anc in p.parents:
+                nx_main = anc / "nx_main"
+                if nx_main.is_dir() and find_mumu_ipc_dll(nx_main):
+                    return nx_main
+            if fallback is None and find_mumu_ipc_dll(p.parent):
+                fallback = p.parent
+        if fallback is not None:
+            return fallback
     except Exception:
         pass
     return None
