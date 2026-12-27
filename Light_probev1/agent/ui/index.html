@@ -5,7 +5,7 @@
 <title>Light AI</title>
 <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
-/* Light AI launcher. Slate base; Clash = gold, Null's = neon violet. Fits one window: only logs/tables scroll.
+/* Light AI launcher. Slate base; Clash = gold, Null's = neon violet. Logs and tables scroll on their own; a page taller than the window scrolls too, nothing is ever cut.
    Perf rules: no backdrop-filter, no infinite animations except the tiny LIVE pulse, updates patch nodes in place. */
 :root{color-scheme:dark;--bg:#0e1116;--side:#0a0c10;--rail:#07090c;--srf:#171b23;--srf2:#1e2430;--line:#252c39;--line2:#323b4c;--ink:#e8edf5;--sec:#c2cad8;--mut:#9aa4b6;--sub:#7d879a;--brand:#4f8cff;--ok:#3ee08f;--bad:#ff6b81;--warn:#ffcf6b;
   --acc:#ffb020;--acc2:#3d8bff;--acc-soft:rgba(255,176,32,.12);--btn1:#ffd24a;--btn2:#ff9a1a;--btnb:#b85d00;--btn-ink:#2a1500;--glow:rgba(255,176,32,.45)}
@@ -34,7 +34,7 @@ button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}
 .lock{margin-top:auto;font-size:9px;color:var(--sub);text-align:center;display:none;flex-direction:column;align-items:center;gap:3px}
 .running .lock{display:flex;color:var(--acc)}
 /* sidebar */
-.side{width:200px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;gap:3px}
+.side{width:200px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;gap:3px;overflow:hidden auto}.side>*{flex:none}
 .brand{display:flex;gap:10px;align-items:center;padding:0 4px 12px}
 .logo{width:36px;height:36px;border-radius:50%;overflow:hidden;border:2px solid var(--acc);flex:none;background:#152a5c;transition:border-color .3s}
 .logo img{width:100%;height:100%;object-fit:cover;display:block}
@@ -64,8 +64,8 @@ button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}
 .chip.go{border:0;background:linear-gradient(180deg,var(--btn1),var(--btn2));color:var(--btn-ink);font-weight:800;box-shadow:0 3px 0 var(--btnb)}
 .running .chip.go{background:linear-gradient(180deg,#ff6b81,#d6284a);color:#fff;box-shadow:0 3px 0 #7a1024}
 .view{flex:1;min-height:0;overflow:hidden;padding:14px 18px 16px;display:flex;flex-direction:column;gap:12px}
-.page{display:none;flex:1;min-height:0;flex-direction:column;gap:12px}.page.on{display:flex}
-.page>*{flex:none}.page>.fill{flex:1 1 0;min-height:80px;overflow:auto}
+.page{display:none;flex:1;min-height:0;flex-direction:column;gap:12px;overflow:hidden auto}.page.on{display:flex}
+.page>*{flex:none}.page>.fill{flex:1 0 0;min-height:200px;overflow:auto}#pg-play>.fill{flex:1 0 auto;min-height:0}
 /* hero */
 .hero{position:relative;height:clamp(186px,30vh,300px);border-radius:14px;overflow:hidden;border:1px solid var(--line);box-shadow:0 18px 50px -22px var(--glow);background:linear-gradient(120deg,#0a2a86,#7c0b24)}
 :root[data-world=nr] .hero{background:linear-gradient(120deg,#0e2470,#3a1070)}
@@ -147,7 +147,9 @@ select:focus,input:focus{border-color:var(--acc)}
 .log .hd button:hover{color:var(--ink)}
 .log ol{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:6px 14px;line-height:1.6;font-family:"JetBrains Mono",Consolas,monospace;font-size:11.5px;user-select:text}
 .log li{white-space:pre-wrap;word-break:break-word}
-.log .t{color:#566074;margin-right:8px}.log .ok{color:var(--acc)}.log .win{color:var(--ok)}.log .w{color:var(--warn)}.log .err{color:var(--bad)}.log .play{color:var(--ink)}.log .sys{color:var(--sub)}
+/* l-: a plain "play" would take the look of the big PLAY button */
+.log .t{color:#566074;margin-right:8px}.log .l-ok{color:var(--acc)}.log .l-win{color:var(--ok)}.log .l-w{color:var(--warn)}.log .l-err{color:var(--bad)}.log .l-play{color:var(--ink)}.log .l-sys{color:var(--sub)}
+.slot .sn span:first-child{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* pages */
 .ph{display:flex;justify-content:space-between;align-items:flex-end;gap:16px}
 .ph h1{margin:0;font-size:30px;line-height:1.05}.ph p{margin:2px 0 0;color:var(--mut)}
@@ -227,7 +229,7 @@ tr.on td{background:var(--srf2)}
 .toast.on{opacity:1;transform:translateX(-50%)}
 .dlg{position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;justify-content:center;z-index:20}
 .dlg[hidden]{display:none}
-.dlgb{width:min(420px,calc(100vw - 40px));background:var(--srf);border:1px solid var(--line2);border-radius:14px;padding:18px 20px 16px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.dlgb{width:min(420px,calc(100vw - 40px));background:var(--srf);border:1px solid var(--line2);border-radius:14px;padding:18px 20px 16px;box-shadow:0 18px 50px rgba(0,0,0,.5);max-height:calc(100vh - 40px);overflow:auto}
 .dlgb h3{font-size:16px;margin:0 0 8px}.dlgt{font-size:12.5px;color:var(--sec);line-height:1.5}.dlgt p{margin:0 0 6px}.dlgt b{color:var(--ink)}
 .dlga{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .btn.dng{background:var(--bad);border:0;color:#fff}
@@ -242,9 +244,9 @@ tr.on td{background:var(--srf2)}
 .xdot{width:7px;height:7px;border-radius:50%;display:inline-block;background:currentColor;flex:none}
 .xbt{display:flex;align-items:center;justify-content:space-between;gap:7px}
 .xh{display:flex;align-items:center;gap:4px;height:48px;padding:0 5px 0 15px;background:#0a0c10;flex:none}
-.xlogo{display:flex;align-items:center;gap:4px;font:23px "Lilita One","Segoe UI Black",sans-serif;letter-spacing:-.6px;margin-right:auto}.xlogo b{font-weight:400;color:var(--brand)}
+.xlogo{flex:none;display:flex;align-items:center;gap:4px;font:23px "Lilita One","Segoe UI Black",sans-serif;letter-spacing:-.6px;margin-right:auto}.xlogo b{font-weight:400;color:var(--brand)}
 .xlogo img{width:26px;height:26px;border-radius:50%;border:2px solid var(--acc);object-fit:cover;margin-right:4px}
-.xhead{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px;margin-right:4px}
+.xhead{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 4px 0 8px}@media(max-width:480px){.xh .ico{width:34px}}
 .ico{width:40px;height:40px;border:0;border-radius:9px;background:none;color:var(--mut);display:grid;place-items:center;flex:none}
 .ico:hover{background:var(--srf)}.ico[aria-pressed=true]{color:var(--acc);background:var(--acc-soft)}
 .ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
@@ -258,7 +260,13 @@ tr.on td{background:var(--srf2)}
 .xtitle.score{font-size:38px}.xtitle svg{width:24px;height:22px;fill:currentColor}.xtitle .xen svg{color:var(--red)}.xtitle .dash{color:var(--mut);font-size:19px}
 .xbadges{display:flex;gap:7px;align-items:center}
 .xbadges .clock{font:700 17px "JetBrains Mono",Consolas,monospace;color:var(--ink);padding:3px 9px}.xbadges .clock.ot{color:var(--red)}
-.xstack{padding:10px 12px 0;display:grid;gap:10px;flex:1;min-height:0;align-content:start}
+.xscroll{flex:1;min-height:0;overflow:hidden auto;display:flex;flex-direction:column}
+.xstack{padding:10px 12px 0;display:grid;gap:10px;flex:none;align-content:start}
+.xlogs{flex:1 0 210px;display:flex;flex-direction:column;padding:12px}
+/* the log of the small window can be closed (button in its header, or the console button at the top) */
+.compact.nolog .xlogs{display:none}.compact.nolog .xscroll>.xstack{padding-bottom:12px}.log .hd .xclose{display:none}.compact .log .hd .xclose{display:block}
+/* wide small window: the log sits next to the figures instead of under them */
+@media(min-width:700px){.xscroll{flex-direction:row;overflow:hidden}.xscroll>.xstack{flex:0 0 400px;overflow:hidden auto;padding-bottom:12px}.xlogs{flex:1 1 0;padding:10px 12px 12px 0}.compact.nolog .xscroll>.xstack{flex:1 1 0}}
 .xstack[hidden]{display:none}
 .xpanel{background:var(--srf);border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0}
 .xgames{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -298,6 +306,7 @@ tr.on td{background:var(--srf2)}
 .xswitch input:before{content:"";display:block;background:var(--ink);width:16px;height:16px;margin:3px;border-radius:50%;transition:transform .15s}.xswitch input:checked:before{transform:translateX(18px);background:#0a0c10}
 .xswitch input:disabled{opacity:.4;cursor:not-allowed}
 .xfoot{display:flex;align-items:center;justify-content:space-between;gap:10px}.xfoot .xpanel{flex:1;padding:8px 11px;line-height:18px}.xfoot .xprimary{width:37%;font-size:21px;padding-right:27px;margin:0}.xfoot kbd{right:9px}
+@media(max-height:780px){.hero{height:182px}}
 @media(max-width:1180px){.g3,.sgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.card-go{width:250px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -348,7 +357,7 @@ tr.on td{background:var(--srf2)}
             <button class="play" id="go">PLAY<small>F5</small></button></div>
         </div>
         <div class="grid2 fill" style="overflow:visible">
-          <div class="col" style="min-height:0">
+          <div class="col" id="log-home" style="min-height:0">
             <div class="g4">
               <div class="box kpi"><small>Confirmed plays</small><div class="v" id="k-plays">0</div><div class="s">Current session</div></div>
               <div class="box kpi"><small>Games played</small><div class="v" id="k-games">0</div><div class="s" id="k-games-s">0W · 0L</div></div>
@@ -360,7 +369,7 @@ tr.on td{background:var(--srf2)}
               <div class="slots" id="slots"></div>
               <div class="elx">Elixir<div class="bar"><i id="n-elx" style="width:0"></i></div><span class="mono" id="n-elx-v">0.0</span></div>
             </div>
-            <div class="log" id="log" style="flex:1 1 0;min-height:70px"><div class="hd">Session activity <span class="badge" id="logn">0</span><button id="copy">Copy</button><button id="clr">Clear</button></div><ol id="logl"></ol></div>
+            <div class="log" id="log" style="flex:1 1 0;min-height:180px"><div class="hd">Session activity <span class="badge" id="logn">0</span><button id="copy">Copy</button><button id="clr">Clear</button><button class="xclose" data-sw="c_log" title="Hide the log" aria-label="Hide the log">✕</button></div><ol id="logl"></ol></div>
           </div>
           <div class="box" id="cfgbox" style="display:flex;flex-direction:column"><h3>Configuration <span class="note" id="cfg-for">saved for Clash Royale</span></h3>
             <div class="two"><label class="f">Bridge<select id="sel-bridge"></select></label><label class="f">Expected deck<select id="sel-deck"></select></label></div>
@@ -467,9 +476,11 @@ tr.on td{background:var(--srf2)}
 <div class="cw" id="cw-root">
   <svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs><symbol id="x-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="x-crown" viewBox="0 0 24 24"><path d="M2 5l5 4 5-7 5 7 5-4-2 12H4Zm2 14h16v3H4Z"/></symbol></defs></svg>
   <header class="xh"><div class="xlogo"><img src="assets/light_logo.jpg" alt="">Light <b>AI</b></div><span class="xhead" id="c-head"></span>
+    <button class="ico" id="c-con" data-sw="c_log" aria-pressed="true" title="Show or hide the log" aria-label="Show or hide the log"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg></button>
     <button class="ico" id="c-pin" data-sw="top" aria-pressed="false" title="Keep on top of MuMu" aria-label="Keep on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 4H6l4-4-1-7zM12 14v7"/></svg></button>
     <button class="ico" id="c-full" title="Full window (Ctrl+M)" aria-label="Full window"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></header>
   <section class="xhero"><img class="xbg" id="c-bg" src="assets/bg_cr.jpg" alt=""><div class="xpill" id="c-state"></div><div class="xtitle" id="c-title"></div><div class="xbadges" id="c-badges"></div></section>
+  <div class="xscroll">
   <div class="xstack" id="c-ready">
     <section class="xpanel xsetup">
       <div class="xbt"><h2>Game</h2><small>Ctrl+1 / Ctrl+2</small></div>
@@ -490,6 +501,8 @@ tr.on td{background:var(--srf2)}
     <section class="xpanel xhand"><div class="xbt"><h2>Enemy hand</h2><small id="c-seen"></small></div><div class="xfour" id="c-ehand"></div><div class="xnext" id="c-enext"></div><div class="xnext" id="c-eab" hidden></div></section>
     <label class="xswitch">Stop after this match<input type="checkbox" id="c-after" role="switch"></label>
     <footer class="xfoot"><div class="xpanel"><div class="xbt"><b id="c-rec"></b><b class="xmono xacc" id="c-pct"></b></div><div class="xbt"><small id="c-run"></small><span class="xmono" id="c-ms"></span></div></div><button class="xprimary stop" id="c-stop">STOP<kbd>F5</kbd></button></footer>
+  </div>
+  <div class="xlogs" id="c-log-home"></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -525,7 +538,7 @@ function renderModelSelect(){const sel=$("sel-model"),key=S.filtered.join("|");
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,modelLabel)}
   if(S.selected&&sel.value!==S.selected)sel.value=S.selected}
 function applyCfg(){const c=S.cfg;
-  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=gsLocked(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!lk);b.disabled=lk;b.style.opacity=lk?".45":"";b.title=lk?(k==="rootless"?"Root mode is already selected for this model: nothing to change here. Root itself is turned on in the MuMu settings.":"GolemSmash always uses plain taps (rule of its author)"):""});
+  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=gsLocked(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!lk);b.disabled=lk;b.style.opacity=lk?".45":"";if(b.dataset.tip===undefined)b.dataset.tip=b.title;b.title=lk?(k==="rootless"?"Root mode is already selected for this model: nothing to change here. Root itself is turned on in the MuMu settings.":"GolemSmash always uses plain taps (rule of its author)"):b.dataset.tip});document.body.classList.toggle("nolog",c.c_log===false);logEnd();
   document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num]});
   document.querySelectorAll("[data-txt]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.txt]});
   document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v)));
@@ -563,6 +576,12 @@ function applyReader(){const c=S.cfg,rl=rootless();
   setText("prep2",rl?"⚡ Check MuMu":"⚡ Prepare probe");$("prep").dataset.n=rl?"⚡ Check MuMu (Rootless)":"⚡ Prepare probe (MuMu)";
   ["rl-row","rl-row2"].forEach(i=>{$(i).hidden=S.world!=="cr";$(i).style.display=S.world==="cr"?"":"none"})}
 
+/* ---------- log ---------- */
+/* the newest line stays in view, also after a resize, until the user scrolls up to read */
+function logEnd(){const o=$("logl");if(S.follow!==false)o.scrollTop=o.scrollHeight}
+$("logl").addEventListener("scroll",()=>{const o=$("logl");if(o.clientHeight)S.follow=o.scrollHeight-o.scrollTop-o.clientHeight<30});
+new ResizeObserver(logEnd).observe($("logl"));
+
 /* ---------- world / page ---------- */
 function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
   ["cr","nr"].forEach(k=>{$("w-"+k).setAttribute("aria-pressed",k===S.world);$("l-"+k).classList.toggle("on",k===S.world)});
@@ -573,7 +592,7 @@ function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
 function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="pg-"+p));
   document.querySelectorAll(".nav").forEach(b=>b.dataset.p===p?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
   setText("cp",{play:"Play",models:"Models & Bridges",history:"Match history",decks:"Deck copy",settings:"Setup & settings"}[p]);if(p==="decks")loadDecks();
-  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play"){const o=$("logl");o.scrollTop=o.scrollHeight}}
+  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play")logEnd()}
 
 /* ---------- confirm dialog (in the app, not a Windows dialog) ---------- */
 function askConfirm(title,html,ok,danger){return new Promise(res=>{const d=$("dlg"),okb=$("dlg-ok"),no=$("dlg-no");
@@ -684,7 +703,8 @@ function setHtml(id,h){const e=$(id);if(e._h!==h){e._h=h;e.innerHTML=h}}
 const segs=id=>{$(id).innerHTML="<span><i></i></span>".repeat(10)};
 function setSegs(id,v){[...$(id).children].forEach((s,i)=>{s.firstChild.style.width=Math.max(0,Math.min(1,v-i))*100+"%"})}
 const BG={cr:"assets/bg_cr.jpg",nr:"assets/bg_nulls.jpg"},CROWN='<svg><use href="#x-crown"/></svg>',XDOT='<i class="xdot"></i>';
-function applyCompact(on){document.body.classList.toggle("compact",!!on)}
+/* one log for both windows: it moves to the window in use */
+function applyCompact(on){document.body.classList.toggle("compact",!!on);const h=$(on?"c-log-home":"log-home");if($("log").parentElement!==h)h.append($("log"));logEnd()}
 async function setCompact(on){once(async()=>{const r=await call("set_compact",on);if(r&&r.ok){S.cfg.compact=r.value;applyCompact(r.value)}loop()})}
 function compactModels(){const sel=$("c-model"),key=S.filtered.join("|")+"#"+S.models.length;
   if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model for this bridge</option>`}return}
@@ -703,7 +723,7 @@ function renderCompactIn(r){const w=W[S.world],ss=r.session,n=r.neural,v=r.live|
   setText("c-probe-n",probeName());$("c-adb").className=r.status.adb?"":"off";$("c-probe").className=r.status.probe?"":"wait";
   const dk=$("c-deck");dk.className="xdeck"+(r.deck.kind==="bad"?" bad":"");setHtml("c-deck",`<i>${r.deck.kind==="bad"?"⚠":"✓"}</i>${esc(r.deck.text.replace(/^[✓⚠]\s*/,""))}`);
   const model=r.hero?r.hero.model.replace(/\.(pt|onnx|pth)$/,""):"no model";
-  setHtml("c-head",r.running?esc(w.name+" · "+model):`<span class="xgood" style="display:flex;align-items:center;gap:6px">${XDOT} Ready</span>`);
+  setHtml("c-head",r.running?esc(w.name+" · "+model):`<span class="xgood" style="display:inline-flex;align-items:center;gap:6px">${XDOT} Ready</span>`);
   $("c-ready").hidden=on;$("c-match").hidden=!on;
   const total=ss.games,wr=total?Math.round(ss.wins*100/total):null,lim=Math.max(1,+S.cfg.matches||10),stk=ss.streak>0?ss.streak+"W":ss.streak<0?-ss.streak+"L":"—";
   const st=$("c-state");st.classList.toggle("live",on);
@@ -779,15 +799,15 @@ function applyFull(r){
   // neural
   const n=r.neural;$("n-badge").textContent=n.active?"Live":(r.running?(r.in_match?"Match found":"Waiting for match"):"Idle");$("n-badge").classList.toggle("on",n.active);
   setText("n-act",`ACT ${Math.round(n.act*100)}% · WAIT ${100-Math.round(n.act*100)}%`);
-  n.slots.forEach((s,i)=>{const p=Math.round((+s.prob||0)*100);setText("sl"+i+"n",String(s.card||("Slot "+(i+1))));setText("sl"+i+"p",p+"%");$("sl"+i+"b").style.width=p+"%";
+  n.slots.forEach((s,i)=>{const p=Math.round((+s.prob||0)*100);setText("sl"+i+"n",String(s.card||("Slot "+(i+1))));$("sl"+i).title=s.card||"";setText("sl"+i+"p",p+"%");$("sl"+i+"b").style.width=p+"%";
     const e=$("sl"+i);e.classList.toggle("chosen",n.chosen===i);e.classList.toggle("dim",!s.playable)});
   $("n-elx").style.width=Math.min(100,n.elixir*10)+"%";setText("n-elx-v",(+n.elixir||0).toFixed(1));
   // logs
-  if(r.logs.length){const ol=$("logl"),stick=ol.scrollHeight-ol.scrollTop-ol.clientHeight<30;
-    ol.insertAdjacentHTML("beforeend",r.logs.map(l=>`<li><span class="t">${l.t}</span><span class="${l.c}">${esc(l.m)}</span></li>`).join(""));
+  if(r.logs.length){const ol=$("logl");
+    ol.insertAdjacentHTML("beforeend",r.logs.map(l=>`<li><span class="t">${l.t}</span><span class="l-${l.c}">${esc(l.m)}</span></li>`).join(""));
     S.lastLog=r.logs[r.logs.length-1].id;S.logCount+=r.logs.length;
     while(ol.childElementCount>1500)ol.firstElementChild.remove();
-    setText("logn",String(S.logCount));if(stick)ol.scrollTop=ol.scrollHeight}
+    setText("logn",String(S.logCount));logEnd()}
   if(wasRun&&!r.running&&S.page==="history")loadHistory();
 }
 async function loop(){clearTimeout(S.timer);
@@ -825,9 +845,10 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
     if(r&&r.ok&&bx)S.cfg.emote_btn=bx;applyCfg();toast(r&&r.ok?"Emote sent: check MuMu":(r&&r.error)||"Emote test failed");return loop()}
   if(t.id==="r-test"){t.disabled=true;const o=t.textContent;t.textContent="Reading…";const r=await call("test_rating_read",true);t.disabled=false;t.textContent=o;
     toast(r&&r.ok?`Read ${r.delta>0?"+":""}${r.delta}`:(r&&r.error)||"No +/- number found: see Session activity");return loop()}
-  if(t.id==="clr"){$("logl").innerHTML="";S.logCount=0;return setText("logn","0")}
+  if(t.id==="clr"){$("logl").innerHTML="";S.logCount=0;S.follow=true;return setText("logn","0")}
   if(t.id==="copy"){const txt=[...$("logl").children].map(li=>li.textContent).join("\n");try{await navigator.clipboard.writeText(txt);toast("Log copied")}catch(_){toast("Copy failed")}return}
   if(t.dataset.sw&&gsLocked(t.dataset.sw))return;
+  if(t.dataset.sw==="c_log"){await setCfg("c_log",S.cfg.c_log===false);if(S.cfg.c_log)$("c-log-home").scrollIntoView({block:"end"});return}
   if(t.dataset.sw)return setCfg(t.dataset.sw,!S.cfg[t.dataset.sw]);
   const sg=t.closest("[data-segk]");if(sg&&t.dataset.v)return setCfg(sg.dataset.segk,t.dataset.v);
   if(t.dataset.f){S.hfilter=t.dataset.f;$("hfilter").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b===t));return renderHistory()}

@@ -87,7 +87,7 @@ It takes about 0.5 MB per battle. You can delete the file at any time when Light
 
 ```
 cd Light_probev1\agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_ui_window
 ```
 
 ## Licence and credits

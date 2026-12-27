@@ -361,7 +361,7 @@ WORLD_MAP_PATH = lambda: L.RUNS_DIR / "worlds.json"  # noqa: E731
 BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET, L.BRIDGE_MASTERMIND)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
-VERSION = "1.5.3"
+VERSION = "1.5.4"
 
 DEFAULT_CFG = {
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
@@ -369,7 +369,7 @@ DEFAULT_CFG = {
     "attest": True, "prep": True, "rich": True, "safe": True,
     "dev": "auto", "mode": "Hybrid", "auto": True, "start_first": False, "matches": 10,
     "stop3": False, "top": False, "sound": True,
-    "overlay": False, "overlay_trails": False, "compact": False,
+    "overlay": False, "overlay_trails": False, "compact": False, "c_log": True,      # c_log: the log is shown in the compact window
     "human": True, "human_drag": False, "rootless": True,
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
@@ -380,7 +380,7 @@ DEFAULT_CFG = {
     "st_down": 0, "st_up": 0, "st_cur": 0, "st_floor": 0, "st_target": 0,
 }
 _RULE_INTS = {k for k in SR.CFG_KEYS if k[:3] in ("tr_", "md_", "st_")}
-FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 640), (380, 680), (400, 760)
+FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 560), (380, 480), (400, 760)
 
 
 # ---------------------------------------------------------------------------
@@ -436,6 +436,38 @@ def _window_geometry() -> dict:
         scale = 1.0
     return {"w": int((r.right - r.left) / scale), "h": int((r.bottom - r.top) / scale),
             "x": int(r.left / scale), "y": int(r.top / scale)}
+
+
+def _work_area(geo: dict) -> tuple[int, int, int, int] | None:
+    """Usable part of the screen the window is on (without the taskbar), in logical pixels: x, y, width, height."""
+    class _INFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                    ("dwFlags", wintypes.DWORD)]
+    try:
+        k = (_user32.GetDpiForSystem() or 96) / 96.0
+        at = wintypes.POINT(int((geo.get("x", 0) + geo["w"] / 2) * k), int((geo.get("y", 0) + 10) * k))
+        _user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        _user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        _user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+        info = _INFO(cbSize=ctypes.sizeof(_INFO))
+        if not _user32.GetMonitorInfoW(_user32.MonitorFromPoint(at, 2), ctypes.byref(info)):      # 2 = nearest
+            return None
+        r = info.rcWork
+        return int(r.left / k), int(r.top / k), int((r.right - r.left) / k), int((r.bottom - r.top) / k)
+    except Exception:
+        return None
+
+
+def _fit_screen(geo: dict, area: tuple[int, int, int, int] | None) -> dict:
+    """Never taller or wider than the screen, never with its bottom under the taskbar."""
+    if not area:
+        return geo
+    x, y, w, h = area
+    out = {**geo, "w": min(geo["w"], w), "h": min(geo["h"], h)}
+    if "x" in geo and "y" in geo:
+        out["x"] = max(x - 8, min(geo["x"], x + w - out["w"] + 8))         # 8: the invisible border of Windows
+        out["y"] = max(y, min(geo["y"], y + h - out["h"]))
+    return out
 
 
 def _resize_window(window, size: tuple[int, int], min_size: tuple[int, int], pos: tuple[int, int] | None) -> None:
@@ -1092,7 +1124,7 @@ class Api:
         have = {m["sha256"]: m["name"] for m in self._all_models if m.get("sha256")}
         errs = getattr(self, "_dl_err", {})
         return [{"id": e["id"], "label": e["label"], "tag": e["bridge_tag"], "deck": e["deck"],
-                 "source": ("GitHub" if e.get("release") else "Hugging Face") + f" ({e['repo']})",
+                 "source": ("GitHub" if e.get("release") or e.get("raw") else "Hugging Face") + f" ({e['repo']})",
                  "mb": round(e["size"] / 1048576, 1), "installed": have.get(e["sha256"]),
                  "in_use": bool(self._selected and have.get(e["sha256"]) == self._selected["name"]),
                  "error": errs.get(e["id"])} for e in MC.CATALOG]
@@ -1508,11 +1540,10 @@ class Api:
         geo = self._prefs.get("compact_window" if compact else "app_window")
         geo = dict(geo) if isinstance(geo, dict) else {}
         low, size = (COMPACT_MIN, COMPACT_SIZE) if compact else (FULL_MIN, (1366, 768))
-        tall = size[1] if compact else low[1]          # the compact layout needs its full height
-        out = {"w": max(low[0], int(geo.get("w", size[0]))), "h": max(tall, int(geo.get("h", size[1])))}
+        out = {"w": max(low[0], int(geo.get("w", size[0]))), "h": max(low[1], int(geo.get("h", size[1])))}
         if "x" in geo and "y" in geo and int(geo["x"]) > -5000 and int(geo["y"]) > -5000:
             out.update(x=int(geo["x"]), y=int(geo["y"]))
-        return out
+        return _fit_screen(out, _work_area(out))
 
     def _save_geometry(self) -> None:
         try:
@@ -2008,10 +2039,11 @@ def main() -> None:
     api = Api()
     compact = bool(api._cfg["compact"])
     geo = api._geometry(compact)
+    low = COMPACT_MIN if compact else FULL_MIN
     kw = {k: geo[k] for k in ("x", "y") if k in geo}
     window = webview.create_window(
         f"Light AI — {WORLD_KEYS[api._cfg['world']]}", url=str(UI_DIR / "index.html"), js_api=api,
-        width=geo["w"], height=geo["h"], min_size=COMPACT_MIN if compact else FULL_MIN,
+        width=geo["w"], height=geo["h"], min_size=(min(low[0], geo["w"]), min(low[1], geo["h"])),
         background_color="#0e1116", text_select=False, **kw,
     )
     api._window = window
