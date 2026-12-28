@@ -350,6 +350,41 @@ class TestReplayTelemetry(unittest.TestCase):
                 self.assertIn(col, cols)
             self.assertEqual(telemetry_uploader.pending_match_ids(db_path), [1])
 
+    def test_infers_public_checkpoint_for_legacy_ai_match(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "legacy_ai.db"
+            # Legacy AI match with public catalog filename but NULL checkpoint_sha256
+            rec1 = TickRecorder(db_path)
+            rec1.add({"ok": True, "tick": 50, "crownsRaw": [1, 0], "players": [], "commands": [], "objects": []})
+            mid1 = rec1.finish(game="cr", arena="Arena_L10", recorded_side=0, recorded_by="ai:v7_upd_300.pt", winner=0)
+            # Legacy AI match with private/unknown filename and NULL checkpoint_sha256 -> must still be skipped
+            rec2 = TickRecorder(db_path)
+            rec2.add({"ok": True, "tick": 60, "crownsRaw": [0, 1], "players": [], "commands": [], "objects": []})
+            mid2 = rec2.finish(game="cr", arena="Arena_L10", recorded_side=0, recorded_by="ai:my_private_model.pt", winner=1)
+            self.assertEqual((mid1, mid2), (1, 2))
+
+            srv_dir = Path(td) / "srv_data"
+            srv = create_server("127.0.0.1", 0, srv_dir)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                res = telemetry_uploader.upload_pending(db_path, f"http://127.0.0.1:{port}/v1/replays", pace_s=0)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["uploaded"], [1])
+                self.assertEqual(res["skipped"], [2])
+                saved_gz = list((srv_dir / "matches").glob("*.json.gz"))
+                self.assertEqual(len(saved_gz), 1)
+                full = json.loads(gzip.decompress(saved_gz[0].read_bytes()).decode("utf-8"))
+                self.assertEqual(
+                    full["match"]["checkpoint_sha256"],
+                    "8c1da4ec171a65178de97de8ede12ed700844dafec3ca6af14d22dc60c38e3ba",
+                )
+                self.assertEqual(full["match"]["checkpoint_inferred"], 1)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
