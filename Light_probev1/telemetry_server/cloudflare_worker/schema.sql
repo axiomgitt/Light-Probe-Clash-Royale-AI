@@ -1,4 +1,5 @@
 -- Cloudflare D1 schema for Light AI opt-in replay telemetry (light-replay-telemetry.v1).
+-- For a new database AND for one made with an older version: it only adds what is missing, no battle is lost.
 -- No account IDs, no player names, no IP addresses, no exact timestamps (date only).
 
 CREATE TABLE IF NOT EXISTS replays (
@@ -52,8 +53,28 @@ CREATE INDEX IF NOT EXISTS idx_replays_mode ON replays(mode);
 CREATE INDEX IF NOT EXISTS idx_replays_model ON replays(recorded_by, model_bridge);
 CREATE INDEX IF NOT EXISTS idx_replays_date ON replays(recorded_on);
 
--- Full gzipped JSON payload stored separately so metadata queries stay fast.
+-- Battles received before the files moved to R2. Still readable, nothing new is written here.
 CREATE TABLE IF NOT EXISTS replay_blobs (
     replay_sha256 TEXT PRIMARY KEY REFERENCES replays(replay_sha256) ON DELETE CASCADE,
     payload_gz BLOB NOT NULL
 );
+
+-- Files saved in the R2 bucket (battles/<replay_sha256>.json.gz). No link to `replays` on purpose: a line without
+-- its battle tells the nightly clean-up which file to remove.
+CREATE TABLE IF NOT EXISTS replay_files (
+    replay_sha256 TEXT PRIMARY KEY,
+    saved_on TEXT NOT NULL,
+    bytes INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- Bytes stored per day, in total ('total') and in this database alone ('db'), so the Worker can stop in time.
+CREATE TABLE IF NOT EXISTS usage (
+    day TEXT PRIMARY KEY,
+    uploads INTEGER NOT NULL,
+    bytes INTEGER NOT NULL
+);
+-- Battles that were there before this table are counted once.
+INSERT OR IGNORE INTO usage (day, uploads, bytes)
+SELECT d.day, COUNT(r.replay_sha256), COALESCE(SUM(LENGTH(b.payload_gz) + COALESCE(LENGTH(r.deck0), 4) + COALESCE(LENGTH(r.deck1), 4) + 2000), 0)
+FROM (SELECT 'total' AS day UNION ALL SELECT 'db') d
+LEFT JOIN (replay_blobs b JOIN replays r ON r.replay_sha256 = b.replay_sha256) ON 1 GROUP BY d.day;

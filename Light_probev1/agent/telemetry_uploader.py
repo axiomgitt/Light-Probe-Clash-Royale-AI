@@ -36,6 +36,8 @@ from tick_recorder import DEFAULT_DB, connect  # noqa: E402
 SCHEMA_VERSION = "light-replay-telemetry.v1"
 
 _REMOTE_MODELS_CACHE: dict[str, tuple[float, set[str]]] = {}
+_LOCAL_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+DEFAULT_MODELS_DIR = Path(__file__).resolve().parents[1] / "modele"
 
 
 def _parse_json(raw: Any) -> Any:
@@ -100,13 +102,63 @@ def public_model_hashes(telemetry_url: str = "") -> set[str]:
     return hashes
 
 
-def is_public_model_match(match: dict[str, Any], allowed_hashes: set[str]) -> bool:
+def infer_public_checkpoint(
+    match: dict[str, Any],
+    allowed_hashes: set[str],
+    models_dir: str | Path | None = DEFAULT_MODELS_DIR,
+) -> str | None:
+    """For pre-telemetry AI matches without checkpoint_sha256, infer a public hash if unambiguous."""
+    rec_by = str(match.get("recorded_by") or "")
+    if not rec_by.startswith("ai:"):
+        return None
+    ck = str(match.get("checkpoint_sha256") or "").strip().lower()
+    if ck:
+        return ck if ck in allowed_hashes else None
+    fname = rec_by[3:].strip()
+    if not fname or "/" in fname or "\\" in fname:
+        return None
+    # 1. Exact filename match in model_catalog.CATALOG
+    try:
+        import model_catalog as MC
+        for entry in MC.CATALOG:
+            if str(entry.get("file") or "").lower() == fname.lower():
+                h = str(entry.get("sha256") or "").strip().lower()
+                if h and h in allowed_hashes:
+                    return h
+    except Exception:
+        pass
+    # 2. Local file in modele/ whose SHA-256 is in the public allowlist (never sends private models)
+    if models_dir:
+        cand = Path(models_dir) / fname
+        if cand.is_file():
+            try:
+                st = cand.stat()
+                key = (str(cand), int(st.st_size), int(st.st_mtime_ns))
+                h = _LOCAL_HASH_CACHE.get(key)
+                if h is None:
+                    dig = hashlib.sha256()
+                    with open(cand, "rb") as fh:
+                        for chunk in iter(lambda: fh.read(1 << 20), b""):
+                            dig.update(chunk)
+                    h = dig.hexdigest().lower()
+                    _LOCAL_HASH_CACHE[key] = h
+                if h in allowed_hashes:
+                    return h
+            except Exception:
+                pass
+    return None
+
+
+def is_public_model_match(
+    match: dict[str, Any],
+    allowed_hashes: set[str],
+    models_dir: str | Path | None = DEFAULT_MODELS_DIR,
+) -> bool:
     """Return True if this match is allowed to upload (human or public catalog AI model)."""
     rec_by = str(match.get("recorded_by") or "")
     if not rec_by.startswith("ai:"):
         return True
-    ck = str(match.get("checkpoint_sha256") or "").strip().lower()
-    return bool(ck) and ck in allowed_hashes
+    return infer_public_checkpoint(match, allowed_hashes, models_dir=models_dir) is not None
 
 
 def build_payload(
@@ -202,10 +254,17 @@ def upload_match(
         payload = build_payload(db, match_id, include_frames=include_frames)
         if public_only:
             hashes = allowed_hashes if allowed_hashes is not None else public_model_hashes(url)
-            if not is_public_model_match(payload["match"], hashes):
-                with db:
-                    db.execute("UPDATE matches SET uploaded_at = 'skipped:private' WHERE id = ?", (match_id,))
-                return {"ok": True, "match_id": match_id, "skipped": "private_model"}
+            rec_by = str(payload["match"].get("recorded_by") or "")
+            if rec_by.startswith("ai:"):
+                had_ck = bool(str(payload["match"].get("checkpoint_sha256") or "").strip())
+                inferred = infer_public_checkpoint(payload["match"], hashes)
+                if not inferred:
+                    with db:
+                        db.execute("UPDATE matches SET uploaded_at = 'skipped:private' WHERE id = ?", (match_id,))
+                    return {"ok": True, "match_id": match_id, "skipped": "private_model"}
+                if not had_ck:
+                    payload["match"]["checkpoint_sha256"] = inferred
+                    payload["match"]["checkpoint_inferred"] = 1
         res = _post_gzip_json(url, payload, timeout=timeout, api_key=api_key)
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         with db:
