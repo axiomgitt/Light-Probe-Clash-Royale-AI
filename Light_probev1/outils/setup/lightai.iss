@@ -69,7 +69,7 @@ Type: filesandordirs; Name: "{app}\runtime"
 #endif
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\LightAI.exe,\outils\adb\adb.exe,\outils\adb\AdbWinApi.dll,\outils\adb\AdbWinUsbApi.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifdef RuntimeDir
 Source: "{#RuntimeDir}\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
@@ -80,6 +80,12 @@ Source: "{code:OldDir}\recordings\replays.db*"; DestDir: "{app}\recordings"; Fla
 Source: "{code:OldDir}\agent\runs\*"; DestDir: "{app}\agent\runs"; Excludes: "\webview,\update"; Flags: external skipifsourcedoesntexist onlyifdoesntexist recursesubdirs uninsneveruninstall; Check: HasOld
 Source: "{code:OldDir}\agent\launcher_prefs.json"; DestDir: "{app}\agent"; Flags: external skipifsourcedoesntexist onlyifdoesntexist uninsneveruninstall; Check: HasOld
 Source: "{code:OldDir}\agent\local_account.json"; DestDir: "{app}\agent"; Flags: external skipifsourcedoesntexist onlyifdoesntexist uninsneveruninstall; Check: HasOld
+; adb can be running (Light AI, a script, another program) and then locks these: only replaced when they changed.
+Source: "{#StageDir}\outils\adb\adb.exe"; DestDir: "{app}\outils\adb"; Flags: ignoreversion; Check: IsOther('adb.exe', '{#GetSHA256OfFile(StageDir + "\outils\adb\adb.exe")}')
+Source: "{#StageDir}\outils\adb\AdbWinApi.dll"; DestDir: "{app}\outils\adb"; Flags: ignoreversion; Check: IsOther('AdbWinApi.dll', '{#GetSHA256OfFile(StageDir + "\outils\adb\AdbWinApi.dll")}')
+Source: "{#StageDir}\outils\adb\AdbWinUsbApi.dll"; DestDir: "{app}\outils\adb"; Flags: ignoreversion; Check: IsOther('AdbWinUsbApi.dll', '{#GetSHA256OfFile(StageDir + "\outils\adb\AdbWinUsbApi.dll")}')
+; Last: if a file above could not be replaced, Light AI keeps its old number and offers the update again.
+Source: "{#StageDir}\LightAI.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Light AI"; Filename: "{app}\LightAI.exe"; WorkingDir: "{app}"
@@ -154,6 +160,19 @@ begin
   if (CurPageID = OldPage.ID) and (LightIn(OldPage.Values[0]) = '') then begin
     MsgBox(CustomMessage('OldBad'), mbError, MB_OK);
     Result := False;
+  end;
+end;
+
+function IsOther(Name, Sha: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\outils\adb\') + Name;
+  Result := True;
+  if not FileExists(Path) then Exit;
+  try
+    Result := CompareText(GetSHA256OfFile(Path), Sha) <> 0;
+  except
   end;
 end;
 

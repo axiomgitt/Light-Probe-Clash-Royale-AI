@@ -1,4 +1,4 @@
-// Lecteur hors processus de l'etat de bataille Clash Royale (build 172612006, x86_64).
+// Lecteur hors processus de l'etat de bataille Clash Royale (builds 172612006 et 172701002, x86_64).
 //
 // Rien n'est ecrit dans le processus du jeu : un binaire racine lit /proc/<pid>/mem
 // et sert le meme contrat que la sonde sur 127.0.0.1:<port>.
@@ -27,12 +27,13 @@
 #include <unistd.h>
 
 // ---------------------------------------------------------------- constantes du build
-static const uintptr_t kCharacterVtable = 0x01cac170;
-static const uintptr_t kKingTowerVtable = 0x01cace08;
-static const uintptr_t kProjectileVtable = 0x01cac908;
-static const uintptr_t kAreaEffectVtable = 0x01cabf58;
-static const uintptr_t kAuxiliaryVtable = 0x01cac398;
-static const uintptr_t kTypeSixVtable = 0x01cac6f0;
+// Adresses de 17.456.261206 (172612006). `select_build` les decale pour les autres versions connues.
+static uintptr_t kCharacterVtable = 0x01cac170;
+static uintptr_t kKingTowerVtable = 0x01cace08;
+static uintptr_t kProjectileVtable = 0x01cac908;
+static uintptr_t kAreaEffectVtable = 0x01cabf58;
+static uintptr_t kAuxiliaryVtable = 0x01cac398;
+static uintptr_t kTypeSixVtable = 0x01cac6f0;
 
 #define MAX_OBJECTS 256
 #define MAX_DECK 12
@@ -885,8 +886,25 @@ static int read_deploy(uintptr_t o, struct Deploy *d) {
 //   object+0x18 = vecteur composants (cap +0x20, count +0x24) ;
 //   slot 0 (vt 0x1cb3108, backlink +0x08 == o) : +0x10 = pointeur cible, +0x20 = attackSequenceStage ;
 //   slot 3 (vt 0x1cb3090, backlink +0x08 == o) : +0x18 = entries, +0x20 = cap, +0x24 = count, +0x34 = invisibleCount.
-static const uintptr_t kCompType0Vtable = 0x01cb3108;
-static const uintptr_t kCompType3Vtable = 0x01cb3090;
+static uintptr_t kCompType0Vtable = 0x01cb3108;
+static uintptr_t kCompType3Vtable = 0x01cb3090;
+
+// Versions du jeu connues : id du binaire et decalage commun de toutes les tables ci-dessus (l'ordre et la taille
+// des tables sont identiques d'une version a l'autre). Un binaire inconnu garde les adresses de base et Light le refuse.
+static const struct { const char *build_id; uintptr_t shift; } kBuilds[] = {
+  {"6c2b4a7f47d8670685e0dadd1f5bcdcd50ea1f88", 0},        // 17.456.261206 (172612006)
+  {"dd86ecb2a2f183f3553d653320065b12192689df", 0x3ee0},   // 17.456.270102 (172701002)
+};
+
+static void select_build(void) {
+  uintptr_t *tables[] = {&kCharacterVtable, &kKingTowerVtable, &kProjectileVtable, &kAreaEffectVtable,
+                         &kAuxiliaryVtable, &kTypeSixVtable, &kCompType0Vtable, &kCompType3Vtable};
+  for (size_t i = 0; i < sizeof(kBuilds) / sizeof(kBuilds[0]); ++i) {
+    if (strcmp(g_build_id, kBuilds[i].build_id) != 0) continue;
+    for (size_t t = 0; t < sizeof(tables) / sizeof(tables[0]); ++t) *tables[t] += kBuilds[i].shift;
+    return;
+  }
+}
 
 struct RichEffect { uint32_t gid; int32_t remaining_ms; char name_json[128]; struct Ref source; };
 struct RichComps {
@@ -2501,6 +2519,7 @@ int main(int argc, char **argv) {
   if (g_base == 0) { fprintf(stderr, "libg.so absent du pid %d\n", g_pid); return 1; }
   load_phdr();
   load_build_id();
+  select_build();
   sha256_file(g_probe_path, g_probe_sha);
   fprintf(stderr, "pid=%d base=0x%llx build=%s probe=%s regions=%d\n", g_pid,
           (unsigned long long)g_base, g_build_id, g_probe_sha, g_region_count);
