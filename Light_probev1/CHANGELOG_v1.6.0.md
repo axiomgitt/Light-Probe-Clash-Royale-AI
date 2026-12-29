@@ -21,7 +21,7 @@
 - New setting: *Gems the bot may spend*, for one PLAY. It is 0 by default: Light AI never spends a gem unless you allow it.
 - With a limit, Light AI reads the price of the entry twice before it pays, never goes over the limit, and stops when a price is not clear.
 - It can also restart a challenge that is over, from the *Restart* button of the Battle page. Works in the 21 languages of the game.
-- The *Restart* button was paid for once in a real challenge. The other paid entries were tested on drawn screens only: start with a small limit.
+- The *Restart* button was used and paid for in real challenges. The other paid entries were tested on drawn screens only: start with a small limit.
 - Menu taps never land on a button that shows a gem or a green price.
 
 **New model: CRYPtonite v0.5**
