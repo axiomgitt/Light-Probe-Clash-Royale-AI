@@ -611,6 +611,46 @@ test("the presence address answers the counter and nothing else", async () => {
   const at = (path, more = {}) => worker.fetch(new Request("https://presence.t.example" + path, { headers: auth, ...more }), e);
   assert.equal((await at("/v1/online")).status, 200);
   assert.equal((await at("/health")).status, 200);
-  for (const p of ["/", "/v1/replays", "/v1/stats", "/v1/public-models", "/v1/replays/abc"]) assert.equal((await at(p)).status, 404, p);
+  for (const p of ["/", "/v1/replays", "/v1/stats", "/v1/public-models", "/v1/online/history", "/v1/replays/abc"]) assert.equal((await at(p)).status, 404, p);
   assert.equal((await at("/v1/replays", { method: "POST", body: "{}" })).status, 404);
+});
+
+test("hourly online snapshots are archived forever and served with the token only", async () => {
+  const e = env();
+  for (const b of [beat(1, { playing: true }), beat(2, { playing: false }), beat(3, { playing: true })]) assert.equal((await ping(e, b)).status, 200);
+  await worker.scheduled({ cron: "0 * * * *" }, e);
+  assert.equal(count(e, "online_history"), 1);
+  // Seed an older day's rows and verify nightly cleanup does NOT delete online_history.
+  e.DB.db.prepare("INSERT INTO online_history (ts, online, playing) VALUES (?, ?, ?), (?, ?, ?)").run(
+    Math.floor(Date.now() / 1000) - 3 * 86400, 10, 4,
+    Math.floor(Date.now() / 1000) - 3 * 86400 + 3600, 20, 8,
+  );
+  await worker.scheduled({ cron: "17 3 * * *" }, e);
+  assert.equal(count(e, "online_history"), 3);
+  assert.equal((await get(e, "/v1/online/history")).status, 401);
+  const res = await (await get(later(e), "/v1/online/history?hours=48&days=all", auth)).json();
+  assert.equal(res.ok, true);
+  assert.equal(res.current.online, 3);
+  assert.equal(res.current.playing, 2);
+  assert.equal(res.hourly.length, 1);
+  assert.deepEqual({ online: res.hourly[0].online, playing: res.hourly[0].playing }, { online: 3, playing: 2 });
+  assert.equal(res.daily.length, 2);
+  assert.equal(res.daily[0].peak_online, 20);
+  assert.equal(res.daily[0].avg_online, 15);
+});
+
+test("/v1/stats includes all-time and 7d per-model win rate and rating breakdown", async () => {
+  const e = env();
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal((await send(e, battle({ winner: 0, recorded_side: 0, trophies0: 9000, recorded_on: today }, { frames_b64: frames(30, { a: 1 }) }))).status, 200);
+  assert.equal((await send(e, battle({ winner: 1, recorded_side: 0, trophies0: 8000, recorded_on: "2025-01-01" }, { frames_b64: frames(30, { a: 2 }) }))).status, 200);
+  const st = await (await get(e, "/v1/stats", auth)).json();
+  assert.equal(st.model_stats.length, 1);
+  assert.equal(st.model_stats[0].games, 2);
+  assert.equal(st.model_stats[0].wins, 1);
+  assert.equal(st.model_stats[0].losses, 1);
+  assert.equal(st.model_stats[0].avg_trophies, 8500);
+  assert.equal(st.model_stats_7d.length, 1);
+  assert.equal(st.model_stats_7d[0].games, 1);
+  assert.equal(st.model_stats_7d[0].wins, 1);
 });

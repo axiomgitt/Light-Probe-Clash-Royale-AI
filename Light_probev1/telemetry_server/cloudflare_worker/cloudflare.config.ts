@@ -10,8 +10,11 @@ export default defineConfig({
 		previewUrls: false,
 		observability: { enabled: false },
 		domains: ["telemetry.ofthevalley.cc", "presence.ofthevalley.cc"],
-		// Every night: remove the files of deleted battles.
-		triggers: [triggers.scheduled({ schedule: "17 3 * * *" })],
+		// Every hour: archive aggregate online count. Every night: remove the files of deleted battles.
+		triggers: [
+			triggers.scheduled({ schedule: "0 * * * *" }),
+			triggers.scheduled({ schedule: "17 3 * * *" }),
+		],
 		env: {
 			DB: bindings.d1({
 				name: "light-replay-telemetry",

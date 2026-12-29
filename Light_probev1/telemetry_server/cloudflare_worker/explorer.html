@@ -3,26 +3,33 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Light AI · Replay Telemetry Explorer</title>
+<title>Light AI · Telemetry</title>
 <style>
-  :root{--bg:#0e1116;--surf:#171b23;--surf2:#1e2430;--bd:#252c39;--fg:#e8edf5;--mut:#9aa4b6;--acc:#ffb020;--ok:#3ee08f;--bad:#fb4e6d;--cy:#3fe0ff}
-  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-  header{display:flex;align-items:center;justify-content:space-between;padding:14px 22px;border-bottom:1px solid var(--bd);background:#0a0c10;gap:12px;flex-wrap:wrap}
-  header h1{margin:0;font-size:17px;letter-spacing:.2px} header h1 span{color:var(--acc)}
-  .wrap{max-width:1360px;margin:0 auto;padding:18px 22px}
-  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
-  .card{background:var(--surf);border:1px solid var(--bd);border-radius:10px;padding:12px 14px}
-  .card .k{font-size:11px;text-transform:uppercase;color:var(--mut);letter-spacing:.5px}
-  .card .v{font-size:22px;font-weight:700;margin-top:4px}
+  :root{--bg:#0a0e17;--surf:#121826;--surf2:#192235;--bd:#232f47;--fg:#edf2fa;--mut:#8d9cb5;--acc:#60a5fa;--pri:#2563eb;--ok:#3ee08f;--bad:#fb4e6d;--cy:#38bdf8;--sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--head:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--disp:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(ellipse 90% 45% at 50% -10%,rgba(56,189,248,.11),transparent 65%),var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;min-height:100vh}
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 22px;border-bottom:1px solid var(--bd);background:rgba(9,13,22,.88);backdrop-filter:blur(8px);gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-family:var(--head);font-weight:700;font-size:18px;line-height:1;letter-spacing:-.02em} header h1 span{color:var(--cy)}
+  .wrap{max-width:1360px;margin:0 auto;padding:20px 22px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:18px}
+  .card{background:linear-gradient(180deg,#161e30,var(--surf));border:1px solid var(--bd);border-radius:12px;padding:14px 16px;box-shadow:0 4px 18px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.04)}
+  .card .k{font-size:11px;font-weight:600;line-height:1;text-transform:uppercase;color:var(--mut);letter-spacing:.08em}
+  .card .v{font-family:var(--disp);font-weight:700;font-size:28px;line-height:1.1;letter-spacing:-.02em;margin-top:6px;font-variant-numeric:tabular-nums}
+  .card .sub{display:flex;align-items:center;gap:8px;margin-top:7px;font-family:var(--mono);font-size:12px;line-height:1.2;color:var(--mut);flex-wrap:wrap}
+  .card .sub .sub-name{font-family:var(--sans);font-weight:600;color:var(--fg)}
+  .card .sub b{font-weight:700}
+  .wl-bar{display:flex;height:5px;border-radius:999px;overflow:hidden;background:#232f47;margin-top:8px}
+  .wl-bar .w{background:var(--ok)} .wl-bar .l{background:var(--bad)}
   .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-  select,input,button{background:var(--surf);color:var(--fg);border:1px solid var(--bd);border-radius:7px;padding:7px 10px;font:inherit}
-  button{cursor:pointer} button:hover{border-color:var(--acc)} button.pri{background:var(--acc);color:#1b1200;border-color:var(--acc);font-weight:600}
-  .tbl-wrap{overflow:auto;border:1px solid var(--bd);border-radius:10px;background:var(--surf)}
+  select,input,button{background:var(--surf);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:7px 11px;font:inherit}
+  button{cursor:pointer;transition:border-color .15s,transform .1s} button:hover{border-color:var(--acc)} button:active{transform:translateY(1px)}
+  button.pri{background:linear-gradient(180deg,#3b82f6,#1d4ed8);color:#fff;border-color:#60a5fa;font-weight:600;box-shadow:0 2px 0 #1e3a8a}
+  .tbl-wrap{overflow:auto;border:1px solid var(--bd);border-radius:12px;background:var(--surf);box-shadow:0 4px 18px rgba(0,0,0,.22)}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{padding:9px 11px;border-bottom:1px solid var(--bd);text-align:left;white-space:nowrap}
-  th{background:#12161e;color:var(--mut);font-weight:600;position:sticky;top:0}
+  th{background:#101624;color:var(--mut);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;position:sticky;top:0}
   tr:hover td{background:var(--surf2)}
-  .win{color:var(--ok);font-weight:700} .loss{color:var(--bad);font-weight:700} .mut{color:var(--mut)}
+  .win{color:var(--ok);font-weight:700} .loss{color:var(--bad);font-weight:700} .mut{color:var(--mut)} .mono{font-family:var(--mono)}
   .pill{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;background:#232a38;border:1px solid var(--bd)}
   .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
   .modal-bg.open{display:flex}
@@ -40,19 +47,112 @@
   .plays div{padding:5px 9px;border-bottom:1px solid var(--bd);display:flex;justify-content:space-between;gap:8px}
   .decks{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
   .deckbox{background:#12161e;border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font-size:12px}
+  .charts{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
+  @media(max-width:860px){.charts{grid-template-columns:1fr}}
+  .chart-card{background:linear-gradient(180deg,#161e30,var(--surf));border:1px solid var(--bd);border-radius:12px;padding:15px 17px;box-shadow:0 4px 18px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.04)}
+  .chart-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+  .chart-h h2{margin:0;font:600 15.5px/1 var(--head);letter-spacing:-.02em}
+  .seg{display:inline-flex;border:1px solid var(--bd);border-radius:8px;overflow:hidden}
+  .seg button{border:0;border-radius:0;padding:5px 11px;font:700 10.5px/1 var(--mono);letter-spacing:.4px;background:#0f1522;color:var(--mut)}
+  .seg button.on{background:var(--cy);color:#061a24}
+  .chart-svg{width:100%;height:190px;display:block}
+  .chart-leg{display:flex;gap:12px;font-size:11.5px;color:var(--mut);margin-top:7px;flex-wrap:wrap}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}
+  [hidden]{display:none!important}
+  .gate{max-width:390px;margin:14vh auto;background:linear-gradient(180deg,#161e30,var(--surf));border:1px solid var(--bd);border-radius:14px;padding:24px 22px;box-shadow:0 12px 36px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05)}
+  .gate h2{margin:0 0 6px;font:700 20px/1 var(--head);letter-spacing:-.2px}
+  .gate p{margin:0 0 14px;color:var(--mut);font-size:13px}
+  .gate-row{display:flex;gap:8px}
+  .gate-row input{flex:1}
+  .gate-err{color:var(--bad);font-size:12px;margin-top:10px;min-height:16px}
+  .hdr-l{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .live-pill{display:inline-flex;align-items:center;gap:9px;padding:5px 12px 5px 10px;border-radius:999px;background:rgba(62,224,143,.08);border:1px solid rgba(62,224,143,.26);font:500 12px/1 var(--mono);transition:border-color .3s}
+  .live-pill:hover{border-color:rgba(62,224,143,.5)}
+  .beacon{position:relative;width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);flex:none}
+  .beacon::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1.5px solid var(--ok);opacity:0;animation:breathe 2.4s ease-out infinite}
+  @keyframes breathe{0%{transform:scale(.6);opacity:.85}75%{transform:scale(2.1);opacity:0}100%{transform:scale(2.1);opacity:0}}
+  .live-num{font-weight:700;color:var(--fg)}
+  .live-sep{color:var(--bd)}
+  .live-play{color:var(--ok);font-weight:700}
+  .live-ver{color:var(--mut);font-size:11px;padding-left:2px}
+  .mstats{background:linear-gradient(180deg,#161e30,var(--surf));border:1px solid var(--bd);border-radius:12px;padding:15px 17px;margin-bottom:16px;box-shadow:0 4px 18px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.04)}
+  .mstats table{font-size:12.5px}
+  .mstats td,.mstats th{padding:7px 10px}
+  .mstats tbody tr{cursor:pointer}
+  .mstats tbody tr.sel td{background:#222c3c}
+  .wr-wrap{display:inline-flex;align-items:center;gap:8px;min-width:130px}
+  .wr-bar{flex:1;height:6px;background:#232a38;border-radius:999px;overflow:hidden;min-width:72px}
+  .wr-fill{height:100%;border-radius:999px}
 </style>
 </head>
 <body>
 <header>
-  <h1><span>Light AI</span> · Replay Telemetry Explorer</h1>
-  <div style="display:flex;gap:8px;align-items:center">
-    <input id="tok-in" type="password" placeholder="Read token" style="width:160px"/>
+  <div class="hdr-l">
+    <h1><span>Light AI</span> · Telemetry</h1>
+    <div id="live-pill" class="live-pill" hidden>
+      <span class="beacon"></span>
+      <span><span class="live-num" id="live-n">0</span> online</span>
+      <span class="live-sep">·</span>
+      <span class="live-play"><span id="live-p">0</span> in battle</span>
+      <span class="live-ver" id="live-v"></span>
+    </div>
+  </div>
+  <div id="hdr-ctrl" style="display:flex;gap:8px;align-items:center" hidden>
     <button id="btn-refresh">Refresh</button>
     <button id="btn-csv" class="pri">Export CSV</button>
+    <button id="btn-logout">Sign out</button>
   </div>
 </header>
-<div class="wrap">
+<div class="gate" id="gate">
+  <h2>Sign in</h2>
+  <p>Enter your read token to continue.</p>
+  <div class="gate-row">
+    <input id="tok-in" type="password" placeholder="Read token" autocomplete="off"/>
+    <button type="button" id="btn-open" class="pri">Open</button>
+  </div>
+  <div class="gate-err" id="gate-err"></div>
+</div>
+<div class="wrap" id="app" hidden>
   <div class="cards" id="cards"></div>
+  <div class="charts" id="charts" hidden>
+    <div class="chart-card">
+      <div class="chart-h">
+        <h2>Hourly Player Count</h2>
+        <div class="seg" id="seg-hourly">
+          <button class="on" data-metric="online">ONLINE</button>
+          <button data-metric="playing">PLAYING</button>
+        </div>
+      </div>
+      <div id="chart-hourly"></div>
+      <div class="chart-leg" id="leg-hourly"></div>
+    </div>
+    <div class="chart-card">
+      <div class="chart-h">
+        <h2>Daily Player Count</h2>
+        <div class="seg" id="seg-daily">
+          <button class="on" data-days="30">30D</button>
+          <button data-days="all">ALL TIME</button>
+        </div>
+      </div>
+      <div id="chart-daily"></div>
+      <div class="chart-leg" id="leg-daily"></div>
+    </div>
+  </div>
+  <div class="mstats" id="mstats" hidden>
+    <div class="chart-h">
+      <h2>Model Performance</h2>
+      <div class="seg" id="seg-mstats">
+        <button class="on" data-win="all">ALL TIME</button>
+        <button data-win="7d">LAST 7D</button>
+      </div>
+    </div>
+    <div style="overflow:auto">
+      <table>
+        <thead><tr><th>Model</th><th>Games</th><th>W - L</th><th>Win Rate</th><th>Avg Rating</th></tr></thead>
+        <tbody id="mstats-body"></tbody>
+      </table>
+    </div>
+  </div>
   <div class="bar">
     <select id="f-mode"><option value="">All modes</option></select>
     <select id="f-model"><option value="">All models</option></select>
@@ -101,18 +201,47 @@
 </div>
 
 <script>
-let ALL=[], FILTERED=[], FRAMES=[], TIMER=null, FIDX=0, REC_SIDE=0, STATS={}, NEXT=null, OPENING=0;
+let ALL=[], FILTERED=[], FRAMES=[], TIMER=null, LIVE_TIMER=null, FIDX=0, REC_SIDE=0, STATS={}, ONLINE_HIST=null, HOURLY_METRIC="online", DAILY_DAYS="30", MSTATS_WIN="all", NEXT=null, OPENING=0;
 const MAX_FRAMES_TEXT=96*1024*1024, MAX_OBJECTS=400;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 localStorage.removeItem("light_read_token");   // older versions kept it for good; now it goes with the tab
-$("tok-in").value = sessionStorage.getItem("light_read_token") || "";
-$("tok-in").onchange = ()=>{ sessionStorage.setItem("light_read_token", $("tok-in").value.trim()); load(); };
-function authHeaders(){ const t=$("tok-in").value.trim(); return t ? {"X-Read-Token": t} : {}; }
+let TOKEN = sessionStorage.getItem("light_read_token") || "";
+function authHeaders(){ return TOKEN ? {"X-Read-Token": TOKEN} : {}; }
+function stopLive(){ if(LIVE_TIMER){ clearInterval(LIVE_TIMER); LIVE_TIMER=null; } }
+function renderLive(cur){
+  if(!cur){ $("live-pill").hidden = true; return; }
+  $("live-pill").hidden = false;
+  $("live-n").textContent = cur.online ?? 0;
+  $("live-p").textContent = cur.playing ?? 0;
+  const vers = Object.entries(cur.by_version || {}).map(([v,n])=>`v${v}: ${n}`).join(" · ");
+  $("live-v").textContent = vers ? `(${vers})` : "";
+}
+function startLive(){
+  stopLive();
+  LIVE_TIMER = setInterval(async ()=>{
+    if(!TOKEN || document.hidden) return;
+    try {
+      const cur = await apiJson("/v1/online");
+      if(ONLINE_HIST) ONLINE_HIST.current = { online: cur.online, playing: cur.playing, by_version: cur.by_version };
+      renderLive(cur);
+    } catch(_e){}
+  }, 60_000);
+}
+function lockUI(msg){
+  stopLive();
+  ALL=[]; FILTERED=[]; STATS={}; ONLINE_HIST=null; NEXT=null;
+  $("cards").innerHTML=""; $("chart-hourly").innerHTML=""; $("chart-daily").innerHTML="";
+  $("mstats-body").innerHTML=""; $("mstats").hidden = true;
+  $("tbody").innerHTML=""; $("count-lbl").textContent="";
+  $("live-pill").hidden = true;
+  $("app").hidden = true; $("hdr-ctrl").hidden = true; $("gate").hidden = false;
+  $("gate-err").textContent = msg || "";
+}
 async function apiJson(u){
   const r = await fetch(u, {headers: authHeaders()});
-  if(r.status===401) throw new Error("Enter your Read token in the top-right box to view replays.");
-  if(r.status===429) throw new Error("Too many requests: wait a minute, then press Refresh.");
+  if(r.status===401) throw new Error("Invalid read token.");
+  if(r.status===429) throw new Error("Too many requests: wait a minute, then try again.");
   if(!r.ok) throw new Error("The server answered with error "+r.status+".");
   return r.json();
 }
@@ -148,16 +277,21 @@ function ratings(m){
   return (t+md).trim() || "—";
 }
 async function load(){
+  if(!TOKEN){ lockUI(""); return; }
+  $("gate-err").textContent = "";
   try {
-    const [st, rp] = await Promise.all([
+    const [st, rp, oh] = await Promise.all([
       apiJson("/v1/stats"),
       apiJson("/v1/replays?limit=500"),
+      apiJson("/v1/online/history?hours=48&days="+DAILY_DAYS).catch(()=>null),
     ]);
-    ALL = rp.replays || []; NEXT = rp.next || null; STATS = st;
+    ALL = rp.replays || []; NEXT = rp.next || null; STATS = st; ONLINE_HIST = oh;
+    $("gate").hidden = true; $("app").hidden = false; $("hdr-ctrl").hidden = false;
+    startLive();
     show();
   } catch(err) {
-    $("cards").innerHTML = ""; $("btn-older").hidden = true;
-    $("tbody").innerHTML = `<tr><td colspan="9" class="mut">${esc(err.message||err)}</td></tr>`;
+    sessionStorage.removeItem("light_read_token"); TOKEN = "";
+    lockUI(err.message || String(err));
   }
 }
 async function older(){
@@ -172,15 +306,31 @@ async function older(){
 }
 function show(){
     const st = STATS;
-    const aiGames = ALL.filter(m=>m.recorded_by && m.recorded_by!=="human" && m.winner!=null);
-    const aiWins = aiGames.filter(m=>m.winner===m.recorded_side).length;
-    const wr = aiGames.length ? Math.round(100*aiWins/aiGames.length)+"%" : "—";
-    $("cards").innerHTML = [
-      ["Total Replays", st.total_replays ?? ALL.length],
-      ["AI Win Rate", `${wr} (${aiWins}W-${aiGames.length-aiWins}L)`],
-      ["Modes", Object.keys(st.by_mode||{}).length],
-      ["Models", Object.keys(st.by_model||{}).length],
-    ].map(([k,v])=>`<div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+    const aiRows = (st.model_stats || []).filter(r=>r.model && r.model!=="human");
+    const aiWins = aiRows.reduce((a,r)=>a+(r.wins||0), 0);
+    const aiLosses = aiRows.reduce((a,r)=>a+(r.losses||0), 0);
+    const aiDecided = aiWins + aiLosses;
+    const wrNum = aiDecided ? Math.round(100*aiWins/aiDecided) : null;
+    const wrCol = wrNum == null ? "var(--mut)" : wrNum >= 60 ? "var(--ok)" : wrNum >= 45 ? "#fbbf24" : "var(--bad)";
+    const games7d = (st.model_stats_7d || []).reduce((a,r)=>a+(r.games||0), 0);
+    const topPool = (st.model_stats_7d && st.model_stats_7d.length ? st.model_stats_7d : st.model_stats || [])
+      .filter(r=>r.model && r.model!=="human" && ((r.wins||0)+(r.losses||0)) >= 5);
+    const topModel = topPool.sort((a,b)=>((b.wins||0)/((b.wins||0)+(b.losses||0))) - ((a.wins||0)/((a.wins||0)+(a.losses||0))) || (b.games||0)-(a.games||0))[0];
+    const topWr = topModel ? Math.round(100 * topModel.wins / (topModel.wins + topModel.losses)) : null;
+    const cur = ONLINE_HIST && ONLINE_HIST.current;
+    const replaysCard = `<div class="card"><div class="k">Total Replays</div><div class="v">${esc(st.total_replays ?? ALL.length)}</div>` +
+      `<div class="sub"><span><b>${esc(games7d)}</b> last 7d</span><span>${esc(Object.keys(st.by_model||{}).length)} models · ${esc(Object.keys(st.by_mode||{}).length)} modes</span></div></div>`;
+    const wrCard = `<div class="card"><div class="k">AI Win Rate</div><div class="v" style="color:${wrCol}">${wrNum==null?"—":wrNum+"%"}</div>` +
+      (aiDecided ? `<div class="wl-bar"><div class="w" style="width:${wrNum}%"></div><div class="l" style="width:${100-wrNum}%"></div></div>` +
+        `<div class="sub"><span><b class="win">${aiWins}</b> W</span><span><b class="loss">${aiLosses}</b> L</span></div>` : "") + `</div>`;
+    const topCard = `<div class="card"><div class="k">Top Model (7D)</div>` +
+      (topModel ? `<div class="v" style="color:var(--cy)">${topWr}%</div>` +
+        `<div class="sub"><span class="sub-name">${esc(topModel.model.replace(/^ai:/,""))}</span><span>${topModel.wins}W-${topModel.losses}L</span>${topModel.avg_trophies!=null?`<span>🏆${esc(topModel.avg_trophies)}</span>`:""}</div>`
+      : `<div class="v mut">—</div><div class="sub"><span>Needs 5+ decided games</span></div>`) + `</div>`;
+    renderLive(cur);
+    $("cards").innerHTML = replaysCard + wrCard + topCard;
+    renderCharts();
+    renderModelStats();
 
     const keepMode=$("f-mode").value, keepModel=$("f-model").value;
     const modes=[...new Set(ALL.map(modeOf))].sort();
@@ -317,6 +467,144 @@ $("p-toggle").onclick=()=>{
 $("p-slider").oninput=e=>{ FIDX=Number(e.target.value); drawFrame(FIDX); };
 $("m-close").onclick=()=>{ stopPlay(); $("modal-bg").classList.remove("open"); };
 $("modal-bg").onclick=e=>{ if(e.target===$("modal-bg")){ stopPlay(); $("modal-bg").classList.remove("open"); } };
+function renderSvgChart(series, labels, emptyMsg){
+  const W=580, H=190, L=38, R=14, T=12, B=26, pw=W-L-R, ph=H-T-B;
+  const n = labels.length;
+  if(!n) return `<div class="mut" style="padding:52px 0;text-align:center">${esc(emptyMsg)}</div>`;
+  let ymax = 1;
+  for(const s of series) for(const v of s.values) if(v > ymax) ymax = v;
+  const step = Math.max(1, Math.ceil(ymax / 4));
+  const yTop = step * 4;
+  const xOf = i => L + (n === 1 ? pw / 2 : (i / (n - 1)) * pw);
+  const yOf = v => T + ph - (v / yTop) * ph;
+  let svg = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
+  for(let g=0; g<=4; g++){
+    const val = g * step, y = yOf(val).toFixed(1);
+    svg += `<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" stroke="#252c39" stroke-width="1"/>`;
+    svg += `<text x="${L-6}" y="${(+y+3.5).toFixed(1)}" fill="#9aa4b6" font-size="10" text-anchor="end">${val}</text>`;
+  }
+  const tickEvery = Math.max(1, Math.ceil(n / 7));
+  for(let i=0; i<n; i++){
+    if(i % tickEvery === 0 || i === n - 1){
+      const x = xOf(i).toFixed(1);
+      svg += `<line x1="${x}" y1="${T}" x2="${x}" y2="${H-B}" stroke="#1f2633" stroke-width="1"/>`;
+      svg += `<text x="${x}" y="${H-8}" fill="#9aa4b6" font-size="10" text-anchor="middle">${esc(labels[i])}</text>`;
+    }
+  }
+  for(const s of series){
+    const pts = s.values.map((v,i)=>`${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+    if(n > 1) svg += `<polyline fill="none" stroke="${s.color}" stroke-width="2" points="${pts}"/>`;
+    for(let i=0; i<n; i++){
+      const cx = xOf(i).toFixed(1), cy = yOf(s.values[i]).toFixed(1);
+      svg += `<circle cx="${cx}" cy="${cy}" r="${n > 45 ? 2.2 : 3.4}" fill="#0e1116" stroke="${s.color}" stroke-width="2"><title>${esc(s.tips[i])}</title></circle>`;
+    }
+  }
+  return svg + "</svg>";
+}
+function renderCharts(){
+  if(!ONLINE_HIST){ $("charts").hidden = true; return; }
+  $("charts").hidden = false;
+  const hourly = (ONLINE_HIST.hourly || []).slice(-24);
+  const hKey = HOURLY_METRIC === "playing" ? "playing" : "online";
+  const hColor = hKey === "playing" ? "#3ee08f" : "#3fe0ff";
+  const hLabels = hourly.map(r=>{
+    const d = new Date(r.ts * 1000);
+    return String(d.getHours()).padStart(2,"0")+"h";
+  });
+  const hTips = hourly.map(r=>{
+    const d = new Date(r.ts * 1000);
+    return `${d.toLocaleString()} · ${r.online} online, ${r.playing} playing`;
+  });
+  $("chart-hourly").innerHTML = renderSvgChart(
+    [{ color: hColor, values: hourly.map(r=>r[hKey]), tips: hTips }],
+    hLabels,
+    "Hourly snapshots collect automatically every hour."
+  );
+  const cur = ONLINE_HIST.current || {};
+  const vers = Object.entries(cur.by_version || {}).map(([v,n])=>`v${v}: ${n}`).join(", ");
+  $("leg-hourly").innerHTML = `<span><span class="dot" style="background:${hColor}"></span>${hKey==="playing"?"Playing":"Online"} (last 24h, local time)</span>` +
+    (vers ? `<span>Now: ${esc(vers)}</span>` : "");
+
+  const daily = ONLINE_HIST.daily || [];
+  const dLabels = daily.map(r=>r.day);
+  $("chart-daily").innerHTML = renderSvgChart(
+    [
+      { color: "#38bdf8", values: daily.map(r=>r.peak_online), tips: daily.map(r=>`${r.day} · Peak ${r.peak_online} online (avg ${r.avg_online}), peak ${r.peak_playing} playing`) },
+      { color: "#a78bfa", values: daily.map(r=>r.avg_online), tips: daily.map(r=>`${r.day} · Avg ${r.avg_online} online (${r.samples} hourly samples)`) },
+    ],
+    dLabels,
+    "Daily history will appear as hourly snapshots accumulate."
+  );
+  $("leg-daily").innerHTML = `<span><span class="dot" style="background:#38bdf8"></span>Daily peak online</span><span><span class="dot" style="background:#a78bfa"></span>Daily average online</span>`;
+}
+
+function renderModelStats(){
+  const rows = (MSTATS_WIN === "7d" ? STATS.model_stats_7d : STATS.model_stats) || [];
+  if(!rows.length){ $("mstats").hidden = true; return; }
+  $("mstats").hidden = false;
+  const curModel = $("f-model").value;
+  $("mstats-body").innerHTML = rows.map(r=>{
+    const decided = (r.wins||0) + (r.losses||0);
+    const pct = decided ? Math.round(100 * (r.wins||0) / decided) : null;
+    const col = pct == null ? "#9aa4b6" : pct >= 60 ? "#3ee08f" : pct >= 45 ? "#ffb020" : "#fb4e6d";
+    const rt = [r.avg_trophies!=null?`🏆 ${r.avg_trophies}`:"", r.avg_medals!=null?`🏅 ${r.avg_medals}`:""].filter(Boolean).join(" · ") || "—";
+    const wl = `${r.wins||0}W - ${r.losses||0}L` + (r.draws ? ` - ${r.draws}D` : "");
+    return `<tr data-m="${esc(r.model)}" class="${curModel===r.model?"sel":""}">
+      <td><strong>${esc(r.model)}</strong></td>
+      <td class="mono">${esc(r.games)}</td>
+      <td class="mut mono">${esc(wl)}</td>
+      <td><div class="wr-wrap"><span class="mono" style="color:${col};font-weight:700;min-width:38px">${pct==null?"—":pct+"%"}</span><div class="wr-bar"><div class="wr-fill" style="width:${pct??0}%;background:${col}"></div></div></div></td>
+      <td class="mono">${esc(rt)}</td>
+    </tr>`;
+  }).join("");
+}
+
+$("seg-mstats").onclick = e=>{
+  const b = e.target.closest("button[data-win]");
+  if(!b) return;
+  MSTATS_WIN = b.dataset.win;
+  for(const x of $("seg-mstats").querySelectorAll("button")) x.classList.toggle("on", x===b);
+  renderModelStats();
+};
+$("mstats-body").onclick = e=>{
+  const tr = e.target.closest("tr[data-m]");
+  if(!tr) return;
+  const m = tr.dataset.m;
+  $("f-model").value = $("f-model").value === m ? "" : m;
+  renderModelStats();
+  render();
+};
+
+$("seg-hourly").onclick = e=>{
+  const b = e.target.closest("button[data-metric]");
+  if(!b) return;
+  HOURLY_METRIC = b.dataset.metric;
+  for(const x of $("seg-hourly").querySelectorAll("button")) x.classList.toggle("on", x===b);
+  renderCharts();
+};
+$("seg-daily").onclick = async e=>{
+  const b = e.target.closest("button[data-days]");
+  if(!b) return;
+  DAILY_DAYS = b.dataset.days;
+  for(const x of $("seg-daily").querySelectorAll("button")) x.classList.toggle("on", x===b);
+  try {
+    ONLINE_HIST = await apiJson("/v1/online/history?hours=48&days="+DAILY_DAYS);
+    renderCharts();
+  } catch(_e){}
+};
+
+function signIn(){
+  TOKEN = $("tok-in").value.trim();
+  if(!TOKEN){ $("gate-err").textContent = "Enter a read token."; return; }
+  sessionStorage.setItem("light_read_token", TOKEN);
+  load();
+}
+$("btn-open").onclick = signIn;
+$("tok-in").onkeydown = e=>{ if(e.key==="Enter") signIn(); };
+$("btn-logout").onclick = ()=>{
+  sessionStorage.removeItem("light_read_token"); TOKEN = ""; $("tok-in").value = "";
+  lockUI("");
+};
 $("btn-refresh").onclick=load; $("btn-older").onclick=older;
 $("f-mode").onchange=render; $("f-model").onchange=render; $("f-q").oninput=render;
 // A cell that starts with = + - @ is a formula for Excel: keep it as text.
