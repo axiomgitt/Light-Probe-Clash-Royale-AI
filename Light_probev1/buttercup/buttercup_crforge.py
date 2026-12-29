@@ -69,7 +69,7 @@ class Model:
         from live_bot.buttercup_model_v3 import from_payload_v3
         from live_bot.spatial_decision_policy_v2 import fast_tensorizer
         torch.set_num_threads(1)  # the work is on the GPU; keep the CPU free
-        payload = torch.load(path, map_location='cpu', weights_only=False)
+        payload = torch.load(path, map_location='cpu', weights_only=True)
         self.metadata = payload['metadata']
         if device == 'auto':
             device = 'cuda' if torch.cuda.is_available() else 'cpu'

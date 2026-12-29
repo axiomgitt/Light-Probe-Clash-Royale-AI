@@ -322,6 +322,7 @@ class RatingTest(unittest.TestCase):
         auto = mock.Mock()
         auto._in_battle.return_value = False
         auto._screen_kind.return_value = "result"
+        auto.stop_reason = ""
         auto._friendly_result.return_value = False
         auto._screen.return_value = (2, 2, b"\x00" * 16)
         auto.start_next_match.return_value = True

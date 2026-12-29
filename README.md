@@ -14,12 +14,24 @@ An AI that plays Clash Royale and Null's Royale on the MuMu Player emulator (Win
 
 ## Install
 
+1. Download **LightAI-Setup** from the [latest release](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest) and run it.
+   It brings everything Light AI needs, Python included, and can copy your models, battles and settings from an older Light AI folder.
+   Windows may say *unknown publisher*, because the Setup is not signed: **More info**, then **Run anyway**.
+2. Install **MuMu Player 12** and open Clash Royale in it. Set the screen to **900x2000**, **1080x2400** or **720x1600**.
+3. Start **Light AI**, open **Models & Bridges** and click **Install** on a model (see below).
+4. Click **Check MuMu**, then **PLAY**.
+
+**Updates:** Light AI tells you when there is a new version, and one click installs it. *Setup & settings > App & updates* can do it
+automatically. Your models, battles and settings are kept.
+
+<details><summary>Without the Setup (from the source files)</summary>
+
 1. Install **Python 3.12 (64-bit)** and tick *Add python.exe to PATH*. Newer versions do not work with torch 2.5.1.
-2. Download this repository and put the `Light_probev1` folder somewhere **outside OneDrive** (it needs about 2 GB), then run `install.bat` once.
-   It must end with *Installation complete*.
-3. Install **MuMu Player 12** and open Clash Royale in it. Set the screen to **900x2000**, **1080x2400** or **720x1600**.
-4. Get a model: open **Models & Bridges** and click **Install** (see below).
-5. Start `LightAI.exe`, click **Check MuMu**, then **PLAY**.
+2. Download this repository, put the `Light_probev1` folder **outside OneDrive** (it needs about 2 GB), and run `install.bat` once.
+   It must end with *Installation complete*. Then start Light AI with `.venv\Scripts\python.exe agent\light_app.py`.
+3. `LightAI.exe` is not in the repository any more: it comes with the Setup, in the releases.
+
+</details>
 
 ## Models
 
@@ -37,11 +49,11 @@ For any other model, use **+ Import model** or put the file in `modele/`. Light 
 | Kylmaro Plan C | Plan C trained further, install it from *Models & Bridges* | Evo Furnace / Hero E-Wiz |
 | Buttercup by B) | huggingface.co/beeahk/buttercup-clash-royale-ai-model | Elite Barbarians / Battle Ram |
 | Mastermind v1 | github.com/Mr-Badass2/mastermind-v1, install it from *Models & Bridges* | Any deck |
+| CRYPtonite v0.5 | huggingface.co/crip-torium/CRYPtonite, install it from *Models & Bridges* (non-commercial use only) | Any deck |
 | cr-rl / PPO | github.com/Superbaaaaber/cr-rl-public (releases) | General |
 
-**GolemSmash** follows the rules of its author: always plain taps, and from v3 on ADB + root only (Rootless is switched off
-while it is selected, so there is nothing to change in Light AI: just turn root on in the MuMu settings). Your settings
-for the other models do not change.
+**GolemSmash** follows the rules of its author: always plain taps, and its own deck. From v3 on, its author asks for
+ADB + root; Rootless works too, the choice is yours. Your settings for the other models do not change.
 
 A model marked *old format* was made for another version of the network and cannot be loaded.
 
@@ -61,7 +73,7 @@ exact taps.
 
 | What you see | What to do |
 | --- | --- |
-| *Light AI is not installed yet* | Run `install.bat`. |
+| *Light AI is not fully installed* | Run LightAI-Setup again (or `install.bat` if you use the source files). |
 | *Windows refused access to MuMu's memory* | Start MuMu normally, not as administrator. |
 | *Clash Royale was not found in MuMu* | Open the game and wait for the main screen. |
 | *This Clash Royale version is not supported* | The game was updated. Wait for a Light AI update. |
@@ -70,27 +82,48 @@ exact taps.
 | *no battle found yet* | Normal in the menu: start a battle. |
 | *the battle could not be read for 30 s* | The game closed or froze. Light AI waits 90 s for the battle to come back, then stops: open the game again in MuMu and press **PLAY**. |
 | Deck copy does not work | It needs MuMu's ADB, even in Rootless mode. Check the ADB address in Settings. |
-| Cards are not placed | Check the screen size (step 3). |
+| Cards are not placed | Check the screen size (step 2). |
 | Antivirus alert | `LightAI.exe` is not signed and reads another program's memory. You can run `agent/light_app.py` from source instead (`pip install pywebview`). |
 
 ## Recordings
 
 Every battle Light AI plays is recorded in `recordings/replays.db`, on your PC only: what was on the board, your cards,
-the opponent's cards once they have landed, and the result. No account id or player name is written, and nothing is sent.
+the opponent's cards once they have landed, and the result. No account id or player name is written.
+No battle is sent unless you turn on **Share my battles**.
 It takes about 0.5 MB per battle. You can delete the file at any time when Light AI is closed.
 
 ```
 .venv\Scripts\python.exe agent\recordings.py list
 ```
 
+### Players online
+
+While it is open, Light AI sends a small signal every 10 minutes, to know how many people use it: a random number (a new
+one each time it opens), its version, and if the AI is playing. It goes to `presence.ofthevalley.cc`, run by the Light AI
+team. No name, no account, and the IP address is not stored. The number of players shows next to *System status*.
+Turn it off with *Setup & settings > App & updates > Count me*: you are no longer counted, the number is still shown.
+
+### Share my battles (optional, off by default)
+
+It is up to you. Light AI asks once, and you can change your answer at any time in *Setup & settings > Battle replays*.
+If you say yes, **every battle recorded on this PC is sent**: the old ones, the next ones, and the ones you played yourself
+while it was recording. They go to `telemetry.ofthevalley.cc`, run by the Light AI team, and are used to train and improve
+Clash Royale AI models.
+
+- **Sent:** what happened on the board, the decks and cards of both players, their trophies or medals when known, the
+  result, the game mode and arena, the day (not the time), the AI model, the versions of Light AI and the game, and a few
+  technical numbers (AI settings, speed, cards placed).
+- **Not sent:** names, clans, account numbers, and battles played with a private model. The IP address is not stored.
+- Each battle is sent once it is finished. **Battles already sent cannot be taken back.**
+
 ## Tests
 
 ```
 cd Light_probev1\agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_ui_window
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit
 ```
 
 ## Licence and credits
 
 MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/Light_probev1/CREDITS.md): other parts keep their own licences.
-Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by Mr-Badass2 · CRForge · TowerBench ·
+Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by Mr-Badass2 · CRYPtonite by crip-torium (CC BY-NC 4.0) · CRForge · TowerBench ·

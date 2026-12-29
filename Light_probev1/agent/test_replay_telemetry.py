@@ -2,14 +2,21 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
+import os
+import re
 import sqlite3
 import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 AGENT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = AGENT_DIR.parent
@@ -282,6 +289,7 @@ class TestReplayTelemetry(unittest.TestCase):
 
             # Start local telemetry server and upload pending matches
             srv_dir = Path(td) / "srv_data"
+            self.enterContext(mock.patch.object(telemetry_uploader, "MIN_FRAMES", 1))
             srv = create_server("127.0.0.1", 0, srv_dir)
             port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -293,17 +301,17 @@ class TestReplayTelemetry(unittest.TestCase):
                 self.assertEqual(res1["uploaded"], [1])
                 self.assertEqual(res1["skipped"], [2])
 
-                # Second call should find 0 pending matches
+                # Second call: nothing new to send; the private one is looked at again, never sent
                 res2 = telemetry_uploader.upload_pending(db_path, url, pace_s=0)
                 self.assertTrue(res2["ok"])
-                self.assertEqual(res2["total"], 0)
+                self.assertEqual((res2["uploaded"], res2["skipped"]), ([], [2]))
 
                 index_lines = (srv_dir / "index.jsonl").read_text("utf-8").splitlines()
                 self.assertEqual(len(index_lines), 1)
                 idx = json.loads(index_lines[0])
                 self.assertEqual(idx["mode"], "Ultimate Champion")
                 self.assertEqual((idx["medals0"], idx["medals1"]), (1796, 1794))
-                self.assertEqual(idx["recorded_by"], "ai:planc.pt")
+                self.assertEqual(idx["recorded_by"], "ai:PlanC-EntityV2-106780410.pt")   # catalog name, not the local file
                 self.assertTrue(idx["has_frames"])
                 self.assertNotIn("received_at_utc", idx)
                 self.assertEqual(len(idx["received_on"]), 10)
@@ -349,6 +357,374 @@ class TestReplayTelemetry(unittest.TestCase):
                         "checkpoint_sha256", "uploaded_at"):
                 self.assertIn(col, cols)
             self.assertEqual(telemetry_uploader.pending_match_ids(db_path), [1])
+
+
+PLANC = "a0d98905dcdb51c50def569b33c96351b5f7ce6d17078ef439e19d7ac75ac0b3"
+
+
+class TestUploaderSafety(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.db = self.dir / "replays.db"
+        self.models = self.dir / "modele"
+        self.models.mkdir()
+        self.page = b'{"ok": true}'
+        telemetry_uploader._REMOTE_MODELS_CACHE.clear()
+
+    def battle(self, by: str, sha: str | None = None, frames: int = 30, extra: str = "") -> int:
+        db = connect(self.db)
+        with db:
+            mid = db.execute("INSERT INTO matches (format, recorded_on, game, recorded_side, recorded_by, checkpoint_sha256,"
+                             " trophies0, trophies1, frames) VALUES ('light-ticks.v1','2026-12-01','cr',0,?,?,9123,9087,?)",
+                             (by, sha, frames)).lastrowid
+            lines = "".join(json.dumps({"tick": i, "n": mid, "objects": []})[:-1] + extra + "}\n" for i in range(frames))
+            db.execute("INSERT INTO frames VALUES (?, 'jsonl+zlib', ?)", (mid, zlib.compress(lines.encode())))
+        db.close()
+        return int(mid)
+
+    def serve(self, answers: list) -> str:
+        """A local server that gives these answers in turn (then 200) and keeps what it received."""
+        self.got: list[dict] = []
+        test = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.reply(404, {})
+
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                code, headers = answers.pop(0) if answers else (200, {})
+                if code == 200:
+                    test.got.append(json.loads(gzip.decompress(body)))
+                self.reply(code, headers)
+
+            def reply(self, code: int, headers: dict) -> None:
+                self.send_response(code)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                page = test.page if code == 200 else b"{}"
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+
+            def log_message(self, *a) -> None:
+                return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}/v1/replays"
+
+    def pending(self, url: str, **kw) -> dict:
+        return telemetry_uploader.upload_pending(self.db, url, pace_s=0, models_dir=self.models, **kw)
+
+    def test_old_battles_are_sent_with_exact_trophies(self) -> None:
+        self.battle("ai:PlanC-EntityV2-106780410.pt")       # catalog name, file gone
+        self.battle("human")
+        (self.models / "mine.pt").write_bytes(b"a private model")
+        os.utime(self.models / "mine.pt", (1_700_000_000,) * 2)
+        self.battle("ai:mine.pt")
+        self.battle("ai:model.onnx")                          # says nothing about the model
+        self.battle("ai:unknown.pt")
+        res = self.pending(self.serve([]))
+        self.assertEqual((res["uploaded"], res["skipped"]), ([1, 2], [3, 4, 5]))
+        m = self.got[0]["match"]
+        self.assertEqual((m["checkpoint_sha256"], m["checkpoint_inferred"]), (PLANC, 1))
+        self.assertEqual((m["trophies0"], m["trophies1"]), (9123, 9087))
+        self.assertNotIn("mine", json.dumps(self.got))
+
+    def test_a_private_model_under_a_public_name_is_not_sent(self) -> None:
+        (self.models / "PlanC-EntityV2-106780410.pt").write_bytes(b"something else")
+        os.utime(self.models / "PlanC-EntityV2-106780410.pt", (1_700_000_000,) * 2)
+        self.battle("ai:PlanC-EntityV2-106780410.pt")
+        self.assertEqual(self.pending(self.serve([]))["skipped"], [1])
+
+    def test_the_local_file_name_is_not_sent(self) -> None:
+        self.battle("ai:John Smith copy.pt", PLANC)
+        self.pending(self.serve([]))
+        self.assertEqual(self.got[0]["match"]["recorded_by"], "ai:PlanC-EntityV2-106780410.pt")
+
+    def test_only_listed_columns_are_sent(self) -> None:
+        self.battle("human")
+        db = connect(self.db)
+        with db:
+            db.execute("ALTER TABLE matches ADD COLUMN secret TEXT")
+            db.execute("UPDATE matches SET secret = 'x'")
+        db.close()
+        self.pending(self.serve([]))
+        self.assertEqual(set(self.got[0]["match"]), set(telemetry_uploader.MATCH_FIELDS))
+
+    def test_frames_with_an_account_field_are_not_sent(self) -> None:
+        self.battle("human", extra=', "accountIdLow": 5')
+        res = self.pending(self.serve([]))
+        self.assertEqual((res["uploaded"], len(res["failed"]), self.got), ([], 1, []))
+
+    def test_too_many_requests_waits_then_sends_everything(self) -> None:
+        for _ in range(5):
+            self.battle("human")
+        url = self.serve([(200, {}), (429, {"Retry-After": "1"}), (429, {"Retry-After": "1"})])
+        res = self.pending(url)
+        self.assertEqual((res["uploaded"], res["failed"]), ([1, 2, 3, 4, 5], []))
+
+    def test_turning_it_off_stops_the_wait(self) -> None:
+        self.battle("human")
+        stop = threading.Event()
+        threading.Timer(0.6, stop.set).start()
+        t0 = time.monotonic()
+        res = self.pending(self.serve([(429, {"Retry-After": "60"})]), should_pause=stop.is_set)
+        self.assertTrue(res["paused"])
+        self.assertLess(time.monotonic() - t0, 5)
+
+    def test_a_dead_server_is_not_asked_for_every_battle(self) -> None:
+        for _ in range(10):
+            self.battle("human")
+        self.assertEqual(len(self.pending(self.serve([(500, {})] * 10))["failed"]), 3)
+
+    def test_redirects_are_not_followed_and_https_is_required(self) -> None:
+        self.battle("human")
+        other = self.serve([])
+        res = self.pending(self.serve([(302, {"Location": other})] * 3))
+        self.assertEqual((res["uploaded"], self.got), ([], []))
+        for bad in ("http://example.com/v1/replays", "file:///c:/x", "https://a:b@example.com/", "", "ftp://127.0.0.1/"):
+            with self.assertRaises(ValueError):
+                telemetry_uploader.upload_match(self.db, 1, bad)
+
+    def ids(self) -> list[int]:
+        return telemetry_uploader.pending_match_ids(self.db)
+
+    def test_failing_battles_never_block_the_others(self) -> None:
+        for _ in range(6):
+            self.battle("human")
+        url = self.serve([(500, {})] * 3)                      # the three oldest fail, the run ends
+        self.assertEqual(len(self.pending(url)["failed"]), 3)
+        self.assertEqual(self.ids(), [4, 5, 6, 1, 2, 3])
+        self.assertEqual(self.pending(url)["uploaded"], [4, 5, 6, 1, 2, 3])
+
+    def test_a_refused_battle_is_not_sent_at_every_start(self) -> None:
+        self.battle("human")
+        self.battle("human")
+        url = self.serve([(400, {})])
+        self.assertEqual((self.pending(url)["uploaded"], self.ids()), ([2], []))
+        db = connect(self.db)
+        with db:
+            db.execute("UPDATE matches SET upload_after = '2026-01-01' WHERE id = 1")
+        db.close()
+        self.assertEqual(self.ids(), [1])                       # proposed again a month later
+
+    def test_a_closed_or_full_server_is_asked_once(self) -> None:
+        for code in (401, 403, 404, 507):
+            self.battle("human")
+            n = len(self.ids())
+            res = self.pending(self.serve([(code, {})] * 9))
+            self.assertEqual((len(res["failed"]), len(self.ids()), self.got), (1, n, []), code)
+
+    def test_a_model_file_newer_than_the_battle_proves_nothing(self) -> None:
+        (self.models / "PlanC-EntityV2-106780410.pt").write_bytes(b"put there today")
+        self.battle("ai:PlanC-EntityV2-106780410.pt")           # played on 2026-12-01
+        self.battle("ai:sfnet-standard-free.pt", PLANC)
+        os.utime(self.models / "PlanC-EntityV2-106780410.pt", (4_000_000_000,) * 2)
+        self.assertEqual(self.pending(self.serve([]))["skipped"], [1, 2])
+
+    def test_infers_public_checkpoint_for_legacy_ai_match(self) -> None:
+        """Lily's case: an old battle without a hash gets it from the catalog, a private model stays here."""
+        self.battle("ai:v7_upd_300.pt")
+        self.battle("ai:private_model.pt")
+        self.battle("ai:V7_UPD_300.PT")                         # not the catalog's name: no guess
+        res = self.pending(self.serve([]))
+        self.assertEqual((res["uploaded"], res["skipped"]), ([1], [2, 3]))
+        m = self.got[0]["match"]
+        self.assertEqual((m["checkpoint_sha256"][:8], m["checkpoint_inferred"]), ("8c1da4ec", 1))
+        self.assertEqual(self.ids(), [2, 3])                    # looked at again later: it may become public
+
+    def server_list(self, answer) -> str:
+        """The server's list of public models: `answer()` gives the text, or raises."""
+        class Opener:
+            def open(self, req, timeout):
+                return io.BytesIO(answer().encode())
+        self.enterContext(mock.patch.object(telemetry_uploader, "_build_opener", Opener))
+        return "https://x.example/v1/replays"
+
+    def test_sfnet_is_never_sent_even_if_the_server_lists_it(self) -> None:
+        sf = next(iter(telemetry_uploader.PRIVATE_HASHES))
+        url = self.server_list(lambda: json.dumps({"sha256": [sf, "AB" * 32, "z" * 64, 5, None]}))
+        allowed = telemetry_uploader.public_model_hashes(url)
+        self.assertNotIn(sf, allowed)
+        self.assertEqual(allowed - set(telemetry_uploader.catalog_models()), {"ab" * 32})
+        allowed = allowed | {sf}
+        for by, sha, bridge in (("ai:renamed.pt", sf, "Light V4"), ("ai:renamed.pt", sf.upper(), None), ("ai:SF-Net v2.pt", PLANC, None),
+                                ("ai:sf_net.pt", PLANC, None), ("ai:renamed.pt", PLANC, "SF-Net")):
+            m = {"recorded_by": by, "checkpoint_sha256": sha, "model_bridge": bridge, "recorded_on": "2026-12-01"}
+            self.assertFalse(telemetry_uploader.is_public_model_match(m, allowed, self.models), m)
+        self.assertTrue(telemetry_uploader.is_public_model_match({"recorded_by": "ai:renamed.pt", "checkpoint_sha256": PLANC}, allowed))
+        self.battle("ai:renamed.pt", PLANC)
+        db = connect(self.db)
+        with db:
+            db.execute("UPDATE matches SET model_bridge = 'SF-Net'")
+        db.close()
+        self.assertEqual(telemetry_uploader.upload_match(self.db, 1, url, allowed_hashes=allowed)["skipped"], "private_model")
+
+    def test_a_model_the_server_knows_is_sent_and_a_silent_server_is_asked_again_soon(self) -> None:
+        new = "cd" * 32
+        answers = [OSError("down"), json.dumps({"sha256": [new]}), OSError("down"), "<html>", '{"sha256": null}']
+
+        def answer() -> str:
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        url = self.server_list(answer)
+        clock = [1000.0]
+        self.enterContext(mock.patch.object(telemetry_uploader.time, "monotonic", lambda: clock[0]))
+        known = lambda: new in telemetry_uploader.public_model_hashes(url)  # noqa: E731
+        self.assertEqual((known(), known(), len(answers)), (False, False, 4))
+        clock[0] += 301
+        self.assertEqual((known(), known(), len(answers)), (True, True, 3))
+        for left in (2, 1, 0):                                  # no usable answer: the last list stays
+            clock[0] += 3601
+            self.assertEqual((known(), len(answers)), (True, left))
+
+    def test_the_catalog_and_the_server_have_the_same_built_in_models(self) -> None:
+        text = (ROOT_DIR / "telemetry_server/cloudflare_worker/worker.js").read_text("utf-8")
+        block = text.split("const DEFAULT_PUBLIC_MODELS = new Map([", 1)[1].split("]);", 1)[0]
+        self.assertEqual(dict(re.findall(r'\["([0-9a-f]{64})", "([^"]+)"\]', block)), telemetry_uploader.catalog_models())
+        private = text.split("const PRIVATE_MODELS = new Set([", 1)[1].split("]", 1)[0]
+        self.assertEqual(set(re.findall(r"[0-9a-f]{64}", private)), telemetry_uploader.PRIVATE_HASHES)
+
+    def test_switched_off_at_the_last_moment(self) -> None:
+        self.battle("human")
+        url = self.serve([])
+        with self.assertRaises(telemetry_uploader.Stopped):
+            telemetry_uploader.upload_match(self.db, 1, url, allowed=lambda: False)
+        self.assertEqual((self.got, self.ids()), ([], [1]))
+        telemetry_uploader.upload_match(self.db, 1, url, allowed=lambda: True)
+        self.assertEqual(telemetry_uploader.upload_match(self.db, 1, url)["skipped"], "already_sent")
+        self.assertEqual(len(self.got), 1)
+
+    def test_long_battles_get_more_time(self) -> None:
+        seen = []
+
+        class Opener:
+            def open(self, req, timeout):
+                seen.append(timeout)
+                raise OSError("stop here")
+        with mock.patch.object(telemetry_uploader, "_build_opener", Opener):
+            for blob in ("", os.urandom(700_000).hex()):
+                with self.assertRaises(OSError):
+                    telemetry_uploader._post_gzip_json("https://x.example/", {"a": blob})
+        self.assertEqual(seen[0], 20.0)
+        self.assertGreater(seen[1], 25.0)
+
+    def test_two_programs_upgrade_an_old_file_together(self) -> None:
+        for turn in range(5):
+            path = self.dir / f"old{turn}.db"
+            con = sqlite3.connect(str(path))
+            con.executescript("CREATE TABLE matches (id INTEGER PRIMARY KEY, format TEXT, recorded_on TEXT);"
+                              "CREATE TABLE plays (match_id INTEGER, side INTEGER, tap_tick INTEGER);")
+            con.close()
+            errors, gate = [], threading.Barrier(6)
+
+            def go() -> None:
+                gate.wait()
+                try:
+                    connect(path).close()
+                except Exception as err:
+                    errors.append(err)
+            ts = [threading.Thread(target=go) for _ in range(6)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            self.assertEqual(errors, [])
+
+    def test_short_battles_stay_here(self) -> None:
+        self.battle("human", frames=11)
+        self.assertEqual(self.pending(self.serve([]))["skipped"], [1])
+
+    def test_the_bridge_obeys_the_switch(self) -> None:
+        prefs = self.dir / "launcher_prefs.json"
+        self.assertTrue(telemetry_uploader.still_allowed(prefs))
+        for text, want in (('{"app": {"telemetry": true}}', True), ('{"app": {"telemetry": false}}', False), ('{"app"', False), ("[]", False),
+                           ('{"app": {}}', False)):
+            prefs.write_text(text, "utf-8")
+            self.assertIs(telemetry_uploader.still_allowed(prefs), want)
+        self.assertNotIn("LIGHT_TELEMETRY_URL", (AGENT_DIR / "light_bridge.py").read_text("utf-8"))
+
+    def test_only_the_server_can_say_sent(self) -> None:
+        """A parked page or a wrong address answers 200 too: the battle stays to be sent."""
+        self.battle("human")
+        for self.page in (b"<html>parked</html>", b"", b'{"ok": false}', b"[]"):
+            res = telemetry_uploader.upload_pending(self.db, self.serve([]), pace_s=0)
+            self.assertEqual((res["uploaded"], len(res["failed"])), ([], 1))
+            self.assertEqual(telemetry_uploader.pending_match_ids(self.db), [1])
+
+    def test_sfnet_label_on_a_human_battle_stays_here(self) -> None:
+        sfnet = next(iter(telemetry_uploader.PRIVATE_HASHES))
+        for m in ({"recorded_by": "human", "model_bridge": "SF-Net"}, {"recorded_by": "human", "checkpoint_sha256": sfnet}):
+            self.assertFalse(telemetry_uploader.is_public_model_match(m, set()))
+        self.assertTrue(telemetry_uploader.is_public_model_match({"recorded_by": "human"}, set()))
+
+    def test_off_means_no_request_at_all(self) -> None:
+        self.battle("human")
+        with mock.patch.object(telemetry_uploader, "_build_opener", side_effect=AssertionError("asked the server")):
+            with self.assertRaises(telemetry_uploader.Stopped):
+                telemetry_uploader.upload_match(self.db, 1, "http://127.0.0.1:9/v1/replays", allowed=lambda: False)
+
+
+class RootReaderInfo(unittest.TestCase):
+    """What the reader with root answers to battle-info, measured in a live battle on 2026-12-29."""
+    REFS = [{"root": "manager", "off": 168, "sub": 136, "name": "\0" * 8, "gid": 0},
+            {"root": "manager", "off": 168, "sub": 184, "name": "PvP_champion", "gid": 15000013},
+            {"root": "manager", "off": 168, "sub": 208, "name": "Arena_L10", "gid": 54000031},
+            {"root": "world", "off": 432, "sub": 24, "name": "Ladder", "gid": 72000006}]
+
+    def test_game_mode(self):
+        import light_bridge as b
+        self.assertEqual(b.game_mode_of_refs(self.REFS), {"game_mode": "Ladder", "game_mode_gid": 72000006})
+        self.assertEqual(b.game_mode_of_refs([*self.REFS, {"root": "world", "off": 432, "sub": 56, "name": "Template_48", "gid": 7}])["mode_template"], "Template_48")
+        self.assertEqual(b.game_mode_of_refs([{"root": "world", "off": 432, "sub": 24, "name": "\0" * 8, "gid": 0}]), {})
+        self.assertEqual(b.game_mode_of_refs(None), {})
+
+    def test_installed_version(self):
+        import light_bridge as b
+        from types import SimpleNamespace as NS
+        with mock.patch.object(b.subprocess, "run", return_value=NS(stdout=b"  versionCode=172612006 minSdk=32")):
+            self.assertEqual(b.installed_version("adb", "s", "p"), "172612006")
+        with mock.patch.object(b.subprocess, "run", return_value=NS(stdout=b"Unable to find package")):
+            self.assertIsNone(b.installed_version("adb", "s", "p"))
+        with mock.patch.object(b.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(b.installed_version("adb", "s", "p"))
+
+
+class DeckNames(unittest.TestCase):
+    def test_cards_of_a_full_deck_have_their_names(self):
+        ids = [26000000 + i for i in range(8)]
+        with tempfile.TemporaryDirectory() as td:
+            rec = TickRecorder(Path(td) / "r.db")
+            for t in (100, 105):
+                rec.add({"ok": True, "tick": t, "players": [{"owner": 0, "deck": [{"cardId": i, "cost": 3} for i in ids]}]})
+            mid = rec.finish(game="cr", arena=None, recorded_side=0, recorded_by="human", winner=0)
+            db = connect(Path(td) / "r.db")
+            deck = json.loads(db.execute("SELECT deck0 FROM matches WHERE id = ?", (mid,)).fetchone()[0])
+            db.close()
+        self.assertEqual([c["cardId"] for c in deck], ids)
+        self.assertTrue(all(c["name"] and c["cost"] == 3 for c in deck), deck)
+        self.assertEqual(deck[0]["name"], "Knight")
+
+
+class ModelBridgeName(unittest.TestCase):
+    def test_each_model_keeps_its_own_name(self):
+        import light_bridge
+        from types import SimpleNamespace as NS
+        import mastermind_adapter
+        import golemsmash_adapter
+        name = light_bridge.model_bridge_name
+        self.assertTrue(mastermind_adapter.MastermindLoaded.is_golemsmash and mastermind_adapter.MastermindLoaded.is_mastermind)
+        self.assertEqual(name(mastermind_adapter.MastermindLoaded), "Mastermind")      # was recorded as GolemSmash
+        self.assertEqual(name(golemsmash_adapter.GolemSmashLoaded), "GolemSmash")
+        for mark, want in (("is_sfnet", "SF-Net"), ("is_buttercup", "Buttercup"), ("is_planc", "Plan C"), ("is_cr_rl", "cr-rl")):
+            self.assertEqual(name(NS(**{mark: True})), want)
+        self.assertEqual(name(NS()), "Light V4")
 
 
 if __name__ == "__main__":

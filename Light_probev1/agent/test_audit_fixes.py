@@ -159,8 +159,7 @@ class JoinedLateTest(unittest.TestCase):
     def test_a_battle_joined_late_keeps_our_side(self):
         raw = {"players": [{"owner": 1, "hand": [{}]}, {"owner": 0, "hand": [{}]}]}
         with mock.patch.object(B, "_known_accounts", return_value=set()):
-            self.assertEqual(B._choose_owner(raw, nulls=False), (1, "probe order"))
-            self.assertIn("will be checked", B._choose_owner(raw, nulls=True)[1])
+            self.assertEqual(B._choose_owner(raw), (1, B.UNSURE_SIDE))         # then checked on screen
 
 
 class KeptLogTest(unittest.TestCase):

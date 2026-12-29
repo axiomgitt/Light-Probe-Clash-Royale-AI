@@ -1,4 +1,5 @@
-"""Lightweight stdlib-only local receiver for Light AI opt-in replay telemetry.
+"""Lightweight stdlib-only local receiver for Light AI opt-in replay telemetry. FOR TESTS ON THIS PC ONLY:
+it has no password and no upload limit, so it refuses to listen on the network. Online: cloudflare_worker/.
 
 Endpoints:
     POST /v1/replays   Accepts gzipped or plain JSON from agent/telemetry_uploader.py.
@@ -14,13 +15,27 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
+import zlib
 import threading
 from collections import Counter
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+
+MAX_BODY = 2 * 1024 * 1024
+MAX_JSON = 16 * 1024 * 1024
+
+
+def _gunzip(body: bytes) -> bytes:
+    dec = zlib.decompressobj(31)
+    out = dec.decompress(body, MAX_JSON)
+    if dec.unconsumed_tail:
+        raise ValueError("payload too large")
+    return out
 
 
 class ReplayStore:
@@ -35,8 +50,9 @@ class ReplayStore:
         match = payload.get("match")
         if not isinstance(match, dict):
             raise ValueError("Missing 'match' object in payload")
-        sha = str(payload.get("replay_sha256") or f"match_{int(datetime.now(timezone.utc).timestamp())}")
-        safe_sha = "".join(c for c in sha if c.isalnum() or c in ("-", "_"))[:64]
+        if not isinstance(payload.get("plays") or [], list):
+            raise ValueError("Invalid 'plays' list in payload")
+        safe_sha = hashlib.sha256(str(payload.get("frames_b64") or json.dumps(payload, sort_keys=True)).encode()).hexdigest()
         out_path = self.matches_dir / f"{safe_sha}.json.gz"
         raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         with self._lock:
@@ -127,14 +143,17 @@ def make_handler(store: ReplayStore):
             if self.path != "/v1/replays":
                 self._send(404, {"ok": False, "error": "not found"})
                 return
+            if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(415, {"ok": False, "error": "JSON only"})     # a web page cannot send this type here
+                return
             try:
                 length = int(self.headers.get("Content-Length") or "0")
-                if length <= 0 or length > 50 * 1024 * 1024:
+                if length <= 0 or length > MAX_BODY:
                     self._send(413, {"ok": False, "error": "invalid payload size"})
                     return
                 body = self.rfile.read(length)
                 if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
-                    body = gzip.decompress(body)
+                    body = _gunzip(body)
                 payload = json.loads(body.decode("utf-8"))
                 res = store.save(payload)
                 self._send(200, res)
@@ -148,6 +167,8 @@ def make_handler(store: ReplayStore):
 
 
 def create_server(host: str = "127.0.0.1", port: int = 8787, data_dir: str | Path = "telemetry_data") -> ThreadingHTTPServer:
+    if host not in ("127.0.0.1", "localhost"):
+        raise ValueError("this test server only listens on this PC (127.0.0.1)")
     store = ReplayStore(data_dir)
     return ThreadingHTTPServer((host, port), make_handler(store))
 

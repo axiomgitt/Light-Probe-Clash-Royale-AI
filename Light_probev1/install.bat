@@ -32,7 +32,7 @@ if errorlevel 1 (
 :deps
 echo Installing the packages, this can take several minutes...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
+".venv\Scripts\python.exe" -m pip install -r requirements.txt pywebview==6.2.1
 if errorlevel 1 (
     echo.
     echo ERROR: some packages were not installed. Check your Internet connection
@@ -40,7 +40,7 @@ if errorlevel 1 (
     goto fail
 )
 
-".venv\Scripts\python.exe" -c "import torch, numpy, yaml, onnxruntime, orjson, PIL, zstandard"
+".venv\Scripts\python.exe" -c "import torch, numpy, yaml, onnxruntime, orjson, PIL, zstandard, webview"
 if errorlevel 1 (
     echo.
     echo ERROR: the installation is not usable. Delete the .venv folder and run install.bat again.
@@ -48,7 +48,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Installation complete. You can now start LightAI.exe
+echo Installation complete. Start Light AI with:  .venv\Scripts\python.exe agent\light_app.py
 if not defined LIGHT_NO_PAUSE pause
 exit /b 0
 

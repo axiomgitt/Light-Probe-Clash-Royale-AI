@@ -1448,7 +1448,7 @@ class GolemSmashSession:
         out: dict[int, tuple[int, int]] = {}
         raw_t = (self.raw or {}).get('abilityTimers') if isinstance(self.raw, Mapping) else None
         for entry in raw_t or ():
-            if not isinstance(entry, Mapping):
+            if not isinstance(entry, Mapping) or entry.get('estimated'):      # Rootless adds guesses for the window: only the game's own timers count
                 continue
             own = entry.get('owner')
             if own is None or int(own) == self.owner:

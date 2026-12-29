@@ -14,6 +14,7 @@ from .mumu_memory import (
     MuMuPhysicalMemory, _ordered_mumu_vm_pids, instance_of_vm_command_line, process_command_line,
 )
 from .pc_memory import PCMemoryReader
+import local_side
 
 
 def _bridge_error(msg: str) -> Exception:
@@ -117,6 +118,9 @@ def friendly_error(err: BaseException) -> str:
     return f"Rootless reader error: {text}"
 
 
+SIDE_PROOF_TICKS = 20         # one second of battle
+
+
 class DuelPause(Exception):
     """Between two rounds of a duel: nothing to play."""
 
@@ -156,6 +160,11 @@ class RootlessProbe:
         self._enemy_view: Any = None
         self._enemy_gen: int = -1
         self._deck_key: tuple = ()
+        self._side_known = False              # our side is proved for the battle being read (local_side.py)
+        self._side_vote: tuple = ()           # (side, tick) of the proof waiting to be believed
+        self._side_hint = ""
+        self._my_account = 0                  # our account, once it was proved
+        self._sides: list[dict] | None = None
         try:
             self._attach()
         except Exception as err:
@@ -212,6 +221,7 @@ class RootlessProbe:
                 chk = self._convert_state(raw_check)
                 if not chk.get("ended"):
                     self._state_addr = str(addr)
+                    self._side_known, self._side_vote = False, ()
                     self._ended_frames = 0
                     self._last_ended_frame = None
                     self._generation += 1
@@ -405,7 +415,7 @@ class RootlessProbe:
             "deck": [],
             "cycle": [],
         }
-        # cr_reader.c / light_bridge._choose_owner() exige TOUJOURS le joueur local en players[0] !
+        # players[0] is our side: _settle_side() proves it, light_bridge checks it on screen when it cannot
         players = [me_player, opp_player]
 
         owner_w = offs["entity_owner_word"]
@@ -620,6 +630,52 @@ class RootlessProbe:
         if timers:
             out["abilityTimers"] = timers
 
+    def set_local_side(self, side: int, remember: bool = True) -> None:
+        """The bridge saw on screen which side is ours. A side already proved here is surer."""
+        if self._reader is None or side not in (0, 1) or self._side_known:
+            return
+        self._reader.own, self._side_known, self._deck_key = int(side), True, ()
+        if self._sides and remember:
+            self._my_account = self._sides[side]["account"]
+            local_side.remember_account(self._my_account)
+
+    def side_frame(self) -> dict[str, Any] | None:
+        """Hand and elixir of both sides while ours is not proved, only to find out who played a card. Never given to
+        the models: an opponent's hand is not something a player can see."""
+        if self._side_known or not self._sides:
+            return None
+        return {"players": [{"owner": k, "elixir": s["elixir"] / 10000.0,
+                             "hand": [{"handIndex": i, "cardId": c} for i, c in enumerate(s["hand"]) if c is not None]}
+                            for k, s in enumerate(self._sides)]}
+
+    def _settle_side(self, raw_st: dict[str, Any]) -> bool:
+        """Looks for a proof of our side. True when the state must be read again, from the other side."""
+        world = next((r for r in raw_st.get("rows") or () if isinstance(r, dict) and r.get("kind") == "world"), {})
+        try:
+            self._sides = self._reader.read_sides(int(str(world["address"]), 16))
+        except Exception:
+            self._sides = None
+        tick = int(world.get("tick_candidate") or 0)
+        mine = [k for k, s in enumerate(self._sides or ()) if self._my_account and s["account"] == self._my_account]
+        side, how = local_side.decide(self._sides, local_side.known_accounts())
+        if len(mine) == 1:                        # proved in an earlier read: still true when our deck is gone at the end
+            side, how, self._side_known = mine[0], "visible", True
+        self._side_hint = how
+        if how != "visible":
+            self._side_vote = ()
+        elif not self._side_known:
+            if self._side_vote[:1] != (side,) or tick < self._side_vote[1]:
+                self._side_vote = (side, tick)
+            elif tick - self._side_vote[1] >= SIDE_PROOF_TICKS:        # not at once: the battle may still be loading
+                self._side_known, self._my_account = True, self._sides[side]["account"]
+                local_side.remember_account(self._my_account)
+        if side is None:
+            return False
+        changed, self._reader.own = side != self._reader.own, side
+        if changed:
+            self._deck_key = ()                   # another player's deck, not another battle
+        return changed
+
     def observe(self) -> dict[str, Any]:
         addr = self._ensure_state_addr()
         if addr is None or self._reader is None:
@@ -630,20 +686,10 @@ class RootlessProbe:
             if out.get("duelPause") and not out.get("ended"):
                 self._read_fails = 0
                 raise DuelPause("duel: the deck of the next round is being chosen")
-            # Auto-detecte le camp local (0 ou 1) si la main ou le deck n'etait pas complet
+            if not self._side_known and not out.get("ended") and self._settle_side(raw_st):
+                raw_st = self._reader.command("state", addr)
+                out = self._convert_state(raw_st)
             me = out["players"][0]
-            if len(me.get("deck") or ()) != 8 or len(me.get("hand") or ()) < 3:
-                side, found = int(self._reader.own), False
-                self._reader.own = 1 - side
-                try:
-                    raw_st2 = self._reader.command("state", addr)
-                    out2 = self._convert_state(raw_st2)
-                    me2 = out2["players"][0]
-                    if len(me2.get("deck") or ()) == 8 and len(me2.get("hand") or ()) >= 3:
-                        out, raw_st, me, found = out2, raw_st2, me2, True
-                finally:
-                    if not found:
-                        self._reader.own = side       # the other side is no better: do not stay on it
             if not out.get("ended") and len(me.get("deck") or ()) != 8:
                 raise _bridge_error("own deck not ready yet")
             deck_key = (addr, frozenset(int(c["cardId"]) for c in me.get("deck") or ()))
@@ -651,7 +697,9 @@ class RootlessProbe:
                 if self._deck_key and self._deck_key[0] == addr:
                     self._generation += 1         # next round of a duel: what the enemy showed before is over
                     out["generation"] = self._generation
+                    self._side_known, self._side_vote = False, ()     # proved again, in case it is another battle
                 self._deck_key = deck_key
+            out["sideKnown"], out["sideHint"] = self._side_known, self._side_hint
             self._read_fails = 0
             if self._rich is not None and not out.get("ended"):
                 self._rich.tick_base = self._duel_base(raw_st, out)

@@ -129,7 +129,17 @@ ADDED_COLUMNS = {
     "obs_ms_median": "REAL",
     "humanized_touch": "INTEGER",
     "uploaded_at": "TEXT",
+    "upload_tries": "INTEGER",              # failed attempts (network or server), so one battle never blocks the others
+    "upload_after": "TEXT",                 # date: refused by the server, not sent again before that day
 }
+
+
+def _add_column(db: sqlite3.Connection, change: str) -> None:
+    try:
+        db.execute("ALTER TABLE " + change)
+    except sqlite3.OperationalError as err:
+        if "duplicate column" not in str(err).lower():      # the app and the bridge can upgrade the file at the same moment
+            raise
 
 
 def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
@@ -141,9 +151,9 @@ def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     have = {row[1] for row in db.execute("PRAGMA table_info(matches)")}
     for name, kind in ADDED_COLUMNS.items():
         if name not in have:
-            db.execute(f"ALTER TABLE matches ADD COLUMN {name} {kind}")
+            _add_column(db, f"matches ADD COLUMN {name} {kind}")
     if "source" not in {row[1] for row in db.execute("PRAGMA table_info(plays)")}:
-        db.execute("ALTER TABLE plays ADD COLUMN source TEXT NOT NULL DEFAULT 'tap'")
+        _add_column(db, "plays ADD COLUMN source TEXT NOT NULL DEFAULT 'tap'")
     db.commit()
     return db
 
@@ -351,11 +361,11 @@ class TickRecorder:
             self._chunks.append(self._compressor.compress(line))
 
     def add(self, raw: Any) -> None:
-        """One reader frame; a frame of a tick already stored is skipped."""
+        """One reader frame; a frame of a tick already stored, or older, is skipped."""
         if self.closed or not isinstance(raw, dict) or not raw.get("ok", True):
             return
         tick = _int(raw.get("tick"))
-        if tick is None or tick == self.last_tick:
+        if tick is None or (self.last_tick is not None and tick <= self.last_tick):
             return
         frame = clean_frame(raw)
         self.last_tick = tick
@@ -449,7 +459,7 @@ class TickRecorder:
         for seat in (0, 1):
             full = self.decks.get(seat)
             if isinstance(full, list) and len(full) == 8:
-                final_decks[seat] = full
+                final_decks[seat] = [{**c, "name": c.get("name") or _card_name(_int(c.get("cardId")))} if isinstance(c, dict) else c for c in full]
                 deck_complete[seat] = 1
             else:
                 seen_ids: list[int] = []

@@ -58,6 +58,7 @@
     <select id="f-model"><option value="">All models</option></select>
     <input id="f-q" placeholder="Search arena, bridge, sha..." style="min-width:220px"/>
     <span class="mut" id="count-lbl"></span>
+    <button id="btn-older" hidden>Load older battles</button>
   </div>
   <div class="tbl-wrap">
     <table>
@@ -75,7 +76,7 @@
     <div class="modal-h">
       <strong id="m-title">Replay</strong>
       <div style="display:flex;gap:8px">
-        <a id="m-dl" download style="text-decoration:none"><button>Download .json.gz</button></a>
+        <button id="m-dl">Download .json</button>
         <button id="m-close">Close</button>
       </div>
     </div>
@@ -100,24 +101,45 @@
 </div>
 
 <script>
-let ALL=[], FILTERED=[], FRAMES=[], TIMER=null, FIDX=0, REC_SIDE=0;
+let ALL=[], FILTERED=[], FRAMES=[], TIMER=null, FIDX=0, REC_SIDE=0, STATS={}, NEXT=null, OPENING=0;
+const MAX_FRAMES_TEXT=96*1024*1024, MAX_OBJECTS=400;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const _qp = new URLSearchParams(location.search).get("token");
-if(_qp){ localStorage.setItem("light_read_token", _qp); history.replaceState(null,"",location.pathname); }
-$("tok-in").value = localStorage.getItem("light_read_token") || "";
-$("tok-in").onchange = ()=>{ localStorage.setItem("light_read_token", $("tok-in").value.trim()); load(); };
+localStorage.removeItem("light_read_token");   // older versions kept it for good; now it goes with the tab
+$("tok-in").value = sessionStorage.getItem("light_read_token") || "";
+$("tok-in").onchange = ()=>{ sessionStorage.setItem("light_read_token", $("tok-in").value.trim()); load(); };
 function authHeaders(){ const t=$("tok-in").value.trim(); return t ? {"X-Read-Token": t} : {}; }
 async function apiJson(u){
   const r = await fetch(u, {headers: authHeaders()});
   if(r.status===401) throw new Error("Enter your Read token in the top-right box to view replays.");
+  if(r.status===429) throw new Error("Too many requests: wait a minute, then press Refresh.");
+  if(!r.ok) throw new Error("The server answered with error "+r.status+".");
   return r.json();
 }
 
+const GAMES = {cr:"Clash Royale", nulls:"Null's Royale"};
+const gameOf = m=>GAMES[m.game]||"";
+// The Null's reader gives no mode, arena or trophies yet: the game is shown instead of an empty cell.
+const modeOf = m=>m.mode||m.game_mode||(gameOf(m)?gameOf(m)+" (mode not read)":"unknown");
+// The game calls arena 15 "Arena_L1", arena 16 "Arena_L2"... 500 trophies each from 5000. Seen in battles from L3 to L10;
+// further on, the name is only given when a player's trophies agree with it.
+const ARENAS = ["Miner's Mine","Executioner's Kitchen","Royal Crypt","Silent Sanctuary","Dragon Spa","Boot Camp","Clash Fest","PANCAKES!",
+  "Valkalla","Legendary Arena","Lumberlove Cabin","Royal Road","Musketeer Street","Summit of Heroes","Magic Academy","Ultimate Clash Pit",
+  "Little Prince's Tavern","Spirit Square"];
+function arenaOf(m){
+  const n = Number((/^Arena_L(\d+)$/.exec(m.arena||"")||[])[1]||0);
+  if(!n || n>ARENAS.length) return m.arena||"";
+  const from = 5000+500*(n-1), near = t=>t!=null && t>=from-50 && (n===ARENAS.length || t<from+550);
+  if(n>10 && !near(m.trophies0) && !near(m.trophies1)) return m.arena;
+  return `Arena ${14+n}: ${ARENAS[n-1]}`;
+}
+// Ranked: the template carries the league, "Template_48_Ranked10" is the last one (Ultimate Champion).
+const leagueOf = m=>(/ranked1v1|pathoflegends/i.test(m.game_mode||"") && (/_Ranked(\d+)/i.exec(m.mode_template||"")||[])[1])||"";
 function outcome(m){
   if(m.winner===null||m.winner===undefined) return {txt:"—",cls:"mut"};
   const won = m.winner===m.recorded_side;
   const c0=m.crowns0??"?", c1=m.crowns1??"?";
+  if(m.winner<0) return {txt:`DRAW (${c0}-${c1})`,cls:"mut"};
   return {txt:(won?"WIN":"LOSS")+` (${c0}-${c1})`, cls:won?"win":"loss"};
 }
 function ratings(m){
@@ -131,7 +153,25 @@ async function load(){
       apiJson("/v1/stats"),
       apiJson("/v1/replays?limit=500"),
     ]);
-    ALL = rp.replays || [];
+    ALL = rp.replays || []; NEXT = rp.next || null; STATS = st;
+    show();
+  } catch(err) {
+    $("cards").innerHTML = ""; $("btn-older").hidden = true;
+    $("tbody").innerHTML = `<tr><td colspan="9" class="mut">${esc(err.message||err)}</td></tr>`;
+  }
+}
+async function older(){
+  if(!NEXT) return;
+  $("btn-older").disabled = true;
+  try {
+    const rp = await apiJson("/v1/replays?limit=500&before="+NEXT);
+    ALL = ALL.concat(rp.replays || []); NEXT = rp.next || null;
+    show();
+  } catch(err) { $("count-lbl").textContent = String(err.message||err); }
+  $("btn-older").disabled = false;
+}
+function show(){
+    const st = STATS;
     const aiGames = ALL.filter(m=>m.recorded_by && m.recorded_by!=="human" && m.winner!=null);
     const aiWins = aiGames.filter(m=>m.winner===m.recorded_side).length;
     const wr = aiGames.length ? Math.round(100*aiWins/aiGames.length)+"%" : "—";
@@ -142,38 +182,38 @@ async function load(){
       ["Models", Object.keys(st.by_model||{}).length],
     ].map(([k,v])=>`<div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
 
-    const modes=[...new Set(ALL.map(m=>m.mode||m.game_mode||"unknown"))].sort();
+    const keepMode=$("f-mode").value, keepModel=$("f-model").value;
+    const modes=[...new Set(ALL.map(modeOf))].sort();
     const models=[...new Set(ALL.map(m=>m.recorded_by||"unknown"))].sort();
     $("f-mode").innerHTML = '<option value="">All modes</option>'+modes.map(x=>`<option>${esc(x)}</option>`).join("");
     $("f-model").innerHTML = '<option value="">All models</option>'+models.map(x=>`<option>${esc(x)}</option>`).join("");
+    if(modes.includes(keepMode)) $("f-mode").value=keepMode;
+    if(models.includes(keepModel)) $("f-model").value=keepModel;
+    $("btn-older").hidden = !NEXT;
     render();
-  } catch(err) {
-    $("cards").innerHTML = "";
-    $("tbody").innerHTML = `<tr><td colspan="9" class="mut">${esc(err.message||err)}</td></tr>`;
-  }
 }
 function render(){
   const fm=$("f-mode").value, fmod=$("f-model").value, q=$("f-q").value.trim().toLowerCase();
   FILTERED = ALL.filter(m=>{
-    if(fm && (m.mode||m.game_mode||"unknown")!==fm) return false;
+    if(fm && modeOf(m)!==fm) return false;
     if(fmod && (m.recorded_by||"unknown")!==fmod) return false;
-    if(q && !JSON.stringify(m).toLowerCase().includes(q)) return false;
+    if(q && !(JSON.stringify(m)+" "+arenaOf(m)).toLowerCase().includes(q)) return false;
     return true;
   });
-  $("count-lbl").textContent = `${FILTERED.length} of ${ALL.length} replays`;
+  $("count-lbl").textContent = `${FILTERED.length} of ${ALL.length} loaded, ${STATS.total_replays ?? ALL.length} on the server`;
   $("tbody").innerHTML = FILTERED.length ? FILTERED.map(m=>{
     const o=outcome(m);
     const lat=(m.inference_ms_median!=null||m.obs_ms_median!=null)?`${m.inference_ms_median??"—"} / ${m.obs_ms_median??"—"}`:"—";
     return `<tr>
       <td>${esc(m.recorded_on||"")}</td>
-      <td><strong>${esc(m.mode||m.game_mode||"—")}</strong><br><span class="mut">${esc(m.arena||"")}</span></td>
+      <td><strong>${esc(m.mode||m.game_mode||gameOf(m)||"—")}</strong><br><span class="mut">${esc([(m.mode||m.game_mode)&&gameOf(m), leagueOf(m)&&"League step "+leagueOf(m), arenaOf(m)].filter(Boolean).join(" · "))}</span></td>
       <td>${esc(m.recorded_by||"—")}${m.model_bridge?` <span class="pill">${esc(m.model_bridge)}</span>`:""}</td>
       <td>${esc(ratings(m))}</td>
       <td class="${o.cls}">${esc(o.txt)}</td>
-      <td>${m.plays_count??0}${m.confirmed_plays!=null?` <span class="mut">(${m.confirmed_plays} ok / ${m.failed_plays??0} fail)</span>`:""}</td>
+      <td>${esc(m.plays_count??0)}${m.confirmed_plays!=null?` <span class="mut">(${esc(m.confirmed_plays)} ok / ${esc(m.failed_plays??0)} fail)</span>`:""}</td>
       <td>${esc(lat)}</td>
-      <td>${m.frames??0}</td>
-      <td><button onclick="openReplay('${esc(m.replay_sha256)}')">Inspect &amp; Replay</button></td>
+      <td>${esc(m.frames??0)}</td>
+      <td><button data-open="${esc(m.replay_sha256)}">Inspect &amp; Replay</button></td>
     </tr>`;
   }).join("") : '<tr><td colspan="9" class="mut">No matching replays.</td></tr>';
 }
@@ -182,9 +222,18 @@ async function gunzipZlibB64(b64){
   const bin=atob(b64), bytes=new Uint8Array(bin.length);
   for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
   const ds=new DecompressionStream("deflate");
-  const txt=await new Response(new Blob([bytes]).stream().pipeThrough(ds)).text();
-  return txt.split("\n").filter(Boolean).map(l=>JSON.parse(l));
+  const reader=new Blob([bytes]).stream().pipeThrough(ds).getReader(), dec=new TextDecoder(), out=[];
+  let size=0;
+  for(;;){
+    const {done,value}=await reader.read();
+    if(done) break;
+    size+=value.byteLength;
+    if(size>MAX_FRAMES_TEXT){ reader.cancel().catch(()=>{}); break; }
+    out.push(dec.decode(value,{stream:true}));
+  }
+  return out.join("").split("\n").filter(Boolean);     // a frame is read only when it is drawn
 }
+function frameAt(i){ try { return JSON.parse(FRAMES[i]); } catch(_e){ return null; } }
 
 function drawFrame(idx){
   const cv=$("arena"), ctx=cv.getContext("2d");
@@ -192,11 +241,11 @@ function drawFrame(idx){
   ctx.fillStyle="#183a24"; ctx.fillRect(0,0,W,H);
   ctx.fillStyle="#1d4d6b"; ctx.fillRect(0,H*0.47,W,H*0.06);
   ctx.fillStyle="#7c5d3a"; ctx.fillRect(W*0.14,H*0.455,W*0.14,H*0.09); ctx.fillRect(W*0.72,H*0.455,W*0.14,H*0.09);
-  const f=FRAMES[idx];
-  if(!f){ $("p-tick").textContent="no frames"; return; }
+  const f=frameAt(idx);
+  if(!f){ $("p-tick").textContent=FRAMES.length?"unreadable frame":"no frames"; return; }
   $("p-tick").textContent=`tick ${f.tick} (${idx+1}/${FRAMES.length})`;
-  for(const o of (f.objects||[])){
-    if(o.x==null||o.y==null) continue;
+  for(const o of (Array.isArray(f.objects)?f.objects.slice(0,MAX_OBJECTS):[])){
+    if(!o||o.x==null||o.y==null) continue;
     const px=(o.x/18000)*W, py=H-(o.y/32000)*H;
     const mine = o.owner===REC_SIDE;
     const isTower = String(o.kind||"").startsWith("tower");
@@ -218,19 +267,21 @@ function drawFrame(idx){
 }
 
 function stopPlay(){ if(TIMER){clearInterval(TIMER);TIMER=null;} $("p-toggle").textContent="Play"; }
-window.openReplay = async function(sha){
+async function openReplay(sha){
   stopPlay(); FRAMES=[]; FIDX=0;
+  const mine=++OPENING;                  // another battle opened meanwhile: this one stops here
   $("modal-bg").classList.add("open");
   $("m-title").textContent="Loading "+sha.slice(0,12)+"...";
-  const tok = $("tok-in").value.trim();
-  $("m-dl").href="/v1/replays/"+encodeURIComponent(sha)+(tok?"?token="+encodeURIComponent(tok):"");
   $("m-kv").innerHTML=""; $("m-decks").innerHTML=""; $("m-plays").innerHTML="<div class='mut'>Loading replay...</div>";
   const payload = await apiJson("/v1/replays/"+encodeURIComponent(sha));
+  if(mine!==OPENING) return;
+  $("m-dl").onclick = ()=>save(new Blob([JSON.stringify(payload)],{type:"application/json"}), sha+".json");
   const m = payload.match || {}; REC_SIDE = m.recorded_side ?? 0;
-  $("m-title").textContent = `${m.mode||m.game_mode||"Battle"} · ${m.recorded_by||"human"} · ${sha.slice(0,10)}`;
+  $("m-title").textContent = `${m.mode||m.game_mode||gameOf(m)||"Battle"} · ${m.recorded_by||"human"} · ${sha.slice(0,10)}`;
   const kv = [
-    ["Mode", m.mode||m.game_mode], ["Arena", `${m.arena||"—"} (${m.arena_gid??""})`],
-    ["Bridge", m.model_bridge||"—"], ["Game / Reader", `${m.game_version||"—"} / ${m.reader||"—"}`],
+    ["Game", gameOf(m)||"—"], ["Mode", m.mode||m.game_mode], ["Arena", arenaOf(m)||"—"], ["Name in the game", `${m.arena||"—"}${m.arena_gid!=null?` (${m.arena_gid})`:""}`],
+    ["League step", leagueOf(m)||"—"],
+    ["Bridge", m.model_bridge||"—"], ["Version / Reader", `${m.game_version||"—"} / ${m.reader||"—"}`],
     ["Ratings", ratings(m)], ["Outcome", outcome(m).txt],
     ["Sampling / Elixir", `${m.sampling_mode||"—"} / ${m.avg_elixir??"—"}`],
     ["Latency (inf/obs)", `${m.inference_ms_median??"—"} / ${m.obs_ms_median??"—"} ms`],
@@ -243,13 +294,18 @@ window.openReplay = async function(sha){
   };
   $("m-decks").innerHTML = fmtDeck(m.deck0, "Side 0"+(REC_SIDE===0?" (Recorded)":"")) + fmtDeck(m.deck1, "Side 1"+(REC_SIDE===1?" (Recorded)":""));
   const pls = payload.plays || [];
-  $("m-plays").innerHTML = pls.length ? pls.map(p=>`<div><span>t=${p.tap_tick} · <strong style="color:${p.side===REC_SIDE?"var(--cy)":"var(--bad)"}">S${p.side}</strong> · ${esc(p.card_name||p.card_id||p.kind)}</span><span class="mut">(${p.x??"?"}, ${p.y??"?"}) ${esc(p.source||"")}</span></div>`).join("") : "<div class='mut'>No plays recorded</div>";
+  $("m-plays").innerHTML = pls.length ? pls.map(p=>`<div><span>t=${esc(p.tap_tick)} · <strong style="color:${p.side===REC_SIDE?"var(--cy)":"var(--bad)"}">S${esc(p.side)}</strong> · ${esc(p.card_name||p.card_id||p.kind)}</span><span class="mut">(${esc(p.x??"?")}, ${esc(p.y??"?")}) ${esc(p.source||"")}</span></div>`).join("") : "<div class='mut'>No plays recorded</div>";
   if(payload.frames_b64){
-    try { FRAMES = await gunzipZlibB64(payload.frames_b64); } catch(e){ console.error(e); }
+    let got=[];
+    try { got = await gunzipZlibB64(payload.frames_b64); } catch(e){ console.error(e); }
+    if(mine!==OPENING) return;
+    FRAMES = got;
   }
   $("p-slider").max = Math.max(0, FRAMES.length-1); $("p-slider").value = 0;
   drawFrame(0);
-};
+}
+$("tbody").onclick=e=>{ const b=e.target.closest("[data-open]"); if(b) openReplay(b.dataset.open).catch(err=>{ $("m-title").textContent=String(err.message||err); }); };
+function save(blob,name){ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),10000); }
 
 $("p-toggle").onclick=()=>{
   if(TIMER){ stopPlay(); return; }
@@ -261,14 +317,15 @@ $("p-toggle").onclick=()=>{
 $("p-slider").oninput=e=>{ FIDX=Number(e.target.value); drawFrame(FIDX); };
 $("m-close").onclick=()=>{ stopPlay(); $("modal-bg").classList.remove("open"); };
 $("modal-bg").onclick=e=>{ if(e.target===$("modal-bg")){ stopPlay(); $("modal-bg").classList.remove("open"); } };
-$("btn-refresh").onclick=load;
+$("btn-refresh").onclick=load; $("btn-older").onclick=older;
 $("f-mode").onchange=render; $("f-model").onchange=render; $("f-q").oninput=render;
+// A cell that starts with = + - @ is a formula for Excel: keep it as text.
+const csvCell=v=>{ let s=String(v??""); if(typeof v==="string"&&/^[=+\-@\t\r]/.test(s)) s="'"+s; return '"'+s.replace(/"/g,'""')+'"'; };
 $("btn-csv").onclick=()=>{
   if(!FILTERED.length) return;
   const cols=Object.keys(FILTERED[0]);
-  const csv=[cols.join(","), ...FILTERED.map(r=>cols.map(c=>JSON.stringify(r[c]??"")).join(","))].join("\n");
-  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
-  a.download="light_replays.csv"; a.click();
+  const csv=[cols.join(","), ...FILTERED.map(r=>cols.map(c=>csvCell(r[c])).join(","))].join("\n");
+  save(new Blob([csv],{type:"text/csv"}), "light_replays.csv");
 };
 load();
 </script>

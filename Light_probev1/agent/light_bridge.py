@@ -42,6 +42,9 @@ HERE = Path(__file__).resolve().parent
 SONDE = HERE.parent
 if str(SONDE) not in sys.path:
     sys.path.insert(0, str(SONDE))
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import gem_guard  # noqa: E402
 
 # ---------------------------------------------------------------- attestation epinglee
 EXPECTED_LIBG_BUILD_ID = "6c2b4a7f47d8670685e0dadd1f5bcdcd50ea1f88"
@@ -963,6 +966,23 @@ class Touch:
             self.tap(int(x), int(y))
             return
         self._adb_shell(raw_tap_command(self._touch_dev[0], *self._device_point(x, y)))
+
+    def tap_once(self, x: int, y: int) -> None:
+        """raw_tap for a button that costs gems: once sent, it is never sent again another way."""
+        if self.dry_run:
+            return
+        if self._human is not None and self._fast is not None and getattr(self._fast, "human_ready", False):
+            import human_touch
+            if self._fast.stroke(human_touch.format_stroke_command(self._human.button((x, y)))):
+                return                          # False: nothing was touched
+        command = (raw_tap_command(self._touch_dev[0], *self._device_point(x, y)) if self._touch_dev is not None
+                   else f"input tap {int(x)} {int(y)}")
+        try:
+            subprocess.run([self.adb, "-s", self.serial, "shell", command], timeout=self.ADB_TIMEOUT_S,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError) as error:
+            raise self._adb_lost(error) from error
 
     def swipe(self, x0: int, y0: int, x1: int, y1: int, duration_ms: int = 240) -> None:
         self._adb_shell("input", "swipe", str(x0), str(y0), str(x1), str(y1), str(duration_ms))
@@ -2663,12 +2683,26 @@ class MatchAutomator:
         geometry: Geometry,
         *,
         max_gem_restarts: int = 0,
+        gem_limit: int = 0,
         probe: Probe | None = None,
         loss_limit: int = 3,
     ) -> None:
         self.touch = touch
         self.geometry = geometry
-        self.max_gem_restarts = max(0, int(max_gem_restarts))
+        self.max_gem_restarts = max(0, int(max_gem_restarts))      # loss stops ignored; it never spent a gem
+        self.gem_limit = max(0, int(gem_limit))     # gems this session may spend on challenge entries, 0 = none
+        self.gems_spent = 0             # counted when the tap is made, even if the game did not take it
+        self.stop_reason = ""           # once set, nothing is tapped any more and the session ends
+        self._gem_since, self._gem_edges = None, 0      # the gem price on the screen: seen since, edge taps to close it
+        self._read_free = False         # the Battle button was read, with the gem of an event reward on it
+        self._extra, self._purple = 10, 0
+        self._entry_paid_at: float | None = None    # an entry was paid and no battle was seen since
+        self._seen: tuple[Any, float] = (None, 0.0)         # the last picture looked at, and when
+        self._refused = 0               # taps in a row refused by _tap
+        self._yellow_since: float | None = None      # since when every picture shows the yellow Battle button
+        self._settle_s = 1.0            # how long it must stay before it is tapped, see _settled
+        self._counter = None            # the player's gem counter just before the last tap on Battle
+        self._away: list | None = None  # [since, readings] of a Battle button that is not on the home page
         # 0 = ne jamais s'arreter sur une serie de defaites (option "Stop apres 3 defaites" de l'app).
         self.loss_limit = max(0, int(loss_limit))
         self.probe = probe
@@ -2688,8 +2722,44 @@ class MatchAutomator:
                 self._ui_probe = False
         return self._ui_probe if self._ui_probe else None
 
-    def _tap(self, x: int, y: int) -> None:
-        """A menu tap. One that ADB lost is not fatal: the screen is looked at again before the next one."""
+    def _stop(self, reason: str) -> bool:
+        """Ends the session, once. Always False."""
+        if not self.stop_reason:
+            self.stop_reason = reason
+            shot = self._seen[0]
+            saved = self._save_unknown(shot) if shot is not None else ""
+            print(f"AUTO STOP: {reason}" + (f" (picture kept: {saved})" if saved else ""), flush=True)
+        return False
+
+    def _look(self):
+        self._seen = (self._screen(), time.monotonic())
+        return self._seen[0]
+
+    def _costs(self, x: int, y: int) -> bool:
+        """The button at (x, y) has a price, or the screen cannot be seen."""
+        shot, at = self._seen
+        if shot is None or time.monotonic() - at > 1.0:
+            shot = self._look()
+        if shot is None:
+            return True
+        x, y = round(x * shot[0] / self.geometry.width), round(y * shot[1] / self.geometry.height)
+        return gem_guard.price_near(shot, x, y) or gem_guard.on_gem_button(shot, x, y)
+
+    def _tap(self, x: int, y: int, *, game: bool = True, read_free: bool = False) -> None:
+        """A menu tap, never on a button with a price. One that ADB lost is not fatal: the screen is looked at again
+        before the next one. `game=False`: a window of Android, found by its text. `read_free`: _free_battle has just
+        read this button."""
+        if self.stop_reason:
+            return
+        if game and not read_free and self._costs(x, y):
+            seen = self._seen[0] is not None
+            print(f"[GEMS] ({x}, {y}) not tapped: "
+                  + ("a price is shown there" if seen else "no picture of the screen"), flush=True)
+            self._refused += seen
+            if self._refused >= 3:
+                self._stop("a price is shown where a free button was expected")
+            return
+        self._refused = 0
         try:
             self.touch.raw_tap(x, y)
         except AdbLost as error:
@@ -2725,10 +2795,10 @@ class MatchAutomator:
             pt = up.find_retry_login_button()
             if pt is not None:
                 print(f"[AUTO-UI] Connection lost detected: tapping RETRY LOGIN at {pt}", flush=True)
-                self._tap(pt[0], pt[1])
+                self._tap(pt[0], pt[1], game=False)
                 return True
         if not getattr(self.touch, "dry_run", True):
-            shot = self._screen()
+            shot = self._look()
             if shot is not None:
                 return self._close_reward(shot)
         return False
@@ -2745,9 +2815,12 @@ class MatchAutomator:
             t0 = int(raw.get("tick") or 0)
             time.sleep(0.6)
             raw2 = self.probe.observe()
-            return (not raw2.get("ended")) and bool(raw2.get("players")) and int(raw2.get("tick") or 0) > t0
+            on = (not raw2.get("ended")) and bool(raw2.get("players")) and int(raw2.get("tick") or 0) > t0
         except Exception:
             return False
+        if on:
+            self._entry_paid_at = None          # the entry that was paid is being played
+        return on
 
     def wait_new_battle(self, timeout_s: float) -> bool:
         if self.probe is None:
@@ -2842,11 +2915,13 @@ class MatchAutomator:
 
     def _close_reward(self, shot=None, max_taps: int = 15) -> bool:
         """Taps a reward or a chest until it is gone, each time only when it is recognised on a new picture.
+        On a plain purple page, which can also be an offer, only the empty edge is tapped.
         A chest needs five taps or more. The probe is not asked in between: outside a battle, the root reader
         takes 5 to 9 s to answer, and the time allowed for the rematch ran out before the chest was open."""
-        x, y = self.geometry.width // 2, int(self.geometry.height * 0.55)
         for taps in range(max_taps):
-            shot = shot if shot is not None else self._screen()
+            if self.stop_reason:
+                return taps > 0
+            shot = shot if shot is not None else self._look()
             try:
                 import lucky_chest
                 scene = lucky_chest.detect_lucky_chest(*shot) if shot is not None else None
@@ -2854,11 +2929,27 @@ class MatchAutomator:
                 scene = None
             if scene is None:
                 return taps > 0
+            x, y = self.geometry.width // 2, int(self.geometry.height * 0.55)
+            if scene == "purple_backdrop":
+                self._purple += 1             # one tap in the middle when the edge does nothing, on an empty spot only
+                if self._purple != 5 or not gem_guard.plain_spot(shot, shot[0] // 2, int(shot[1] * 0.55)):
+                    x, y = self._edge()
+            elif self._costs(x, y):
+                x, y = self._edge()
             print(f"[AUTO-UI] Reward ({scene}) detected: tapping ({x}, {y})", flush=True)
             self._tap(x, y)
             time.sleep(0.9)
             shot = None
         return True
+
+    def _more_time(self, deadline: float, seconds: float) -> float:
+        """Opening rewards does not use up the time of a rematch, but not for ever."""
+        self._extra -= 1
+        return max(deadline, time.monotonic() + seconds) if self._extra >= 0 else deadline
+
+    def _edge(self) -> tuple[int, int]:
+        """A point of the empty left edge: no page of the game has a button there."""
+        return max(2, int(round(self.geometry.width * 0.008))), int(round(self.geometry.height * 0.68))
 
     UNKNOWN_DIR = Path(__file__).resolve().parent / "runs" / "unknown_screens"
 
@@ -2879,7 +2970,7 @@ class MatchAutomator:
         self._unknown_left -= 1
         self._unknown_since = now - 2.0           # the next tap 2 s later if nothing is recognised by then
         saved = self._save_unknown(shot)
-        x, y = max(2, int(round(self.geometry.width * 0.008))), int(round(self.geometry.height * 0.68))
+        x, y = self._edge()
         print(f"[AUTO-UI] Unknown animation after the battle: tapping ({x}, {y})"
               + (f", picture kept: {saved}" if saved else ""), flush=True)
         self._tap(x, y)
@@ -2901,32 +2992,204 @@ class MatchAutomator:
     HOME_TAB_BOXES = ((0.345, 0.928, 0.360, 0.945), (0.640, 0.928, 0.655, 0.945))
 
     def _on_home(self) -> bool:
-        shot = self._screen()
+        shot = self._look()
         return shot is not None and all(
             self._fraction(shot, box, lambda r, g, b: 60 < r < 87 and 95 < g < 119 and 128 < b < 154) >= 0.7
             for box in self.HOME_TAB_BOXES)
 
+    # the whole yellow Battle button with the lines under its name
+    BATTLE_AREA = (0.30, 0.765, 0.70, 0.865)
+
+    SETTLE_AFTER_BATTLE_S = 5.0
+    GEM_COUNTER = (0.775, 0.010, 0.935, 0.034)
+
+    def _settled(self) -> bool:
+        """After the last defeat of a challenge the page comes back with the yellow Battle button, counts the defeat,
+        then turns the button into "Restart 10 gems" at the same place. A tap sent in between bought a new entry that
+        nobody had asked for (2026-12-29). So a battle that has just ended leaves the button the time to change."""
+        return self._yellow_since is not None and time.monotonic() - self._yellow_since >= self._settle_s
+
+    def _gem_counter(self, shot):
+        """The digits of the player's gems at the top of the screen, or None."""
+        ink = gem_guard._ink(gem_guard._cut(shot, self.GEM_COUNTER)) if shot is not None else None
+        return ink if ink is not None and 0.02 <= ink.mean() <= 0.7 else None
+
+    def _tap_battle(self, x: int, y: int) -> bool:
+        """Battle, tapped on a picture taken for this tap. False: the button is not a free Battle button any more, or
+        the gems have changed since the last tap on it, and the session is over."""
+        before, self._counter = self._counter, None
+        if self._screen_kind() != "combat" or not self._settled():
+            return False
+        now = self._gem_counter(self._seen[0])
+        if before is not None and now is not None and (before ^ now).mean() > 0.005:
+            return self._stop("the number of gems changed after a tap on Battle: nothing more is tapped")
+        self._counter = now
+        self._tap(x, y, read_free=self._read_free)
+        return True
+
+    def _free_battle(self, *, challenge: bool = False) -> bool:
+        """The yellow button on the screen starts a battle and costs nothing. Known on the home page, unless a gem is
+        on it; on any other page (challenge, tournament, event) it is read first, and three readings that fail end
+        the session."""
+        self._read_free = False
+        if not self._settled():
+            return False
+        home = self._on_home()
+        if home and not self._costs(*self._battle_point()):
+            self._away = None
+            return True
+        now = time.monotonic()
+        if self._away is None:
+            self._away = [now, 0]
+        if now - self._away[0] < 2.0:
+            return False                      # the next page is still coming in, or a won gem flies over the button
+        shot, why = self._seen[0], ""
+        try:
+            free = shot is not None and gem_guard.free_battle(shot, self.BATTLE_AREA, self._ocr, challenge=challenge, home=home)
+        except Exception as error:
+            print(f"[GEMS] screen not read: {error}", flush=True)
+            free, why = False, f" (Windows text reading does not work: {error})"
+        if free:                              # reading takes seconds: the same page must still be there
+            kind, after = self._screen_kind(), self._seen[0]
+            if kind != "combat" or not gem_guard.same_page(shot, after) or not (home or gem_guard.no_price(after, self.BATTLE_AREA)):
+                return False                  # another page: read again
+            self._away[1] = 0
+            self._read_free = True
+            return True
+        self._away[1] += 1
+        if self._away[1] >= 3 and not challenge:
+            self._stop("a yellow button is on the screen, but it could not be read as a free Battle button" + why)
+        return False
+
+    def _battle_point(self) -> tuple[int, int]:
+        return self.geometry.ui.get("home_combat", (self.geometry.width // 2, int(round(self.geometry.height * 0.811))))
+
+    @staticmethod
+    def _ocr(png: bytes):
+        from session_rules import ocr_words
+        return ocr_words(png)
+
+    def _asks_gems(self, kind: str) -> bool:
+        """The last picture shows a gem price instead of the next battle. Not on the home page: an offer there changes
+        nothing, and _free_battle reads its button when a gem is on it."""
+        shot = self._seen[0]
+        if kind not in ("?", "combat") or self.friendly or shot is None or not gem_guard.gem_buttons(shot) \
+                or (kind == "combat" and self._on_home()):
+            self._gem_since, self._gem_edges = None, 0
+            return False
+        if self._gem_since is None:
+            self._gem_since = time.monotonic()
+        return True
+
+    def _pay_entry(self, kind: str = "?", *, stop: bool = True) -> bool:
+        """A gem price is on the screen: enters or continues the challenge if it fits in the limit of the session.
+        False = the session stops (or, without `stop`, is left to the player). The price is read twice, the button
+        compared again just before the tap, the gems counted before the tap is sent, and one entry never gets a
+        second tap. A price that goes away by itself, or an offer that the empty edge closes, changes nothing."""
+        def no(reason: str) -> bool:
+            if stop:
+                return self._stop(reason)
+            kept = self._save_unknown(self._seen[0]) if self._seen[0] is not None else ""
+            print(f"[GEMS] {reason}: nothing tapped" + (f" (picture kept: {kept})" if kept else ""), flush=True)
+            return False
+
+        def close_offer() -> bool:
+            if kind != "?" or not stop or self._gem_edges >= 3:
+                return False
+            self._gem_edges += 1
+            x, y = self._edge()
+            print(f"[AUTO-UI] Gem offer on the screen: tapping the empty edge ({x}, {y})", flush=True)
+            self._tap(x, y)
+            time.sleep(1.5)
+            return True
+        if self._entry_paid_at is not None:
+            if time.monotonic() - self._entry_paid_at < 12.0:
+                time.sleep(1.0)               # the game is still opening the challenge
+                return True
+            return no("a gem price is still shown after the tap of this entry; it is never tapped twice")
+        if self._gem_since is None or time.monotonic() - self._gem_since < 1.0:
+            time.sleep(0.5)                   # it may be a page that goes by
+            return True
+        if self.gem_limit <= 0:
+            return close_offer() or no("this screen asks for gems, and the gem limit is 0")
+        why = ""
+        for _ in range(3):
+            try:
+                offer, why = self._read_offer()
+                if why == "no gem button":
+                    return True               # the page has changed: it is looked at again
+                if offer is not None and self.gems_spent + offer.price > self.gem_limit:
+                    return no(f"this entry costs {offer.price} gems, {self.gems_spent} of {self.gem_limit} "
+                                      "are already spent")
+                if offer is not None:
+                    again, why = self._read_offer()
+                    shot = self._seen[0]
+                    if again is not None and (again.price, again.x, again.y) != (offer.price, offer.x, offer.y):
+                        again, why = None, "two readings of the gem price do not agree"
+                    if again is not None:
+                        if _FINISH["asked"]:
+                            return no("Stop after this match is on: no gems spent")
+                        if gem_guard.unchanged(shot, self._look(), again.button):
+                            self._tap_paid(again)
+                            return True
+                        why = "the screen changed just before the tap"
+            except AdbLost:
+                raise
+            except Exception as error:
+                why = f"the screen could not be read ({type(error).__name__})"
+            print(f"[GEMS] {why}: no gems spent", flush=True)
+            if why not in ("this looks like a shop offer", "this is not a known challenge or tournament screen",
+                           "real money on the screen") or not close_offer():
+                time.sleep(1.5)
+        return no(f"no gems spent: {why}")
+
+    def _read_offer(self):
+        home = self._on_home()                # takes the picture that is read
+        return gem_guard.read_offer(self._seen[0], self._ocr, self.BATTLE_AREA if home else None)
+
+    def _tap_paid(self, offer) -> None:
+        shot = self._seen[0]
+        x, y = round(offer.x * self.geometry.width / shot[0]), round(offer.y * self.geometry.height / shot[1])
+        self.gems_spent += offer.price
+        self._entry_paid_at = time.monotonic()
+        self._settle_s, self._counter = 1.0, None          # the next Battle button is the one of the new entry
+        print(f"[GEMS] Challenge entry: tapping ({x}, {y}) for {offer.price} gems "
+              f"({self.gems_spent} of {self.gem_limit} spent this session)", flush=True)
+        try:
+            getattr(self.touch, "tap_once", self.touch.raw_tap)(x, y)
+        except AdbLost as error:
+            print(f"[GEMS] tap lost: {error}. The gems stay counted", flush=True)
+        self._save_unknown(shot)
+
     def start_first_match(self, wait_s: float = 12.0) -> bool:
-        """PLAY was pressed with no battle on: start one from the home page or from an end screen.
+        """PLAY was pressed with no battle on: start one from the home page, a challenge page or an end screen.
         The page can be any page here, the shop too: only these two are touched, once recognised."""
         if self._in_battle():
             return True
         deadline = time.monotonic() + wait_s
-        while time.monotonic() < deadline:
+        self._away, self._extra, self._purple = None, 10, 0
+        while time.monotonic() < deadline and not self.stop_reason:
             kind = self._screen_kind()
             if kind == "searching":
                 return True
-            if kind == "popup":
+            if self.gem_limit and self._asks_gems(kind):
+                if not self._pay_entry(kind, stop=False):
+                    break
+                if self._entry_paid_at is not None:
+                    return self.quick_rematch()
+            elif kind == "popup":
                 self._close_popup()
             elif kind == "trophy_ok":
                 self._tap_trophy_ok()
             elif (kind == "result" or (kind == "ok" and self._friendly_result())
-                  or (kind == "combat" and self._on_home())):
+                  or (kind == "combat" and self._free_battle(challenge=True))):
                 print("[AUTO-UI] Starting the first battle", flush=True)
                 return self.quick_rematch()
             elif kind == "?" and self._close_reward():
-                deadline = time.monotonic() + wait_s
+                deadline = self._more_time(deadline, wait_s)
             time.sleep(0.7)
+        if self.stop_reason:
+            return False
         print("[AUTO-UI] Home page not recognised: nothing tapped. Open it and press Battle, the AI then plays",
               flush=True)
         return False
@@ -2952,14 +3215,19 @@ class MatchAutomator:
         cx, cy = self.geometry.ui.get("home_combat", (w // 2, int(round(h * 0.811))))
 
         was_friendly = self.friendly
-        self._unknown_since = None
+        self._unknown_since = self._away = None
+        self._extra, self._purple = 10, 0
         deadline = time.monotonic() + screen_s
         kind = self._screen_kind()
         while kind in ("?", "trophy_ok", "popup"):
             if self._in_battle():
                 return True
+            if self.stop_reason:
+                return True
             if time.monotonic() >= deadline:
                 return False
+            if self._asks_gems(kind):
+                break                         # the gem price is dealt with below
             if kind == "trophy_ok":
                 self._tap_trophy_ok()
                 time.sleep(2.0)
@@ -2967,7 +3235,7 @@ class MatchAutomator:
                 self._close_popup()
                 time.sleep(1.0)
             elif self._close_reward():
-                deadline = max(deadline, time.monotonic() + screen_s)
+                deadline = self._more_time(deadline, screen_s)
             else:
                 time.sleep(poll_s)
             kind = self._screen_kind()
@@ -3002,7 +3270,7 @@ class MatchAutomator:
         replay_taps = ok_taps = combat_taps = trophy_taps = popup_taps = 0
         last_tap = 0.0
         deadline = time.monotonic() + wait_s
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not self.stop_reason:
             if self._in_battle():
                 print(f"[AUTO-UI] Next {mode_label.lower()} started", flush=True)
                 return True
@@ -3010,7 +3278,16 @@ class MatchAutomator:
             now = time.monotonic()
             if kind != "?":
                 self._unknown_since = None
-            if kind == "result":
+            if kind != "combat":
+                self._away = None
+            if self._asks_gems(kind):
+                paid = self.gems_spent
+                if not self._pay_entry(kind):
+                    break
+                if self.gems_spent > paid:
+                    combat_taps, last_tap = 0, time.monotonic()
+                    deadline = max(deadline, last_tap + wait_s)
+            elif kind == "result":
                 if replay_taps < 3 and (not replay_taps or now - last_tap >= 2.5):
                     replay_taps += 1
                     print(f"[AUTO-UI] {mode_label}: tapping Play Again ({replay_taps}/3)", flush=True)
@@ -3036,13 +3313,12 @@ class MatchAutomator:
                     if ok_taps == 1:
                         self._unknown_left = 8
             elif kind == "combat" and not self.friendly:
-                if leave_taps and not self._on_home():
-                    pass                      # the page of a challenge or an event: its button could cost an entry
-                elif combat_taps < 3 and (now - last_tap >= (2.5 if combat_taps else 1.0)):
-                    combat_taps += 1
-                    print(f"[AUTO-UI] {mode_label}: tapping Battle ({combat_taps}/3)", flush=True)
-                    self._tap(cx, cy)
-                    last_tap = now
+                if combat_taps < 3 and (now - last_tap >= (2.5 if combat_taps else 1.0)) and self._free_battle():
+                    now = time.monotonic()
+                    deadline = max(deadline, now + min(wait_s, 10.0))        # reading the button took some of the time
+                    if self._tap_battle(cx, cy):
+                        combat_taps, last_tap = combat_taps + 1, now
+                        print(f"[AUTO-UI] {mode_label}: tapping Battle ({combat_taps}/3)", flush=True)
             elif kind == "searching":
                 print("[AUTO-UI] Searching for an opponent...", flush=True)
                 return True
@@ -3058,17 +3334,25 @@ class MatchAutomator:
                     last_tap = now
             elif kind == "?":
                 if self._close_reward():
-                    deadline = max(deadline, time.monotonic() + wait_s)      # opening a chest does not use up the time
+                    deadline = self._more_time(deadline, wait_s)
                     self._unknown_since = None
                 elif not combat_taps and (leave_taps or not replay_taps) and self._pass_unknown():   # else it is loading
-                    deadline = max(deadline, time.monotonic() + wait_s)
+                    deadline = self._more_time(deadline, wait_s)
             time.sleep(poll_s)
         if self.friendly:
             print("[AUTO-UI] The friend has not accepted yet", flush=True)
         return True
 
     def _screen_kind(self) -> str:
-        shot = self._screen()
+        kind = self._page_kind()
+        if kind != "combat":
+            self._yellow_since = None
+        elif self._yellow_since is None:
+            self._yellow_since = time.monotonic()
+        return kind
+
+    def _page_kind(self) -> str:
+        shot = self._look()
         if shot is None:
             return "?"
         blue = self._fraction(shot, self.OK_BOX, lambda r, g, b: b > 200 and r < 140 and 120 < g < 215)
@@ -3108,12 +3392,16 @@ class MatchAutomator:
         w, h = self.geometry.width, self.geometry.height
         okx, oky = self.geometry.ui.get("result_ok_center", (w // 2, int(round(h * 0.80))))
         cx, cy = self.geometry.ui.get("home_combat", (w // 2, int(round(h * 0.811))))
+        self._away, self._extra, self._purple = None, 10, 0
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            if self._in_battle():
+            if self.stop_reason or self._in_battle():
                 return True
             kind = self._screen_kind()
-            if kind == "ok":
+            if self._asks_gems(kind):
+                if self._pay_entry(kind):
+                    deadline = self._more_time(deadline, timeout_s)
+            elif kind == "ok":
                 print(f"[AUTO-UI] OK button detected: tapping at ({okx}, {oky})", flush=True)
                 self._tap(okx, oky)
                 time.sleep(3.0)
@@ -3127,12 +3415,14 @@ class MatchAutomator:
                 time.sleep(1.5)
             elif kind == "result":
                 time.sleep(1.5)   # Rejouer deja touche : l'adversaire n'a pas encore accepte, ne rien toucher
+            elif kind == "combat" and not self._free_battle():
+                time.sleep(0.5)
             elif kind == "combat":
-                print(f"[AUTO-UI] Battle button detected: tapping at ({cx}, {cy})", flush=True)
-                self._tap(cx, cy)
-                return True   # recherche d'adversaire lancee : wait_new_battle prend le relais
+                if self._tap_battle(cx, cy):
+                    print(f"[AUTO-UI] Battle button detected: tapping at ({cx}, {cy})", flush=True)
+                    return True   # recherche d'adversaire lancee : wait_new_battle prend le relais
             elif self._close_reward() or self._pass_unknown():
-                deadline = max(deadline, time.monotonic() + timeout_s)
+                deadline = self._more_time(deadline, timeout_s)
             else:
                 time.sleep(1.5)
         return False
@@ -3148,11 +3438,13 @@ class MatchAutomator:
             self.consecutive_losses += 1
         elif last_won is True:
             self.consecutive_losses = 0
+        if last_won is not None or known_end:
+            self._entry_paid_at = None            # the battle of the entry that was paid is over
+        self._settle_s, self._yellow_since, self._counter = self.SETTLE_AFTER_BATTLE_S, None, None
 
         if self.loss_limit and self.consecutive_losses >= self.loss_limit:
             if self.gem_restarts_used >= self.max_gem_restarts:
-                print(f"AUTO STOP: {self.loss_limit} losses in a row "
-                      f"(stop option enabled, max_gem_restarts={self.max_gem_restarts})", flush=True)
+                print(f"AUTO STOP: {self.loss_limit} losses in a row (stop option enabled)", flush=True)
                 return False
             self.gem_restarts_used += 1
             self.consecutive_losses = 0
@@ -3182,10 +3474,6 @@ class MatchAutomator:
             "play_again",
             (int(round(self.geometry.width * 0.344)), int(round(self.geometry.height * 0.826))),
         )
-        rx, ry = self.geometry.ui.get(
-            "reward_dismiss",
-            (self.geometry.width // 2, int(round(self.geometry.height * 0.925))),
-        )
         # 1. Clic unique sur Rejouer une fois l'animation finie
         if not known_end and self._screen_kind() != "result":
             if self._in_battle() or self._ok_then_combat():
@@ -3208,10 +3496,10 @@ class MatchAutomator:
         if self._ok_then_combat():
             return True
 
-        # 2. Recompense ou coffre : on ferme par le bas de l'ecran, puis on ne touche que ce qui est reconnu
+        # 2. Recompense ou coffre : on ferme par le bord vide de l'ecran, puis on ne touche que ce qui est reconnu
         print("[AUTO-UI] Not in battle yet: clearing rewards...", flush=True)
         for _ in range(3):
-            self._tap(rx, ry)
+            self._tap(*self._edge())
             time.sleep(1.0)
             if self._in_battle():
                 return True
@@ -3257,7 +3545,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--auto-ui", action="store_true")
     parser.add_argument("--start-battle", action="store_true",
                         help="Start the first battle too: taps Battle on the home page, in the game mode shown there.")
-    parser.add_argument("--max-gem-restarts", type=int, default=0)
+    parser.add_argument("--gem-limit", type=int, default=0,
+                        help="Gems this session may spend to enter or continue a challenge or a tournament (0 = never).")
+    parser.add_argument("--max-gem-restarts", type=int, default=0,
+                        help="How many times --stop-after-losses is ignored. Spends no gem, despite its name.")
     parser.add_argument("--stop-after-losses", type=int, default=3,
                         help="Arret apres N defaites consecutives (0 = jamais, joue toutes les parties demandees).")
     parser.add_argument("--allow-unknown-semantics", action="store_true")
@@ -3329,34 +3620,20 @@ OVERLAY_BOARD = HERE / "overlay_board.json"   # lu par board_overlay.py
 _AB_MEMO: dict = {"tick": -1, "slots": {}}
 
 
-# ---------------------------------------------------------------- camp de l'IA (Null's Royale)
-# Sur Clash Royale, la sonde place toujours le joueur local en premier. Sur Null's Royale, elle donne
-# les deux joueurs (0 puis 1) avec leurs deux mains : le premier n'est pas forcement nous. On retient
-# donc le compte du joueur local (appris automatiquement a la premiere pose) dans local_account.json.
-LOCAL_ACCOUNT_FILE = HERE / "local_account.json"
+# ---------------------------------------------------------------- the AI's side
+# The readers put our player first, but they cannot always prove it (local_side.py): when both hands can be read, the
+# elixir bar and the first cards played decide, and the battle starts again on the other side if needed.
+from local_side import known_accounts as _known_accounts, remember_account as _remember_account  # noqa: E402
+
+
 class SideSwitch(BridgeError):
-    """The AI was playing the wrong side (Null's): play the same battle again as `owner`."""
+    """The AI was playing the wrong side: play the same battle again as `owner`."""
 
-    def __init__(self, owner: int) -> None:
+    def __init__(self, owner: int, tick: int = 0) -> None:
         super().__init__("wrong side")
-        self.owner = owner
+        self.owner, self.tick = owner, tick
 
 
-
-
-def _known_accounts() -> set[int]:
-    try:
-        return {int(a) for a in json.loads(LOCAL_ACCOUNT_FILE.read_text("utf-8")).get("account_ids", [])}
-    except Exception:
-        return set()
-
-
-def _remember_account(account_id: int) -> None:
-    ids = _known_accounts() | {int(account_id)}
-    try:
-        LOCAL_ACCOUNT_FILE.write_text(json.dumps({"account_ids": sorted(ids)}), "utf-8")
-    except Exception:
-        pass
 
 
 def _both_hands_visible(raw: dict) -> bool:
@@ -3364,10 +3641,20 @@ def _both_hands_visible(raw: dict) -> bool:
     return len(pls) == 2 and all(p.get("hand") for p in pls)
 
 
-def _choose_owner(raw: dict, nulls: bool = True) -> tuple[int, str]:
+UNSURE_SIDE = "first player, will be checked at the first card"
+
+
+def _side_unproved(raw: dict) -> bool:
+    """The reader could not prove which side is ours: it must be seen on screen."""
+    if raw.get("sideKnown"):
+        return False
+    return raw.get("sideKnown") is False or _both_hands_visible(raw)
+
+
+def _choose_owner(raw: dict) -> tuple[int, str]:
     """(camp de l'IA, comment il a ete choisi)."""
     pls = raw.get("players") or ()
-    if not nulls:                             # Clash Royale : le lecteur met toujours le joueur local en premier
+    if raw.get("sideKnown"):
         return int(pls[0]["owner"]), "probe order"
     # Compte connecte lu dans le profil du jeu (lecteur Null's) : fiable pour tout compte et tout deck.
     game_acc = raw.get("localAccountId")
@@ -3380,7 +3667,9 @@ def _choose_owner(raw: dict, nulls: bool = True) -> tuple[int, str]:
         mine = [int(p["owner"]) for p in pls if p.get("accountId") is not None and int(p["accountId"]) in known]
         if len(mine) == 1:
             return mine[0], "known account"
-        return int(pls[0]["owner"]), "first player, will be checked at the first card"
+        return int(pls[0]["owner"]), UNSURE_SIDE
+    if raw.get("sideKnown") is False:
+        return int(pls[0]["owner"]), "known account" if raw.get("sideHint") == "account" else UNSURE_SIDE
     return int(pls[0]["owner"]), "probe order"
 
 
@@ -3437,8 +3726,8 @@ def _screen_elixir(touch) -> float | None:
             i = (y * w + x) * 4
             if px[i] > 180 and px[i + 2] > 150 and px[i + 1] < 120:
                 right = x
-        if right is None:
-            return 0.0
+        if right is None:                     # no bar: another screen, or an empty bar. It proves nothing
+            return None
         return max(0.0, min(10.0, (right * 900.0 / w - 244.0) / 62.3))
     except Exception:
         return None
@@ -3868,12 +4157,46 @@ def _read_battle_info(probe: "Probe") -> dict:
 TRAINING_CAMP = "TrainingCamp"      # battle against a trainer: no emote button, the red cross that quits is in its place
 
 
+def game_mode_of_refs(refs) -> dict:
+    """Game mode and its template in the answer of battle-info (world+0x1B0, then +0x18 and +0x38), as the Rootless reader
+    puts them in its frames. With root they are nowhere else: over 1000 battles, "Ladder", "Friendly", "Challenge_..."."""
+    out = {}
+    for sub, name in ((0x18, "game_mode"), (0x38, "mode_template")):
+        for r in refs or ():
+            if (isinstance(r, dict) and r.get("root") == "world" and r.get("off") == 0x1B0 and r.get("sub") == sub
+                    and str(r.get("name") or "").isprintable() and r.get("name")):
+                out[name], out[name + "_gid"] = str(r["name"]), r.get("gid")
+                break
+    return out
+
+
+def installed_version(adb, serial: str, package: str) -> str | None:
+    """Version code of the game on the emulator: the readers with root do not know it."""
+    try:
+        text = subprocess.run([str(adb), "-s", serial, "shell", "dumpsys", "package", package], capture_output=True,
+                              timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.decode("utf-8", "replace")
+    except Exception:
+        return None
+    found = re.search(r"\bversionCode=(\d+)", text)
+    return found.group(1) if found else None
+
+
 def arena_of_refs(refs) -> str | None:
     for r in refs or ():
         if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
                 and (str(r.get("name", "")).startswith("Arena_") or r.get("name") == TRAINING_CAMP)):
             return str(r["name"])
     return None
+
+
+def model_bridge_name(loaded) -> str:
+    """Name of the model's bridge kept with a recorded battle. Mastermind and CRYPtonite come before GolemSmash: their
+    classes are built on GolemSmash's, so they have both marks."""
+    for mark, name in (("is_sfnet", "SF-Net"), ("is_mastermind", "Mastermind"), ("is_cryptonite", "CRYPtonite"), ("is_golemsmash", "GolemSmash"),
+                       ("is_buttercup", "Buttercup"), ("is_planc", "Plan C"), ("is_cr_rl", "cr-rl")):
+        if getattr(loaded, mark, False):
+            return name
+    return "Light V4"
 
 
 def run_single_match(
@@ -3888,6 +4211,7 @@ def run_single_match(
     touch: Touch,
     out: Path,
     force_owner: int | None = None,
+    force_tick: int = 0,                      # when it was seen: an earlier clock is another battle
     tally: dict | None = None,                # kept by the caller: what was counted before an interruption
 ) -> dict:
     from native_runner.contracts import ActionKind, EpisodeConfigV1
@@ -3897,7 +4221,8 @@ def run_single_match(
     out.mkdir(parents=True, exist_ok=True)
     touches_before = len(touch.log)           # le journal des touches sert a toute la serie
     print("waiting for a battle...", flush=True)
-    raw = wait_for_battle(probe, gate)
+    # after a change of side the battle is on screen: if it just ended, the series must not wait for it
+    raw = wait_for_battle(probe, gate, timeout=3600.0 if force_owner is None else 20.0)
     _fill_missing_kinds(raw)
     battle_info = _read_battle_info(probe)
     if battle_info.get("mode_name"):
@@ -3919,12 +4244,29 @@ def run_single_match(
     unknown_card_map: dict[int, int] = {}
     _sanitize_raw_cards(raw, bundle, unknown_card_map)
 
-    owner, owner_how = _choose_owner(raw, nulls=_is_nulls_probe(args))
+    owner, owner_how = _choose_owner(raw)
+    if raw.get("sideKnown") or int(raw.get("tick") or 0) < force_tick:
+        force_owner = None
     if force_owner is not None:               # seen on screen a moment ago, surer than the accounts
         owner, owner_how = force_owner, "elixir bar or first card"
+        if hasattr(probe, "set_local_side"):
+            probe.set_local_side(owner, not args.observe_only)
     # Verification toujours active quand les deux mains sont visibles (Null's), meme avec un compte connu :
     # si l'adversaire est un compte deja retenu (launcher partage, ami), la barre d'elixir tranche.
-    side_check = {"open": force_owner is None and _is_nulls_probe(args) and _both_hands_visible(raw), "pending": []}
+    side_check = {"open": force_owner is None and _side_unproved(raw), "pending": []}
+
+    def both_sides(frame: dict) -> dict:
+        """The frame with the hands of both sides. The Rootless reader keeps the opponent's apart."""
+        return (probe.side_frame() if hasattr(probe, "side_frame") else None) or frame
+
+    def side_found(side: int) -> None:
+        side_check["open"] = False
+        acc = _player(first_raw, side).get("accountId")
+        if acc is not None and not args.observe_only:             # a watched battle may be a stranger's
+            _remember_account(int(acc))
+        if hasattr(probe, "set_local_side"):
+            probe.set_local_side(side, not args.observe_only)
+
     opponent_tracker = OpponentDeckTracker(1 - owner)
     opponent_tracker.update(raw)
     trophies_start = _player(raw, owner).get("trophies")      # only the ADB reader of Clash Royale gives it
@@ -3968,6 +4310,10 @@ def run_single_match(
     elif getattr(loaded, "is_mastermind", False):
         from mastermind_adapter import MastermindSession
         session = MastermindSession(loaded, owner=owner)      # its author's own draw: the mode switch does not apply
+        session._track_actions = session._track_actions and not (args.observe_only or touch.dry_run)
+    elif getattr(loaded, "is_cryptonite", False):
+        from cryptonite_adapter import CryptoniteSession
+        session = CryptoniteSession(loaded, owner=owner)      # its author's own draw: the mode switch does not apply
         session._track_actions = session._track_actions and not (args.observe_only or touch.dry_run)
     elif getattr(loaded, "is_golemsmash", False):
         from golemsmash_adapter import GolemSmashSession
@@ -4175,6 +4521,8 @@ def run_single_match(
 
     # The same battle goes on after an interruption: keep its log and its counts.
     kept = dict(tally) if tally and "tick" in tally and first.tick >= tally["tick"] else {}
+    if hasattr(session, "resume"):
+        session.resume(kept.get("session"))         # CRYPtonite: its memory of the battle
     decisions, plays = kept.get("decisions", 0), kept.get("plays", 0)
     confirmed_plays, failed_plays = kept.get("confirmed", 0), kept.get("failed", 0)
     elixir_sum = kept.get("elixir_sum", 0.0)
@@ -4204,8 +4552,8 @@ def run_single_match(
             raw, seen = plain_observe()
             timing["early"] = tick_pacer.saw(int(seen.tick), timing["read_start"], timing["read_s"])
             return raw, seen
-    # Mastermind reads the board like GolemSmash, but its memory counts in steps of 5 ticks: no decision in between.
-    gs_wake = gs_model and not getattr(loaded, "is_mastermind", False) and os.environ.get("LIGHT_GS_BP_WAKE", "1") != "0"
+    # Mastermind and CRYPtonite read the board like GolemSmash, but they learned with one decision every 5 ticks: none in between.
+    gs_wake = gs_model and not (getattr(loaded, "is_mastermind", False) or getattr(loaded, "is_cryptonite", False)) and os.environ.get("LIGHT_GS_BP_WAKE", "1") != "0"
     gs_rate, gs_prev = 1.0 / 56.0, None      # elixir per tick, last (tick, elixir)
     # GolemSmash: handle periodic checks between decisions.
     def check_live_status():
@@ -4455,7 +4803,7 @@ def run_single_match(
                     plays += 1
                     played_in_step += 1
                     if not touch.dry_run and side_check["open"] and not t_rec.get("failed"):
-                        side_check["pending"].append((time.monotonic(), first_raw, int(action.hand_slot)))
+                        side_check["pending"].append((time.monotonic(), both_sides(first_raw), int(action.hand_slot)))
                 elif action.kind == ActionKind.ACTIVATE_ABILITY:
                     if played_in_step > 0:
                         raw_delay_ms = int((getattr(action, "metadata", None) or {}).get("delay_ms") or 0)
@@ -4478,6 +4826,8 @@ def run_single_match(
                     entry["touches"] = t_rec
                     plays += 1
                     played_in_step += 1
+                if "touches" in entry and hasattr(session, "note_given"):      # CRYPtonite: the move really given, for its memory
+                    session.note_given(action, entry["touches"])
                 record["actions"].append(entry)
             emote_now = False
             if emote_engine is not None and not played_in_step:
@@ -4531,7 +4881,8 @@ def run_single_match(
                     tick=first.tick, decisions=decisions, plays=plays, elixir_sum=elixir_sum,
                     confirmed=confirmed_plays + (0 if sync_confirm else pending_tracker.confirmed_count),
                     failed=failed_plays + (0 if sync_confirm else pending_tracker.expired_count),
-                    touches=kept.get("touches", 0) + len(touch.log) - touches_before)
+                    touches=kept.get("touches", 0) + len(touch.log) - touches_before,
+                    session=session.keep() if hasattr(session, "keep") else None)
             if gs_model and decisions % 10 == 0:
                 # Verify before the next observation. A delayed reply cannot age that frame.
                 elapsed = check_live_status()
@@ -4616,39 +4967,40 @@ def run_single_match(
                 _write_overlay(first, owner, unknown_card_map, first_raw)
             if _is_nulls_probe(args) and not args.observe_only:
                 _check_row_shift(touch, pending_tracker, owner, row_check, out)
-            if side_check["open"] and not args.observe_only                     and time.monotonic() - side_check.get("last_screen", 0.0) > 1.0:
+            if first_raw.get("sideKnown") and int(first_raw["players"][0]["owner"]) != owner and not first_raw.get("ended"):
+                guess = 1 - owner                 # the reader has its proof now, and it is not the side we are playing
+                _diag(out, f"[SIDE] wrong side: the reader proved that ours is side {guess}. Switching the AI to it.")
+                raise SideSwitch(guess, int(first.tick))
+            if first_raw.get("sideKnown"):
+                side_check["open"] = False
+            side_open = side_check["open"] and not first_raw.get("ended")     # too late to change sides
+            if side_open and time.monotonic() - side_check.get("last_screen", 0.0) > 1.0:
                 side_check["last_screen"] = time.monotonic()
                 shown = _screen_elixir(touch)
-                el = {int(p_["owner"]): float(p_.get("elixir") or 0.0) for p_ in first_raw.get("players") or ()}
-                if shown is not None and len(el) == 2 and abs(el[0] - el[1]) >= 1.5:
+                el = {int(p_["owner"]): float(p_.get("elixir") or 0.0) for p_ in both_sides(first_raw).get("players") or ()}
+                if shown is not None and shown >= 0.5 and len(el) == 2 and abs(el[0] - el[1]) >= 1.5:
                     # la barre avance par elixir entier : on compare a la partie entiere
                     guess = 0 if abs(shown - int(el[0])) < abs(shown - int(el[1])) else 1
                     votes = side_check.setdefault("votes", [])
                     votes.append(guess)
                     if len(votes) >= 2 and votes[-1] == votes[-2]:
-                        acc = _player(first_raw, guess).get("accountId")
-                        if acc is not None:
-                            _remember_account(int(acc))
+                        side_found(guess)
                         if guess == owner:
-                            side_check["open"] = False
                             _diag(out, f"[SIDE] confirmed by the elixir bar: the AI is side {owner} (account remembered)")
                         else:
                             _diag(out, f"[SIDE] wrong side: the elixir bar shows {shown:.1f}, side {guess} has "
                                        f"{el[guess]:.1f}. Switching the AI to side {guess} (account remembered).")
-                            raise SideSwitch(guess)
-            if side_check["open"] and side_check["pending"]:
+                            raise SideSwitch(guess, int(first.tick))
+            if side_open and side_check["open"] and side_check["pending"]:
                 now = time.monotonic()
                 keep = []
                 for (t_play, raw_before, slot) in side_check["pending"]:
                     if now - t_play < 0.6:
                         keep.append((t_play, raw_before, slot))
                         continue
-                    ev = _side_evidence(raw_before, first_raw, owner, slot) if now - t_play < 4.0 else 0
+                    ev = _side_evidence(raw_before, both_sides(first_raw), owner, slot) if now - t_play < 4.0 else 0
                     if ev > 0:
-                        acc = _player(first_raw, owner).get("accountId")
-                        if acc is not None:
-                            _remember_account(int(acc))
-                        side_check["open"] = False
+                        side_found(owner)
                         _diag(out, f"[SIDE] confirmed: the AI is side {owner} (account remembered)")
                         break
                     if ev < 0:
@@ -4659,12 +5011,10 @@ def run_single_match(
                             _diag(out, f"[SIDE] doubtful: a card left side {1 - owner}'s slot {slot}, not ours. "
                                        "Waiting for a second sign before switching.")
                             continue
-                        acc = _player(first_raw, 1 - owner).get("accountId")
-                        if acc is not None:
-                            _remember_account(int(acc))
+                        side_found(1 - owner)
                         _diag(out, f"[SIDE] wrong side: the card came from side {1 - owner}. "
                                    f"Switching the AI to side {1 - owner} (account remembered).")
-                        raise SideSwitch(1 - owner)
+                        raise SideSwitch(1 - owner, int(first.tick))
                     if now - t_play < 4.0:
                         keep.append((t_play, raw_before, slot))
                 side_check["pending"] = keep
@@ -4679,7 +5029,10 @@ def run_single_match(
     if not sync_confirm:
         confirmed_plays += pending_tracker.confirmed_count
         failed_plays += pending_tracker.expired_count
-    won = (last_winner == owner) if last_winner is not None else None
+    side_unsure = side_check["open"] and owner_how == UNSURE_SIDE
+    won = (last_winner == owner) if last_winner is not None and not side_unsure else None
+    if side_unsure:
+        _diag(out, "[SIDE] nothing proved which side was ours: this battle is not counted, not recorded and not shared")
     opponent_cards = [c for c in _player(first_raw, 1 - owner).get("deck") or () if int(c.get("cardId") or 0) > 0]
     if len(opponent_cards) < len(opponent_tracker.observed):
         opponent_cards = [{"cardId": int(c)} for c in opponent_tracker.observed]
@@ -4718,7 +5071,7 @@ def run_single_match(
         battle_summary.write_summary(out)
     except Exception:
         pass
-    if recorder is not None:
+    if recorder is not None and not side_unsure:
         try:
             import statistics as _stats
             if args.observe_only:
@@ -4726,20 +5079,7 @@ def run_single_match(
                 _sampling_mode = None
                 _humanized = None
             else:
-                if getattr(loaded, "is_sfnet", False):
-                    _model_bridge = "SF-Net"
-                elif getattr(loaded, "is_golemsmash", False):
-                    _model_bridge = "GolemSmash"
-                elif getattr(loaded, "is_buttercup", False):
-                    _model_bridge = "Buttercup"
-                elif getattr(loaded, "is_planc", False):
-                    _model_bridge = "Plan C"
-                elif getattr(loaded, "is_mastermind", False):
-                    _model_bridge = "Mastermind"
-                elif getattr(loaded, "is_cr_rl", False):
-                    _model_bridge = "cr-rl"
-                else:
-                    _model_bridge = "Light V4"
+                _model_bridge = model_bridge_name(loaded)
                 if getattr(loaded, "is_golemsmash", False) or getattr(loaded, "is_planc", False) or getattr(loaded, "is_sfnet", False):
                     _sampling_mode = "adapter"
                 elif use_hybrid:
@@ -4754,9 +5094,12 @@ def run_single_match(
             _reader_kind = "rootless" if type(probe).__name__ == "RootlessProbe" else "adb_root"
             _arena_gid = None
             for _ref in (battle_info.get("refs") or ()):
-                if isinstance(_ref, dict) and _ref.get("root") == "manager" and _ref.get("off") == 0xA8:
+                # by its name: with root the same place also lists other things, the first ones empty with the number 0
+                if (isinstance(_ref, dict) and _ref.get("root") == "manager" and _ref.get("off") == 0xA8
+                        and result["mode"] and _ref.get("name") == result["mode"]):
                     _arena_gid = _ref.get("gid")
                     break
+            _gm = game_mode_of_refs(battle_info.get("refs"))
             _app_ver = os.environ.get("LIGHT_APP_VERSION") or None
             if not _app_ver:
                 try:
@@ -4771,7 +5114,9 @@ def run_single_match(
                 recorded_side=owner, winner=last_winner,
                 recorded_by="human" if args.observe_only else f"ai:{result['checkpoint']}",
                 model_bridge=_model_bridge,
-                game_mode=raw.get("gameMode"), mode_template=raw.get("modeTemplate"),
+                game_mode=raw.get("gameMode") or _gm.get("game_mode"), mode_template=raw.get("modeTemplate") or _gm.get("mode_template"),
+                game_mode_gid=raw.get("gameModeGid") or _gm.get("game_mode_gid"),
+                mode_template_gid=raw.get("modeTemplateGid") or _gm.get("mode_template_gid"),
                 checkpoint_sha256=None if args.observe_only else result.get("checkpoint_sha256"),
                 game_version=_build_info.get("version") or _att.get("game_version"),
                 abi=_build_info.get("abi") or _att.get("abi"),
@@ -4789,14 +5134,16 @@ def run_single_match(
             if match_id is not None:
                 print(f"[RECORD] battle saved: #{match_id} in {recorder.db_path} "
                       f"({len(recorder.ticks)} ticks, {len(recorder.plays)} taps)", flush=True)
-                t_url = (getattr(args, "telemetry_url", "") or os.environ.get("LIGHT_TELEMETRY_URL", "")).strip()
+                t_url = (getattr(args, "telemetry_url", "") or "").strip()
                 if t_url:
                     def _bg_upload(db_p=recorder.db_path, mid=match_id, url=t_url):
                         try:
                             import telemetry_uploader
-                            telemetry_uploader.upload_match(db_p, mid, url, timeout=5.0)
+                            prefs = Path(__file__).resolve().parent / "launcher_prefs.json"
+                            telemetry_uploader.upload_match(
+                                db_p, mid, url, allowed=lambda: telemetry_uploader.still_allowed(prefs))
                         except Exception:
-                            pass  # never slow down or interrupt gameplay even if server is down
+                            pass  # never slow down or interrupt gameplay; the app sends it again after the session
                     up_thread = threading.Thread(target=_bg_upload, name="telemetry-upload", daemon=True)
                     up_thread.start()
                     if int(getattr(args, "loop_matches", 1) or 1) == 1:
@@ -4837,6 +5184,7 @@ def _load_model(checkpoint, device: str):
 def _load_model_raw(checkpoint, device: str):
     from buttercup_adapter import is_buttercup_checkpoint, load_buttercup_checkpoint
     from cr_rl_adapter import is_cr_rl_checkpoint, load_cr_rl_checkpoint
+    from cryptonite_adapter import is_cryptonite_checkpoint, load_cryptonite
     from golemsmash_adapter import is_golemsmash_checkpoint, load_golemsmash
     from mastermind_adapter import is_mastermind_checkpoint, load_mastermind
     from planc_adapter import is_planc_checkpoint, load_planc
@@ -4849,6 +5197,8 @@ def _load_model_raw(checkpoint, device: str):
             loaded = load_sfnet(checkpoint, device=device)
         except FileNotFoundError as error:       # third_party/sfnet is missing
             raise BridgeError(str(error)) from error
+    elif is_cryptonite_checkpoint(checkpoint):       # before GolemSmash, which takes every other .onnx file
+        loaded = load_cryptonite(checkpoint, device=device)
     elif is_golemsmash_checkpoint(checkpoint):
         loaded = load_golemsmash(checkpoint, device=device)
     elif is_mastermind_checkpoint(checkpoint):
@@ -4929,9 +5279,6 @@ def _write_interrupted(out: Path, args, loaded, error: BaseException) -> None:
         pass
 
 
-from golemsmash_rules import ROOT_TEXT as GS_ROOT_TEXT, needs_root as _gs_needs_root  # noqa: E402
-
-
 def _gs_deck_note(session, loaded, raw: dict, owner: int) -> str | None:
     """GolemSmash is trained for one deck, with its evolutions and its hero. Says so when another deck is played."""
     try:
@@ -4978,12 +5325,14 @@ def run(args: argparse.Namespace) -> dict:
         gate = Gate(probe, Path(args.probe), args.libg_build_id, strict=not args.no_strict_gate)
         identity = gate.verify_start()
         print(f"probe attested: {identity['attestation'].get('libg_build_id')} (device={args.device})", flush=True)
+        if not getattr(args, "no_record", False):          # kept with the recorded battles
+            nulls = _is_nulls_probe(args)
+            probe._build = {"version": installed_version(args.adb, args.serial, "nullsroyale.rel.free" if nulls else "com.supercell.clashroyale"),
+                            "abi": None if nulls else "x86_64"}
 
     loaded = _load_model(args.checkpoint, args.device)
-    if getattr(loaded, "is_golemsmash", False) and not getattr(loaded, "is_mastermind", False):
+    if getattr(loaded, "is_golemsmash", False) and not (getattr(loaded, "is_mastermind", False) or getattr(loaded, "is_cryptonite", False)):
         os.environ["LIGHT_HUMAN_TOUCH"] = "0"      # GolemSmash: plain taps from the start, with root (the tap tool never enters its humanized mode) and in Rootless
-        if use_rootless and not args.observe_only and _gs_needs_root(getattr(loaded, "checkpoint_sha256", None)):
-            raise BridgeError(GS_ROOT_TEXT)
     bundle = production_semantic_bundle()
     resolution = args.resolution or (None if (args.observe_only or use_rootless) else detect_resolution(args.adb, args.serial))
     geometry = Geometry.from_profile(args.geometry_profile, resolution, mirror_x=args.mirror_x)
@@ -5013,7 +5362,8 @@ def run(args: argparse.Namespace) -> dict:
             touch.geometry = geometry
     if not use_rootless:
         touch = Touch(args.adb, args.serial, geometry, dry_run=args.observe_only)
-    automator = MatchAutomator(touch, geometry, max_gem_restarts=args.max_gem_restarts, probe=probe,
+    automator = MatchAutomator(touch, geometry, max_gem_restarts=args.max_gem_restarts,
+                               gem_limit=getattr(args, "gem_limit", 0), probe=probe,
                                loss_limit=getattr(args, "stop_after_losses", 3))
 
     rating = None
@@ -5043,17 +5393,20 @@ def run(args: argparse.Namespace) -> dict:
         # Light lance pendant que l'ecran de fin (Rejouer / OK) est affiche : rien ne demarrerait sinon.
         print("[AUTO-UI] End screen at start: tapping Play Again", flush=True)
         automator.start_next_match(last_won=None)
+    if automator.stop_reason:
+        touch.close()
+        return {"matches": []}
     try:
         for match_idx in range(total_matches):
             match_dir = base_dir if total_matches == 1 else (base_dir / f"match_{match_idx + 1:02d}")
             print(f"MATCH {match_idx + 1}/{total_matches}", flush=True)
-            res, force_owner, tally, rounds = None, None, {}, 1
+            res, force_owner, force_tick, tally, rounds, switches = None, None, 0, {}, 1, 0
             while res is None:
                 try:
                     res = run_single_match(
                         args, probe=probe, gate=gate, identity=identity,
                         loaded=loaded, bundle=bundle, geometry=geometry, touch=touch, out=match_dir,
-                        force_owner=force_owner, tally=tally,
+                        force_owner=force_owner, force_tick=force_tick, tally=tally,
                     )
                     failures = 0
                 except NextRound:
@@ -5066,9 +5419,10 @@ def run(args: argparse.Namespace) -> dict:
                         if total_matches > 1 else base_dir / f"round_{rounds}"
                     tally = {}
                 except SideSwitch as switch:
-                    if force_owner is not None:
+                    switches += 1
+                    if switches > 3:
                         raise
-                    force_owner, tally = switch.owner, {}
+                    force_owner, force_tick, tally = switch.owner, switch.tick, {}
                     print("[SIDE] restarting this match on the other side...", flush=True)
                 except Exception as error:
                     # Une partie illisible (sonde coupee, ecran inattendu) ne doit pas arreter toute la serie.
@@ -5112,7 +5466,8 @@ def run(args: argparse.Namespace) -> dict:
             if match_idx + 1 < total_matches and args.auto_ui and not args.observe_only:
                 if not res.get("terminated"):
                     automator.dismiss_result_screen()
-                if not automator.start_next_match(last_won=res.get("won"), known_end=bool(res.get("terminated"))):
+                if not automator.start_next_match(last_won=res.get("won"), known_end=bool(res.get("terminated"))) \
+                        or automator.stop_reason:
                     break
                 # Rejouer peut ne pas prendre (popup, animation, ami qui n'a pas encore accepte) : on retente.
                 started = automator.wait_new_battle(45.0)
@@ -5122,13 +5477,17 @@ def run(args: argparse.Namespace) -> dict:
                 # is played by nobody, and lost. A friend is not asked more than before.
                 tries = 3 if automator.friendly is True else 12
                 for attempt in range(tries):
-                    if started or _FINISH["asked"]:
+                    if started or _FINISH["asked"] or automator.stop_reason:
                         break
                     print(f"[AUTO-UI] No new battle, retry {attempt + 1}/{tries}...", flush=True)
                     automator.start_next_match(last_won=None)
+                    if automator.stop_reason:
+                        break
                     started = automator.wait_new_battle(60.0)
                     if not started and automator._screen_kind() == "searching":
                         started = automator.wait_search()
+                if not started and automator.stop_reason:
+                    break
                 if not started and _FINISH["asked"]:
                     print("[AUTO-UI] Stop after this match: no new battle", flush=True)
                     break

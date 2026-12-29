@@ -28,6 +28,8 @@ import zipfile
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import model_catalog
+
 try:
     from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
     _HAS_PIL = True
@@ -48,8 +50,17 @@ BRIDGE_SCRIPT = AGENT_DIR / "light_bridge.py"
 LOGO_PATH = AGENT_DIR / "assets" / "light_logo.jpg"
 PREFS_PATH = AGENT_DIR / "launcher_prefs.json"
 
-_LOCAL_VENV_PY = SONDE_DIR / ".venv" / "Scripts" / "python.exe"
-PYTHON_EXE = _LOCAL_VENV_PY if _LOCAL_VENV_PY.exists() else Path(sys.executable)
+
+def find_python(root: Path, default: Path) -> Path:
+    """The Python that runs the AI: LIGHT_PYTHON if set, the one of LightAI-Setup (runtime/), or install.bat's .venv."""
+    own = os.environ.get("LIGHT_PYTHON")
+    for cand in (Path(own) if own else None, root / "runtime" / "python.exe", root / ".venv" / "Scripts" / "python.exe"):
+        if cand is not None and cand.is_file():
+            return cand
+    return default
+
+
+PYTHON_EXE = find_python(SONDE_DIR, Path(sys.executable))
 FIRSTLIGHT_ROOT = str(SONDE_DIR)
 ADB_EXE = SONDE_DIR / "outils" / "adb" / "adb.exe"
 DEFAULT_ADB_SERIAL = "127.0.0.1:16384"
@@ -66,6 +77,7 @@ BRIDGE_BUTTERCUP = "Buttercup by B) (v3)"
 BRIDGE_GOLEMSMASH = "GolemSmash (ONNX)"
 BRIDGE_SFNET = "SF-Net (local)"
 BRIDGE_MASTERMIND = "Mastermind (v1)"
+BRIDGE_CRYPTONITE = "CRYPtonite (ONNX)"
 
 GAME_CR = "Clash Royale"
 GAME_NULLS = "Null's Royale"
@@ -165,7 +177,7 @@ ACCENT_RED = "#fb4e6d"
 def detect_checkpoint_bridge(path: Path) -> str:
     """Fast detection (< 5 ms) of whether a .pt file is Buttercup, cr-rl-public, or Light V4."""
     if Path(path).suffix.lower() == ".onnx":
-        return BRIDGE_GOLEMSMASH
+        return BRIDGE_CRYPTONITE if model_catalog.onnx_name(path).startswith("CRYPtonite") else BRIDGE_GOLEMSMASH
     try:
         with zipfile.ZipFile(path, "r") as zf:
             for name in zf.namelist():
@@ -223,6 +235,8 @@ def bridge_meta(bridge: str) -> tuple[str, str, str]:
         return "SF-Net", "SfNetSession", ACCENT_WARN
     if bridge == BRIDGE_MASTERMIND:
         return "Mastermind", "MastermindSession", ACCENT_PURPLE
+    if bridge == BRIDGE_CRYPTONITE:
+        return "CRYPtonite", "CryptoniteSession", ACCENT_CYAN
     return "Light V4", "PolicySessionV4", ACCENT_CYAN
 
 
@@ -239,7 +253,7 @@ def expected_deck_for_model(name: str, bridge: str) -> tuple[str, set[int]]:
         return ("Evo Furnace / Hero E-Wiz", set()) if "kylmaro" in low else ("Graveyard Poison", set())
     if bridge == BRIDGE_GOLEMSMASH:
         return "Golem / Hero Mini P.E.K.K.A", set()
-    if bridge in (BRIDGE_SFNET, BRIDGE_MASTERMIND):
+    if bridge in (BRIDGE_SFNET, BRIDGE_MASTERMIND, BRIDGE_CRYPTONITE):
         return "Any deck", set()
     return "General", set()
 
@@ -1197,7 +1211,8 @@ class LightLauncherApp(tk.Tk):
         tk.Label(cfg_card, text="Bridge", font=("Segoe UI", 8), bg=BG_SURFACE, fg=FG_SUB).pack(anchor="w", pady=(0, 3))
         self._combo_bridge = ttk.Combobox(
             cfg_card, textvariable=self._bridge_var,
-            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_PLANC, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET, BRIDGE_MASTERMIND),
+            values=(BRIDGE_ALL, BRIDGE_LIGHT_V4, BRIDGE_CR_RL, BRIDGE_PLANC, BRIDGE_BUTTERCUP, BRIDGE_GOLEMSMASH, BRIDGE_SFNET, BRIDGE_MASTERMIND,
+                    BRIDGE_CRYPTONITE),
             state="readonly", font=("Segoe UI", 9), style="Dark.TCombobox",
         )
         self._combo_bridge.pack(fill=tk.X, pady=(0, 8))
@@ -1331,6 +1346,7 @@ class LightLauncherApp(tk.Tk):
             (BRIDGE_GOLEMSMASH, "GolemSmash", "GolemSmashSession", "Golem / Hero Mini P.E.K.K.A"),
             (BRIDGE_SFNET, "SF-Net", "SfNetSession", "Any deck"),
             (BRIDGE_MASTERMIND, "Mastermind", "MastermindSession", "Any deck"),
+            (BRIDGE_CRYPTONITE, "CRYPtonite", "CryptoniteSession", "Any deck"),
         ]
         for idx, (bfull, btitle, bcls, bdeck) in enumerate(bridge_defs):
             cnt = sum(1 for m in self._all_models if m["bridge"] == bfull)

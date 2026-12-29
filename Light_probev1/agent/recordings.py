@@ -89,6 +89,11 @@ def _deck_len(raw: str | None) -> int:
         return 0
 
 
+def _side_ok(frame: dict) -> bool:
+    """The reader knows which side is the player of this PC (local_side.py). Never true for a replay of others."""
+    return bool(frame.get("sideKnown", True) or frame.get("sideHint") == "account")
+
+
 def record_live(
     db_path: str | Path = DEFAULT_DB,
     *,
@@ -107,13 +112,15 @@ def record_live(
     try:
         while max_matches <= 0 or len(saved) < max_matches:
             print("[RECORD] Waiting for a battle or replay in MuMu...", flush=True)
-            raw = None
+            raw, side_wait = None, 0.0
             while True:
                 try:
                     st = probe.observe()
                     if isinstance(st, dict) and st.get("ok") and not st.get("ended"):
-                        raw = st
-                        break
+                        side_wait = side_wait or time.monotonic() + 2.0
+                        if _side_ok(st) or time.monotonic() > side_wait:     # a replay never proves it
+                            raw = st
+                            break
                 except Exception:
                     pass
                 time.sleep(0.4)
@@ -134,6 +141,7 @@ def record_live(
             players = raw.get("players") or []
             recorded_side = int(players[0]["owner"]) if players and isinstance(players[0], dict) and players[0].get("owner") in (0, 1) else 0
             last_winner = None
+            side_ok = _side_ok(raw)
             ended_clean = False
             end_streak = 0
             started = time.monotonic()
@@ -154,6 +162,8 @@ def record_live(
                     time.sleep(0.15)
                     continue
                 rec.add(st)
+                if _side_ok(st):
+                    side_ok, recorded_side = True, int(st["players"][0]["owner"])
                 if st.get("ended"):
                     if isinstance(st.get("winner"), int):
                         last_winner = int(st["winner"])
@@ -180,7 +190,13 @@ def record_live(
             if mid is not None:
                 saved.append(mid)
                 print(f"[RECORD] Saved battle #{mid} to {db_path} ({len(rec.ticks)} frames, {len(rec.plays)} taps)", flush=True)
-                if telemetry_url:
+                if not side_ok:
+                    con = connect(db_path)
+                    with con:
+                        con.execute("UPDATE matches SET upload_after = '9999-12-31' WHERE id = ?", (mid,))
+                    con.close()
+                    print("[RECORD] Nothing proved which side was yours (a replay?): kept on this PC, never sent", flush=True)
+                elif telemetry_url:
                     try:
                         import telemetry_uploader
                         telemetry_uploader.upload_match(db_path, mid, telemetry_url)

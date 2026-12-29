@@ -73,7 +73,7 @@ class ReadWatchTest(unittest.TestCase):
 class SeriesTest(unittest.TestCase):
     def series(self, back, error=None):
         """3 matches asked, every one loses its reading. Returns (matches tried, next-match taps, error)."""
-        auto = mock.Mock()
+        auto = mock.Mock(stop_reason="")
         auto._in_battle.return_value = False
         auto._screen_kind.return_value = back or "?"
         auto.wait_game_back.return_value = back
@@ -137,6 +137,7 @@ def app(**cfg):
     a._lock, a._logs, a._log_id = threading.Lock(), [], 0
     a._ai_proc, a._starting, a._cancel_start = None, False, False
     a._busy_probe = a._prepare_now = False
+    a._upd = {"state": "none"}
     a._session_no = a._run_games = 0
     a._neural, a._status_seq = {}, 0
     a._selected = {"path": Path(__file__), "problem": "", "name": "m.pt", "bridge": "b", "mb": 1.0}
