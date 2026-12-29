@@ -125,7 +125,7 @@ class RichView:
 
     # ------------------------------------------------------------------ unites
     def _components(self, addr: int, block: bytes) -> dict[str, Any]:
-        out = {"target": (None, False), "stage": None, "invisible": None, "effects": None}
+        out = {"target": (None, False), "stage": None, "invisible": None, "effects": None, "attack": None}
         cap, count = _i32(block, 0x20), _i32(block, 0x24)
         if not 0 < count <= cap <= 16:
             return out
@@ -133,11 +133,13 @@ class RichView:
         if raw is None:
             return out
         ptrs = struct.unpack(f"<{count}Q", raw)
-        c0 = self._read(ptrs[0], 0x24) if ptrs[0] else None
+        c0 = self._read(ptrs[0], 0x2C) if ptrs[0] else None
         if c0 and _u64(c0, 8) == addr and self._vt(c0) == TARGET_COMP_VT:
             out["target"] = self._ref(_u64(c0, 0x10))
             stage = _i32(c0, 0x20)
             out["stage"] = stage if 0 <= stage <= 16 else None
+            ran, load = _i32(c0, 0x24), _i32(c0, 0x28)        # it hits when `ran` passes a multiple of its hit speed
+            out["attack"] = (ran, load) if ran >= 0 and 0 <= load <= 60000 else None
         c3 = self._read(ptrs[3], 0x38) if count > 3 and ptrs[3] else None
         if c3 and _u64(c3, 8) == addr and self._vt(c3) == BUFF_COMP_VT:
             ecap, n, inv = _i32(c3, 0x20), _i32(c3, 0x24), _i32(c3, 0x34)
@@ -266,7 +268,7 @@ class RichView:
         if oid // 1000000 == 5:
             obj.update(headingX=_i32(block, 0x120), headingY=_i32(block, 0x124))
         rich_projectile = None
-        comps = {"target": (None, False), "stage": None, "invisible": None, "effects": None}
+        comps = {"target": (None, False), "stage": None, "invisible": None, "effects": None, "attack": None}
         if vt == PROJECTILE_VT:
             pair = self._projectile(block, x, y)
             if pair:
@@ -275,6 +277,8 @@ class RichView:
             obj["zone"] = self._zone(block)
         else:
             comps = self._components(addr, block)
+            if comps["attack"]:
+                obj["attackMs"], obj["loadMs"] = comps["attack"]
             left = _i32(block, 0x188)
             if vt == CHARACTER_VT and 0 <= left <= 60000:
                 total = self._cached("deploy", _u64(block, 0x48) + 0x4A4, lambda a: self._read(a, 4))
@@ -525,6 +529,9 @@ class RichView:
 
     def arena(self, manager: int) -> list[dict]:
         """Arene et mode de jeu du combat, au format de la commande `battle-info` de cr_reader."""
+        # Asked once at the start of each battle: the game can give a new battle the same address as the last one.
+        self._static.pop(("arena", manager), None)
+        self._static.pop(("game_mode", manager), None)
         refs: list[dict] = []
         ar = self.arena_info(manager)
         if ar.get("arena"):

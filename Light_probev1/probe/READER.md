@@ -82,7 +82,7 @@ Binary `probe/out/cr_reader` (`sha256: 5893cb71d974e6ec41a632d41fa9edd292d28d407
 
 ### Rich Components (`Character` / `Tower`, validated via `compdiag`)
 - `object+0x18`: component vector (`cap +0x20`, `count +0x24`, backlink `+0x08 == object`).
-- **Slot 0 (`kCompType0Vtable`)**: `+0x10` = pointer to target entity (`targetEntityKey` / `targetEntityValidated`), `+0x20` = `attackSequenceStage`.
+- **Slot 0 (`kCompType0Vtable`)**: `+0x10` = pointer to target entity (`targetEntityKey` / `targetEntityValidated`), `+0x20` = `attackSequenceStage`, `+0x24` = attack time run in ms (`attackMs`: a hit lands when it passes a multiple of the unit's hit speed), `+0x28` = load time left in ms (`loadMs`). Measured on build 172612006, 2026-12-29.
 - **Slot 3 (`kCompType3Vtable`)**: `+0x18` = `entries`, `+0x20` = `cap`, `+0x24` = `count`, `+0x34` = `invisibleCount` (`visibilityState`), and each `0x70` entry provides `remainingMs` (`+0x08`), `BuffAsset` (`+0x18`, `buffGlobalId` family `9xxxxxx` + name `+0x28`), and `sourceEntityKey` (`+0x38`).
 
 ### Player / Deck / Hand Offsets

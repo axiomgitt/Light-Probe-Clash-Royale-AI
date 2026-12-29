@@ -562,7 +562,7 @@ class SfNetSession:
                           "display_level": MAX_LEVEL, "native_gid": e.get("native_gid")})
             self.deck.append({"gid": int(e["native_gid"]), "name": e.get("card_key") or e["key"],
                               "cycle": e.get("evo_cycle") if int(e["form"]) == 1 else None})
-        seen = [_int(o["levelRaw"]) + 1 for o in objects if _int(o.get("cardId"), -1) <= 0 and o.get("levelRaw")]
+        seen = [_int(o["levelRaw"]) + 1 for o in objects if str(o.get("kind")).startswith("tower") and o.get("levelRaw")]
         if seen:                              # the model only knows battles at level 11 and 16
             self.level = 11 if min(seen) <= 13 else 16
             for c in cards:

@@ -56,3 +56,6 @@ dist/
 # macOS
 .DS_Store
 __MACOSX/
+
+# Built by outils/build_lightai.py. Players get it with the Setup, in the releases.
+LightAI.exe

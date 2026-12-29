@@ -255,6 +255,34 @@ class FakeMemory:
         return None
 
 
+class LastMemoryZoneTest(unittest.TestCase):
+    """Android draws the place of the game at random when MuMu starts: it can be next to the stack, in slot 255."""
+
+    def test_game_and_heap_are_found_in_every_zone(self):
+        import struct
+        from unittest import mock
+        from rootless import pc_memory as M
+        flags = M.PTE_PRESENT | M.PTE_USER
+        for slot in (0, 179, 254, 255):
+            pages = {}
+            table = lambda gpa, i, entry: pages.__setitem__(gpa, pages.get(gpa, bytes(4096))[:i * 8] + struct.pack("<Q", entry)
+                                                            + pages.get(gpa, bytes(4096))[i * 8 + 8:])
+            table(0x1000, slot, 0x2000 | flags | M.PTE_RW)
+            table(0x2000, 3, 0x3000 | flags | M.PTE_RW)
+            table(0x3000, 4, 0x4000 | flags | M.PTE_RW)
+            table(0x4000, 5, 0x5000 | flags)                                    # code of the game
+            table(0x4000, 9, 0x6000 | flags | M.PTE_RW | M.PTE_NX)              # heap
+            phys = mock.Mock(spec=["read_gpa", "regions"], **{"regions.return_value": [(0, 0x10000)]})
+            phys.read_gpa.side_effect = lambda gpa, size: pages.get(gpa & ~4095, bytes(4096))[gpa & 4095:][:size]
+            proc = M.GuestProcessMemory(phys, 0x1000, mock.Mock())
+            code = (slot << 39) | (3 << 30) | (4 << 21) | (5 << 12)
+            found = M.LibgInfo(base=code, end=code + 4096, soname="libg.so", build_id=None, exec_ranges=())
+            with mock.patch.object(M, "_parse_elf64_info", lambda _p, base: found if base == code else None):
+                self.assertEqual(M._find_libg_in_process(proc), found, slot)
+            runs = proc.iter_heap_runs()
+            self.assertEqual([va for va, _ in runs], [code + 4 * 4096], slot)
+
+
 class RichViewTest(unittest.TestCase):
     HERO, ENEMY, PLAYER = 0x2000000, 0x3000000, 0x4000000
 
@@ -264,8 +292,8 @@ class RichViewTest(unittest.TestCase):
         m = self.mem = FakeMemory()
         comps, c0, c3, entries, entry, buff = (0x5000000 + i * 0x1000000 for i in range(6))
         m.put(comps, 32, x0=("Q", c0), x18=("Q", c3))
-        m.put(c0, 0x24, x0=("Q", m.libg_base + rv.TARGET_COMP_VT), x8=("Q", self.HERO), x10=("Q", self.ENEMY),
-              x20=("i", 2))
+        m.put(c0, 0x2C, x0=("Q", m.libg_base + rv.TARGET_COMP_VT), x8=("Q", self.HERO), x10=("Q", self.ENEMY),
+              x20=("i", 2), x24=("i", 1250), x28=("i", 650))
         m.put(c3, 0x38, x0=("Q", m.libg_base + rv.BUFF_COMP_VT), x8=("Q", self.HERO), x18=("Q", entries),
               x20=("i", 4), x24=("i", 1))
         m.put(entries, 8, x0=("Q", entry))
@@ -325,6 +353,11 @@ class RichViewTest(unittest.TestCase):
                          ("Musketeer_hero_Ability", True, ((1, -2, 5000010),)))
         evo = snap.players[1].evolution_runtime
         self.assertEqual([(e.progress, e.ready) for e in evo[:3]], [(2, True), (0, None), (1, False)])
+
+    def test_when_a_unit_hits_next(self):
+        hero, enemy = self.build()[0]["objects"]
+        self.assertEqual((hero["attackMs"], hero["loadMs"]), (1250, 650))
+        self.assertNotIn("attackMs", enemy)                     # nothing readable there: nothing is made up
 
     def test_only_evolution_slots_count(self):
         from rootless.rich_view import RichView

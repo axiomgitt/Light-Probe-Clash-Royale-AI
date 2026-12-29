@@ -32,7 +32,7 @@ CATALOG: list[dict] = [
     {"id": "light-v3", "file": "v3_upd_300.pt", "bridge_tag": "Light V4", "deck": "Graveyard",
      "label": "Light Probe v3", "repo": "axiomgitt/clash-royale-graveyard-ai",
      "size": 67677021, "sha256": "67ed18a6e3f9451a1085952b5b9c02341ef2b76dcf6d301b76cd8bf91777eb1c"},
-    {"id": "golemsmash-v3", "file": "golemsmash_s90.onnx", "bridge_tag": "GolemSmash", "deck": "Golem (needs root)",
+    {"id": "golemsmash-v3", "file": "golemsmash_s90.onnx", "bridge_tag": "GolemSmash", "deck": "Golem",
      "label": "GolemSmash v3", "repo": "willyy5/GolemSmash",
      "size": 71802838, "sha256": "36f75c62d2ff4cbf57b8fb54e49582d0c135916ccdc56264004c8431056f6da6"},
     {"id": "golemsmash-v2", "file": "golemsmash_v2.onnx", "bridge_tag": "GolemSmash", "deck": "Golem",
@@ -60,8 +60,11 @@ CATALOG: list[dict] = [
     {"id": "buttercup-e8", "file": "buttercup-e8.pt", "bridge_tag": "Buttercup", "deck": "Evo E-Barbs / Battle Ram",
      "label": "Buttercup", "repo": "beeahk/buttercup-clash-royale-ai-model",
      "size": 130436449, "sha256": "59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770"},
+    {"id": "cryptonite-v0.5", "file": "CRYPtonite-v0.5.onnx", "bridge_tag": "CRYPtonite", "deck": "Any deck",
+     "label": "CRYPtonite v0.5", "repo": "crip-torium/CRYPtonite", "commit": "5d4f3053c192e7f42b7f718d1998b10e43b60604",
+     "size": 69230178, "sha256": "8d2cb3658615f3edbee77e044957ae5ea7029a9363f58a1c6c3f6623f2b5f44a"},
 ]
-# Hugging Face files, GitHub release assets when "release" is set, or a file of a GitHub repo ("raw" = commit/folder). Not listed: SF-Net (its author asked
+# Hugging Face files ("commit" = one exact version, else the latest), GitHub release assets when "release" is set, or a file of a GitHub repo ("raw" = commit/folder). Not listed: SF-Net (its author asked
 # that the model stay private) and Hog 2.6 (its adapter, daybreak_adapter, is not in this repo).
 for _e in CATALOG:
     if _e.get("release"):
@@ -71,7 +74,7 @@ for _e in CATALOG:
         _e["url"] = f"https://github.com/{_e['repo']}/raw/{_e['raw']}/{_e['file']}"
         _e["page"] = f"https://github.com/{_e['repo']}"
     else:
-        _e["url"] = f"{HF}/{_e['repo']}/resolve/main/{_e['file']}"
+        _e["url"] = f"{HF}/{_e['repo']}/resolve/{_e.get('commit', 'main')}/{_e['file']}"
         _e["page"] = f"{HF}/{_e['repo']}"
 
 DEFAULT_ID = "light-v7"  # installed by itself on first start, when modele/ has no model
@@ -89,6 +92,22 @@ class Cancelled(DownloadError):
 
 def entry(entry_id: str) -> dict | None:
     return next((e for e in CATALOG if e["id"] == entry_id), None)
+
+
+def onnx_name(path: str | Path) -> str:
+    """`crforge.name` in the metadata of an .onnx model ("CRYPtonite v0.5"), "" when it has none (every GolemSmash).
+    ONNX files end with their metadata, about 120 KB here: only the end of the file is read, without any library."""
+    key = b"\x0a\x0ccrforge.name\x12"        # protobuf: field 1 of 12 bytes, then field 2, whose length comes next
+    try:
+        if Path(path).suffix.lower() != ".onnx":
+            return ""
+        with open(path, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - (1 << 20)))
+            tail = fh.read()
+        i = tail.rfind(key) + len(key)
+        return tail[i + 1:i + 1 + tail[i]].decode("utf-8", "replace") if i >= len(key) and i < len(tail) else ""
+    except (OSError, TypeError):
+        return ""
 
 
 def clean_partial(dest_dir: Path) -> None:

@@ -1049,8 +1049,9 @@ class GuestProcessMemory:
         if pml4 is None:
             self.unreadable_pt_pages = 1
             return []
-        # Exclude slot 255 (main thread stack / vdso) and [libg_base, libg_end).
-        slots = [int(i) for i in np.nonzero(pml4[:255] & np.uint64(PTE_PRESENT))[0]]
+        # All the user half, without [libg_base, libg_end). Slot 255 holds the stack, but also the libraries and the
+        # heap on some starts of Android: it draws their place at random when MuMu starts.
+        slots = [int(i) for i in np.nonzero(pml4[:256] & np.uint64(PTE_PRESENT))[0]]
         if not slots:
             return []
         skip_a, skip_b = (self.libg_base, self.libg_end) if self.libg_base else (0, 0)
@@ -1335,7 +1336,7 @@ def _find_libg_in_process(proc: GuestProcessMemory, *, min_exec_pages: int = 1) 
     pml4 = _read_u64_page(proc.phys, proc.cr3)
     if pml4 is None:
         return None
-    slots = [int(i) for i in np.nonzero(pml4[:255] & np.uint64(PTE_PRESENT))[0]]
+    slots = [int(i) for i in np.nonzero(pml4[:256] & np.uint64(PTE_PRESENT))[0]]      # 255 too: see iter_heap_runs
     exec_pages = proc.walk_user_pages(slots=slots, require_rw=False, require_nx=False)
     if not exec_pages:
         return None
@@ -2310,6 +2311,34 @@ class PCMemoryReader:
         rows.append(wrow)
         self._read_vector(player_addr, rows, seed_head=player[:24])
         return True
+
+    def read_sides(self, world: int) -> list[dict] | None:
+        """What tells the two players apart (local_side.py): account, cards of the deck that can be read, hand, elixir."""
+        offs = self._offsets()
+        w = self.proc.read_va(world, 0x100)
+        if w is None:
+            return None
+        sides = []
+        for k in (0, 8):
+            ident = self.proc.read_va(_u64(w, 0x30 + k), 8)
+            deck = self.proc.read_va(_u64(w, 0x88 + k), 0x30)
+            player = self.proc.read_va(_u64(w, 0xE0 + k), offs['player_read_bytes'])
+            if ident is None or deck is None or player is None:
+                return None
+            cards, count = 0, _u32(deck, 0x2C)
+            if (count == 8 or _is_duel_count(count, _u32(deck, 0x28))) and _u64(deck, 0x20):
+                slots = self.proc.read_va(_u64(deck, 0x20), 64)       # the deck in play is always the first eight
+                if slots is None:
+                    return None
+                cards = sum(p != 0 for p in struct.unpack('<8Q', slots))
+            hand, at = [], offs['player_hand_ptr_off']
+            if _u32(player, at + 0x0C) == 4:
+                raw = self.proc.read_va(_u64(player, at), 16)
+                hand = [i if i < 8 else None for i in struct.unpack('<4I', raw)] if raw is not None else []
+            sides.append(dict(account=_u32(ident, 0) << 32 | _u32(ident, 4), cards=cards,
+                              hand=hand if any(i is not None for i in hand) else [],
+                              elixir=_i32(player, offs['player_elixir_off'])))
+        return sides
 
     def _read_deployment_queue(self, root: int, rows: list[dict], *, _retries: int = 3, prefetched=None) -> bool:
         if prefetched is None:

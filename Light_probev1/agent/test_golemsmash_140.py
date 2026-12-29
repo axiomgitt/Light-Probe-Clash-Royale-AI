@@ -9,8 +9,6 @@ import numpy as np
 import light_app, light_bridge as b, light_launcher as L, golemsmash_adapter as g
 from native_runner.training.v4.factory import production_semantic_bundle
 from test_light_bridge import _sample_raw
-import golemsmash_rules
-golemsmash_rules.BEFORE_ROOT_RULE.clear()      # the model given here is treated as v3+, whatever its version: root only (test_golemsmash_rules.py checks v1 and v2)
 AGENT = Path(__file__).resolve().parent
 DECK = (26000043, 26000018, 28000008, 26000087, 26000048, 28000000, 26000009, 26000013)
 MODEL = Path(sys.argv[1]) if len(sys.argv) > 1 else next(iter(sorted((AGENT.parent / "modele").glob("golemsmash*.onnx"))), None)
@@ -50,6 +48,22 @@ def loop(owner, loaded, refuse=False, play=True):
 def test_whole_loop_both_sides(S):
     for owner in (0, 1):
         n, taps, _ = loop(owner, S); assert n >= 30 and taps, (n, taps); assert all(0 <= t[1] < 18 and 0 <= t[2] < 32 for t in taps if t[0] != "ability")
+def test_a_side_not_proved_is_checked_on_screen(S):
+    """A whole battle where the reader is not sure: the elixir bar confirms the side, corrects it, or the battle is not counted."""
+    class Unsure(Reader):
+        def request(self, command, *, tries=3):
+            res = super().request(command, tries=tries)
+            for f in ([res["ordinary"]] if "ordinary" in res else [res] if "players" in res else []): f["sideKnown"] = False; f["players"].sort(key=lambda p: p["owner"] != self.owner)
+            return res
+        def side_frame(self): return {"players": [{"owner": self.owner, "elixir": 2.0, "hand": []}, {"owner": 1 - self.owner, "elixir": 7.0, "hand": []}]}
+        def set_local_side(self, side, remember=True): self.told = side
+    for shown, want in ((2.3, True), (7.4, "switch"), (None, None)):
+        first = frame(95, 0); first["sideKnown"] = False; reader = Unsure(0, 40); args = b.parse_args(["--checkpoint", str(MODEL)]); args.no_record = True
+        touch = b.Touch("no-adb", "no-serial", b.Geometry(), dry_run=True)
+        with tempfile.TemporaryDirectory() as td, patch.object(b, "wait_for_battle", return_value=first), patch.object(b, "_read_battle_info", return_value={}), patch("native_runner.rich_telemetry_adapter.bind_rich_telemetry", lambda raw, rich: None), patch.object(b.ReadPacer, "wait_s", lambda self, now: 0.0), patch.object(b, "_screen_elixir", lambda t: shown), patch.object(b, "_remember_account", lambda a: None), patch.object(b.time, "sleep", lambda s, real=time.sleep: real(min(s, 0.1))), patch("builtins.print", lambda *a, **k: None):
+            try: got = b.run_single_match(args, probe=reader, gate=NS(verify_tick=lambda s: None), identity={"attestation": {}}, loaded=S, bundle=production_semantic_bundle(), geometry=b.Geometry(), touch=touch, out=Path(td))["won"]
+            except b.SideSwitch as e: got = "switch"; assert e.owner == 1 == reader.told and e.tick > 95
+        assert got == want, (shown, got, want)
 def test_refusing_probe_stops_before_the_next_tap(S):
     n, _, checks = loop(0, S, refuse=True); assert checks == 2 and n == 10, (n, checks)
 def test_rich_frame_is_known_from_the_start(S):
@@ -176,41 +190,33 @@ def test_touches_and_watch_mode(S):
         for owner in (0, 1):
             for col in range(18):
                 for row in range(32): touch.play(owner, 2, col, row, use_swipe=False); assert hits[-1] == (*touch.geometry.card_point(2), *touch.geometry.arena_point(col, row, owner))
-def test_root_only_for_golemsmash(S):
+def test_only_a_real_golemsmash_locks_the_touch_switches(S):
     app = object.__new__(light_app.Api); app._cfg = {"world": "cr", "rootless": True}; gs, other = {"bridge": L.BRIDGE_GOLEMSMASH, "name": "a.onnx", "path": MODEL}, {"bridge": L.BRIDGE_LIGHT_V4, "name": "golemsmash-comparison.pt", "path": MODEL}
     with tempfile.TemporaryDirectory() as td:
-        x = Path(td) / "unrelated.onnx"; x.write_bytes(b"another model" * 50); assert not app._gs_wants_root({"bridge": L.BRIDGE_GOLEMSMASH, "name": x.name, "path": x}) and not app._gs_wants_root({**gs, "path": Path(td) / "gone.onnx"})
-    app._selected = other; assert app._rootless_on() and app._gs_wants_root(gs) and not app._gs_wants_root(other)
-    app._selected = gs; assert not app._rootless_on(); app._cfg["world"] = "nr"; assert not app._gs_wants_root(gs)
-def test_which_reader_the_started_model_gets(S):
-    """PLAY with GolemSmash waits for MuMu and its root. It never plays in Rootless mode. Other models keep it."""
+        x = Path(td) / "unrelated.onnx"; x.write_bytes(b"another model" * 50); assert not app._gs_plain_taps({"bridge": L.BRIDGE_GOLEMSMASH, "name": x.name, "path": x}) and not app._gs_plain_taps({**gs, "path": Path(td) / "gone.onnx"})
+    assert app._gs_plain_taps(gs) and not app._gs_plain_taps(other)
+def test_the_started_model_gets_the_reader_the_user_chose(S):
+    """PLAY with GolemSmash follows the Rootless switch, like every other model."""
     gs, other = {"bridge": L.BRIDGE_GOLEMSMASH, "name": "a.onnx", "path": MODEL, "mb": 1.0}, {"bridge": L.BRIDGE_LIGHT_V4, "name": "b.pt", "path": "b.pt", "mb": 1.0}
-    def start(info, selected, answers, rootless=True, probe=True):
-        app = object.__new__(light_app.Api); seen, said, asked, clock, left = {}, [], [], [0.0], list(answers); app._cfg = {"world": "cr", "rootless": rootless, "adb": "x", "port": 1, "dev": "cpu", "matches": 1, "mode": "", "rich": True, "safe": True, "auto": False, "stop3": False}; app._selected, app._cancel_start = selected, False
-        now = lambda: left.pop(0) if len(left) > 1 else left[0]; state = [None]
-        def connected(serial): state[0] = now(); return state[0] != "off"
-        def run(cmd, **k): return NS(stdout={"booting": "", "no root": "1\n", "root": "1\nuid=0(root)\n"}[state[0]])
-        app._ensure_probe_ready = lambda: (asked.append(1), probe)[1]; app._log = lambda text, *a: said.append(text)
+    def start(info, rootless, probe=True):
+        app = object.__new__(light_app.Api); seen, asked = {}, []; app._cfg = {"world": "cr", "rootless": rootless, "adb": "x", "port": 1, "dev": "cpu", "matches": 1, "mode": "", "rich": True, "safe": True, "auto": False, "stop3": False}; app._selected, app._cancel_start = info, False
+        app._ensure_probe_ready = lambda: (asked.append(1), probe)[1]; app._log = lambda *a: None
         def popen(cmd, **k): seen["rootless"] = k["env"]["LIGHT_ROOTLESS"]; raise RuntimeError("enough")
-        with patch.object(light_app.subprocess, "Popen", popen), patch.object(light_app.subprocess, "run", run), patch.object(L, "adb_connected", connected), patch.object(light_app.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)), patch.object(light_app.time, "monotonic", lambda: clock[0]):
+        with patch.object(light_app.subprocess, "Popen", popen):
             try: app._run_session(info, 1)
             except Exception: pass
-        return seen.get("rootless"), bool(asked), " ".join(said)
-    assert start(gs, gs, ["root"])[:2] == ("0", True)
-    r = start(gs, gs, ["off"] * 8 + ["booting"] * 6 + ["root"]); assert r[:2] == ("0", True) and "Waiting for MuMu" in r[2] and "Rootless" not in r[2], r      # PLAY while MuMu is starting
-    for switch in (True, False): r = start(gs, gs, ["no root"], rootless=switch); assert r[0] is None and "never plays in Rootless" in r[2], r
-    r = start(gs, gs, ["off"]); assert r[0] is None and "MuMu was not found" in r[2], r
-    assert start(gs, gs, ["root"], probe=False)[0] is None and start(gs, other, ["root"])[0] == "0"
-    assert start(other, other, ["off"])[:2] == ("1", False) and start(other, gs, ["off"])[:2] == ("1", False) and start(other, other, ["root"], rootless=False)[:2] == ("0", True)
-def test_the_bridge_refuses_rootless(S):
-    """Also when something else starts the bridge, for example an older LightAI.exe. Watching without taps is allowed, other models too."""
+        return seen.get("rootless"), bool(asked)
+    for info in (gs, other): assert start(info, True) == ("1", False) and start(info, False) == ("0", True) and start(info, False, probe=False) == (None, True)
+def test_the_bridge_plays_in_rootless(S):
+    """The bridge starts GolemSmash with the Rootless reader too, with plain taps."""
     from rootless import rootless_probe
-    def go(model, *flags):
-        with patch.dict(os.environ, LIGHT_ROOTLESS="1"), patch.object(rootless_probe, "RootlessProbe", lambda **k: NS(instance_index=0)), patch.object(b, "Gate", lambda *a, **k: NS(verify_start=lambda: {"attestation": {}})), patch.object(b, "_load_model", lambda *a: model), patch("native_runner.training.v4.factory.production_semantic_bundle", lambda: 1 / 0):
-            try: b.run(b.parse_args(["--checkpoint", str(MODEL), *flags]))
-            except b.BridgeError as e: return str(e)
-            except ZeroDivisionError: return "goes on"
-    assert "never plays in Rootless" in go(S) and go(S, "--observe-only") == "goes on" and go(NS(is_golemsmash=False)) == "goes on"
+    with patch.dict(os.environ, LIGHT_ROOTLESS="1", LIGHT_HUMAN_TOUCH="1"), patch.object(rootless_probe, "RootlessProbe", lambda **k: NS(instance_index=0)), patch.object(b, "Gate", lambda *a, **k: NS(verify_start=lambda: {"attestation": {}})), patch.object(b, "_load_model", lambda *a: S), patch("native_runner.training.v4.factory.production_semantic_bundle", lambda: 1 / 0):
+        try: b.run(b.parse_args(["--checkpoint", str(MODEL)])); raise AssertionError("the test stops at the bundle")
+        except ZeroDivisionError: assert os.environ["LIGHT_HUMAN_TOUCH"] == "0"
+def test_guessed_ability_timers_are_left_out(S):
+    """Rootless adds its own guesses to the enemy ability timers, for the window. GolemSmash counts the timers of the game only, as with root."""
+    ses = g.GolemSmashSession(S, owner=0); timer = {"owner": 1, "remainingCharges": 0, "remainingCooldownMs": 0}
+    ses.raw = {"abilityTimers": [{**timer, "objectIds": [5000001]}, {**timer, "objectIds": [5000002], "estimated": True}]}; assert ses._enemy_ability_timers() == {5000001: (0, 0)}
 def test_the_deck_is_checked(S):
     """Another deck, or the deck without its evolutions or hero: the app and the log say so."""
     names = {c: n for c, n in zip(DECK, ("AngryBarbarians", "MiniPekka", "Zap", "Phoenix", "DarkWitch", "Fireball", "Golem", "Bomber"))}; ses = g.GolemSmashSession(S, owner=0); good = [{"cardId": c, "cardParameter": 1 if n in ("Zap", "AngryBarbarians") else 2 if n == "MiniPekka" else 0} for c, n in names.items()]

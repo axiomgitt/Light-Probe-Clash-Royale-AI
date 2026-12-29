@@ -59,6 +59,9 @@ import emotes as EM  # noqa: E402
 import session_rules as SR  # noqa: E402
 import setup_check as SC  # noqa: E402
 import golemsmash_rules  # noqa: E402
+import online_count  # noqa: E402
+import telemetry_uploader  # noqa: E402
+import updater as UP  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -78,7 +81,7 @@ def _find_agent_dir() -> Path:
 
 AGENT_DIR = _find_agent_dir()
 _setup_crash_log(AGENT_DIR)
-UI_DIR = (AGENT_DIR / "ui") if (AGENT_DIR / "ui" / "index.html").is_file() else (Path(sys._MEIPASS) if FROZEN else AGENT_DIR) / "ui"  # type: ignore[attr-defined]
+UI_DIR = (Path(sys._MEIPASS) if FROZEN else AGENT_DIR) / "ui"  # type: ignore[attr-defined]
 if FROZEN:
     L.AGENT_DIR = AGENT_DIR
     L.SONDE_DIR = AGENT_DIR.parent
@@ -87,11 +90,7 @@ if FROZEN:
     L.RUNS_DIR = AGENT_DIR / "runs"
     L.BRIDGE_SCRIPT = AGENT_DIR / "light_bridge.py"
     L.PREFS_PATH = AGENT_DIR / "launcher_prefs.json"
-    venv_py = L.SONDE_DIR / ".venv" / "Scripts" / "python.exe"
-    if not venv_py.exists():
-        # LIGHT_PYTHON : pour reutiliser un Python deja installe ailleurs (developpement)
-        venv_py = Path(os.environ.get("LIGHT_PYTHON") or venv_py)
-    L.PYTHON_EXE = venv_py
+    L.PYTHON_EXE = L.find_python(L.SONDE_DIR, L.SONDE_DIR / "runtime" / "python.exe")
     L.FIRSTLIGHT_ROOT = str(L.SONDE_DIR)
     L.ADB_EXE = L.SONDE_DIR / "outils" / "adb" / "adb.exe"
     L.NULLS_PROBE_PATH = L.SONDE_DIR / "probe" / "out" / "libcrprobe.so"
@@ -358,10 +357,11 @@ class _DeckBridge:
 WORLD_KEYS = {"cr": L.GAME_CR, "nr": L.GAME_NULLS}
 KEY_OF = {v: k for k, v in WORLD_KEYS.items()}
 WORLD_MAP_PATH = lambda: L.RUNS_DIR / "worlds.json"  # noqa: E731
-BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET, L.BRIDGE_MASTERMIND)
+BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BRIDGE_BUTTERCUP, L.BRIDGE_GOLEMSMASH, L.BRIDGE_SFNET, L.BRIDGE_MASTERMIND,
+           L.BRIDGE_CRYPTONITE)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
-VERSION = "1.5.4"
+VERSION = "1.6.0"
 DEFAULT_TELEMETRY_URL = "https://telemetry.ofthevalley.cc/v1/replays"
 
 
@@ -374,11 +374,14 @@ DEFAULT_CFG = {
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
     "attest": True, "prep": True, "rich": True, "safe": True,
     "dev": "auto", "mode": "Hybrid", "auto": True, "start_first": False, "matches": 10,
+    "gem_limit": 0,                 # gems the bot may spend on challenge entries each time PLAY is pressed (0 = never)
     "stop3": False, "top": False, "sound": True,
     "overlay": False, "overlay_trails": False, "compact": False, "c_log": True,      # c_log: the log is shown in the compact window
     "human": True, "human_drag": False, "rootless": True,
     "record_replays": True,
     "telemetry": False, "telemetry_prompted": False,
+    "online_count": True, "online_told": False,      # the anonymous "one more user online" signal, see online_count.py
+    "auto_update": False,           # off: Light AI says there is a new version and the player clicks
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
     # Session stop rules on the rating (0 = off). The ladder says what the end screen's +/- number counts.
@@ -547,7 +550,9 @@ def _free_model_path(src: Path, dst: Path) -> Path:
 
 def _child_env() -> dict:
     """Environment for the Python programs: LightAI.exe's own Tcl/Tk folders would break their windows."""
-    return {k: v for k, v in os.environ.items() if k.upper() not in ("TCL_LIBRARY", "TK_LIBRARY")}
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("TCL_LIBRARY", "TK_LIBRARY", "PYTHONHOME")}
+    env["PYTHONNOUSERSITE"] = "1"          # packages of another Python 3.12 on this PC must not mix with ours
+    return env
 
 
 def _recycle(path: Path) -> None:
@@ -608,9 +613,12 @@ class Api:
         self._cfg = dict(DEFAULT_CFG)
         self._world_models: dict[str, str] = {}
         self._prefs: dict = {}
+        self._unsaved: set[str] = set()       # settings changed here that could not be written yet
         self._load_prefs()
-        if self._cfg.get("telemetry"):
-            threading.Thread(target=self.upload_replays, name="telemetry-startup", daemon=True).start()
+        self._upload_lock = threading.Lock()
+        self._upd: dict = {"state": "none"}   # new version: none / available / downloading / installing
+        self._upd_asset: dict | None = None
+        self._upd_lock = threading.Lock()
 
         # Shims used by the reused light_launcher methods
         self._adb_serial_var = _Var(lambda: str(self._cfg["adb"]))
@@ -657,36 +665,80 @@ class Api:
             self.download_model(MC.DEFAULT_ID)
         threading.Thread(target=self._status_loop, daemon=True).start()
         self._set_overlay(bool(self._cfg.get("overlay")), bool(self._cfg.get("overlay_trails")))
+        # last: it uses the values set above
+        if self._cfg.get("telemetry"):
+            threading.Thread(target=self.upload_replays, name="telemetry-startup", daemon=True).start()
+        self._online = online_count.OnlineSignal(VERSION, lambda: bool(self._cfg.get("online_count")), self._running)
+        if FROZEN:
+            threading.Thread(target=self._update_at_start, name="update-check", daemon=True).start()
+            if self._cfg.get("online_count") and not self._cfg.get("online_told"):
+                self._log("Light AI now counts how many people are online: a random number, the version, playing or not. "
+                          "No name, no account. Turn it off in Setup & settings > App & updates.", "system")
+                self._cfg["online_told"] = True
+                self._save_prefs(changed="online_told")
+            self._online.start()
 
     # ------------------------------------------------------------------ prefs
+    @staticmethod
+    def _read_prefs() -> dict | None:
+        """{} when there are none or they are damaged, None when another program keeps the file closed to us."""
+        for _ in range(5):
+            try:
+                prefs = json.loads(L.PREFS_PATH.read_text("utf-8")) if L.PREFS_PATH.exists() else {}
+                return prefs if isinstance(prefs, dict) else {}
+            except OSError:
+                time.sleep(0.05)
+            except ValueError:
+                return {}
+        return None
+
     def _load_prefs(self) -> None:
-        try:
-            self._prefs = json.loads(L.PREFS_PATH.read_text("utf-8")) if L.PREFS_PATH.is_file() else {}
-        except Exception:
-            self._prefs = {}
+        self._prefs = self._read_prefs() or {}
         app = self._prefs.get("app")
         if isinstance(app, dict):
             for k, v in app.items():
                 if k in DEFAULT_CFG and type(v) is type(DEFAULT_CFG[k]):
                     self._cfg[k] = v
+        if telemetry_uploader.off_mark(L.PREFS_PATH).exists():
+            self._cfg["telemetry"] = False
         if self._prefs.get("world") in KEY_OF:
             self._cfg["world"] = KEY_OF[self._prefs["world"]]
         if isinstance(self._prefs.get("world_models"), dict):
             self._world_models.update(self._prefs["world_models"])
 
-    def _save_prefs(self, **extra) -> None:
-        try:
-            prev = json.loads(L.PREFS_PATH.read_text("utf-8")) if L.PREFS_PATH.is_file() else {}
-        except Exception:
-            prev = {}
+    def _save_prefs(self, changed: str = "", **extra) -> bool:
+        """Write the settings; False when the file could not be written. Sharing battles is only written by the window
+        where it was changed: another Light AI window left open must not switch it back on."""
+        self._unsaved.add(changed)
+        prev = self._read_prefs()
+        if prev is None:
+            return False
+        disk = prev.get("app")
+        for k in ("telemetry", "telemetry_prompted"):
+            if k != changed and k not in self._unsaved and isinstance(disk, dict) and type(disk.get(k)) is bool:
+                self._cfg[k] = disk[k]
+        off = telemetry_uploader.off_mark(L.PREFS_PATH)
+        if changed != "telemetry" and (off.exists() or "telemetry" not in self._unsaved and not isinstance(disk, dict)):
+            self._cfg["telemetry"] = False        # a "no" that could not be written, or an answer that was lost
         prev["app"] = self._cfg
         prev["world"] = WORLD_KEYS[self._cfg["world"]]
         prev["world_models"] = self._world_models
         prev.update(extra)
+        tmp = L.PREFS_PATH.with_name(f"{L.PREFS_PATH.name}.{os.getpid()}.tmp")
+        for _ in range(5):
+            try:
+                tmp.write_text(json.dumps(prev, indent=2), encoding="utf-8")
+                os.replace(tmp, L.PREFS_PATH)      # all or nothing: never a half-written file
+                self._unsaved.clear()
+                off.unlink(missing_ok=True)
+                return True
+            except OSError:                        # read by the bridge or an antivirus at this very moment
+                time.sleep(0.05)
         try:
-            L.PREFS_PATH.write_text(json.dumps(prev, indent=2), encoding="utf-8")
-        except Exception:
+            tmp.unlink()
+        except OSError:
             pass
+        return False
 
     # ------------------------------------------------------------------ logs
     def _log(self, text: str, tag: str = "raw") -> None:
@@ -771,10 +823,9 @@ class Api:
         return {"text": f"✓ Trained deck: {arch}", "kind": "acc"}
 
     # ------------------------------------------------------------------ status
-    def _gs_wants_root(self, info: dict | None = None) -> bool:
-        """GolemSmash v3 and later only play with ADB + root, as their author asks (golemsmash_rules.py)."""
-        m = info if info is not None else getattr(self, "_selected", None)
-        return self._gs_plain_taps(m or {}) and self._cfg["world"] == "cr" and self._gs_needs_root(m.get("path"))
+    def _gs_root_note(self) -> bool:
+        """The author of GolemSmash recommends ADB + root from v3 on (golemsmash_rules.py): the window says so, the user chooses."""
+        return self._cfg["world"] == "cr" and self._gs_plain_taps() and self._gs_root_recommended(self._selected["path"])
 
     def _gs_plain_taps(self, info: dict | None = None) -> bool:
         """Every GolemSmash taps the centre of the tile: the humanized touch settings are for the other models."""
@@ -785,20 +836,20 @@ class Api:
     _GS_ROOT: dict = {}
 
     @classmethod
-    def _gs_needs_root(cls, path) -> bool:
+    def _gs_root_recommended(cls, path) -> bool:
         try:
             p = Path(path)
             st = p.stat()
             key = (str(p), st.st_size, st.st_mtime_ns)
             if key not in cls._GS_ROOT:
-                cls._GS_ROOT[key] = golemsmash_rules.needs_root(hashlib.sha256(p.read_bytes()).hexdigest())
+                cls._GS_ROOT[key] = golemsmash_rules.root_recommended(hashlib.sha256(p.read_bytes()).hexdigest())
             return cls._GS_ROOT[key]
         except (OSError, TypeError, ValueError):
-            return True
+            return False
 
     @classmethod
     def _gs_file(cls, path) -> bool:
-        """The app calls every .onnx file GolemSmash. A real one carries its card list under `crforge.metadata`; other files keep the user's reader."""
+        """The app calls every .onnx file but CRYPtonite GolemSmash. A real one carries its card list under `crforge.metadata`; other files keep the user's reader."""
         import mmap
         try:
             p = Path(path)
@@ -810,30 +861,6 @@ class Api:
             return cls._GS_FILES[key]
         except (OSError, TypeError, ValueError):
             return False
-
-    def _gs_wait_for_root(self, limit_s: float = 120.0) -> str:
-        """MuMu needs up to a minute after its start until ADB and root answer. "ready", "no root" (Android is up, but gives none), "no mumu" or "stopped"."""
-        serial = str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL
-        end, told, refused = time.monotonic() + limit_s, False, 0
-        while not self._cancel_start:
-            if L.adb_connected(serial):
-                try:
-                    out = subprocess.run([str(L.ADB_EXE), "-s", serial, "shell", "getprop sys.boot_completed; su 0 id || su -c id"], capture_output=True, text=True,
-                                         timeout=8, creationflags=L.CREATE_NO_WINDOW).stdout or ""
-                except (OSError, subprocess.SubprocessError):
-                    out = ""
-                if "uid=0" in out:
-                    return "ready"
-                refused += out.strip().startswith("1")
-                if refused >= 5:
-                    return "no root"
-            if time.monotonic() >= end:
-                return "no mumu"
-            if not told:
-                self._log("Waiting for MuMu and its root...", "system")
-                told = True
-            time.sleep(2.0)
-        return "stopped"
 
     # GolemSmash is trained for one deck: the app shows it and compares it with the active deck
     GS_CARDS = {"Golem": (26000009, "Golem"), "MiniPekka": (26000018, "Mini P.E.K.K.A"), "Phoenix": (26000087, "Phoenix"), "Bomber": (26000013, "Bomber"),
@@ -857,19 +884,19 @@ class Api:
             return None
 
     def _rootless_on(self) -> bool:
-        return self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True)) and not self._gs_wants_root()
+        return self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True))
 
     def _python_ready(self) -> bool:
         if Path(L.PYTHON_EXE).is_file():
             return True
-        self._log("Light AI is not installed yet: run install.bat in the Light AI folder, then try again.", "err")
+        self._log("Light AI is not fully installed: run LightAI-Setup.exe again (or install.bat if you use the zip), then try again.", "err")
         return False
 
     def _rootless_check(self) -> bool:
         """Lecture + toucher verifies pour de vrai (agent/rootless/selftest.py), sans aucun toucher envoye."""
         if not self._python_ready():
             return False
-        env = {**os.environ, "PYTHONPATH": L.FIRSTLIGHT_ROOT, "PYTHONIOENCODING": "utf-8"}
+        env = {**_child_env(), "PYTHONPATH": L.FIRSTLIGHT_ROOT, "PYTHONIOENCODING": "utf-8"}
         try:
             r = subprocess.run([str(L.PYTHON_EXE), str(L.AGENT_DIR / "rootless" / "selftest.py"),
                                 "--serial", str(self._cfg["adb"])], capture_output=True, text=True, encoding="utf-8",
@@ -881,7 +908,7 @@ class Api:
             return False
         except StopIteration:
             detail = (r.stderr or r.stdout or "no output").strip().splitlines()
-            self._log(f"Rootless check failed: {detail[-1][:300] if detail else 'no output'}. Run install.bat again.", "err")
+            self._log(f"Rootless check failed: {detail[-1][:300] if detail else 'no output'}. Run LightAI-Setup.exe again (or install.bat).", "err")
             return False
         ok = bool(res.get("reader") and res.get("touch"))
         if ok:
@@ -980,7 +1007,7 @@ class Api:
             "busy_probe": self._busy_probe,
             "world": self._cfg["world"],
             "elapsed": int(time.monotonic() - self._session_t0) if (running and self._session_t0) else 0,
-            "status": self._status,
+            "status": self._status, "online": self._online.online,
             "session": {"wins": self._wins, "losses": self._losses, "games": total, "run": self._run_games, "plays": self._plays,
                         "streak": self._streak, "best": self._best, "crowns": self._crowns},
             "live": self._live,
@@ -992,8 +1019,9 @@ class Api:
             "hero": hero,
             "deck": self._deck_banner(),
             "rating": self._rating,
-            "gs_root": self._gs_wants_root(),      # GolemSmash v3+ is picked: the window shows root and locks Rootless
+            "gs_root": self._gs_root_note(),       # GolemSmash v3+ is picked: the window notes that its author recommends root
             "gs_taps": self._gs_plain_taps(),      # any GolemSmash: the two humanized touch switches are locked
+            "update": dict(self._upd),
         }
 
     @_safe(lambda: {"ok": False})
@@ -1027,7 +1055,7 @@ class Api:
     def set_cfg(self, key: str, value) -> dict:
         if key not in DEFAULT_CFG or key in ("world", "compact"):
             return {"ok": False}
-        if (key == "rootless" and self._gs_wants_root()) or (key in ("human", "human_drag") and self._gs_plain_taps()):
+        if key in ("human", "human_drag") and self._gs_plain_taps():
             return {"ok": True, "value": self._cfg[key]}      # no effect on GolemSmash: the setting of the other models stays as it is
         want = type(DEFAULT_CFG[key])
         if value is None or (want is not str and isinstance(value, str)):
@@ -1038,6 +1066,8 @@ class Api:
             return {"ok": False, "value": self._cfg[key]}
         if key == "matches":
             value = max(1, min(9999, value))
+        elif key == "gem_limit":
+            value = max(0, min(9999, value))
         elif key == "port":
             if not 1 <= value <= 65535:
                 return {"ok": False, "value": self._cfg[key]}
@@ -1077,9 +1107,22 @@ class Api:
         if key == "rootless":
             mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
             self._log(f"Reader mode → {mode_lbl}", "ok")
-        if key == "telemetry" and value:
-            threading.Thread(target=self.upload_replays, name="telemetry-backfill", daemon=True).start()
-        self._save_prefs()
+        if key == "telemetry" and not value:
+            try:
+                telemetry_uploader.off_mark(L.PREFS_PATH).touch()         # counts at once; removed when the choice is saved
+            except OSError:
+                pass
+        saved = self._save_prefs(changed=key)
+        if key == "online_count":
+            self._online.changed()
+        if key == "telemetry":
+            if not saved:
+                self._cfg[key] = False             # never share when the choice could not be written down
+                self._log("Your choice about sharing battles could not be saved (agent\\launcher_prefs.json is locked). "
+                          "Sharing is off in this window: close the other Light AI windows and set it again.", "err")
+                return {"ok": True, "value": False}
+            if value:
+                threading.Thread(target=self.upload_replays, name="telemetry-backfill", daemon=True).start()
         return {"ok": True, "value": value}
 
     @_safe(lambda: {"ok": False})
@@ -1239,18 +1282,107 @@ class Api:
             self._log(f"Display error: {msg}", "warn")
         return {"ok": True}
 
+    # ------------------------------------------------------------------ new version of Light AI
+    def _update_at_start(self) -> None:
+        time.sleep(3.0)
+        self.check_update(manual=False)
+        if self._cfg.get("auto_update") and self._upd["state"] == "available" and self._upd_asset and not self._running() \
+                and self._prefs.get("update_tried") != self._upd["version"]:     # it failed last time: the player decides
+            self.install_update()
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def check_update(self, manual: bool = True) -> dict:
+        """Ask GitHub if a newer Light AI exists. Changes nothing on the PC."""
+        if self._upd["state"] in ("downloading", "installing"):
+            return {"ok": True, **self._upd}
+        try:
+            new = UP.check(VERSION, L.SONDE_DIR)
+        except Exception as err:
+            if manual:
+                self._log(f"Update check failed: {err}", "warn")
+            return {"ok": False, "error": "GitHub could not be reached. Check your Internet connection."}
+        if new is None:
+            self._upd, self._upd_asset = {"state": "none"}, None
+            return {"ok": True, "state": "none"}
+        self._upd_asset = new["asset"]
+        self._upd = {"state": "available", "version": new["version"], "notes": new["notes"],
+                     "mb": round(new["asset"]["size"] / 1048576) if new["asset"] else 0, "error": None}
+        self._log(f"Light AI {new['version']} is available (you have {VERSION}).", "ok")
+        return {"ok": True, **self._upd}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def install_update(self) -> dict:
+        """Download the Setup of the new version, check it, start it and close Light AI (it opens again by itself)."""
+        if self._running():
+            return {"ok": False, "error": "Stop the AI first"}
+        if (getattr(self, "_dl", None) or {}).get("state") == "running":
+            return {"ok": False, "error": "A model is still downloading"}
+        if not FROZEN or not self._upd_asset:      # started from the source files, or a release without a Setup
+            os.startfile(UP.PAGE)
+            return {"ok": True, "page": True}
+        if not self._upd_lock.acquire(blocking=False):
+            return {"ok": True}
+        asset, self._upd = self._upd_asset, {**self._upd, "state": "downloading", "got": 0, "total": self._upd_asset["size"], "error": None}
+
+        def prog(got: int, total: int) -> None:
+            self._upd = {**self._upd, "got": got, "total": total}
+
+        def run() -> None:
+            try:
+                setup = UP.download(asset, L.RUNS_DIR / "update", prog)
+                if self._running():
+                    raise MC.DownloadError("the AI is playing: update after this session")
+                self._upd = {**self._upd, "state": "installing"}
+                self._log(f"Installing Light AI {self._upd['version']}: this window closes and opens again.", "ok")
+                time.sleep(1.5)                    # time to read it
+                if self._running():
+                    raise MC.DownloadError("the AI is playing: update after this session")
+                self._save_prefs(update_tried=self._upd["version"])
+                UP.install(setup, L.SONDE_DIR)
+                if self._window is not None:
+                    self._window.destroy()
+            except Exception as err:
+                self._log(f"Update failed: {err}", "err")
+                self._upd = {**self._upd, "state": "available", "error": str(err)}
+            finally:
+                self._upd_lock.release()
+        threading.Thread(target=run, daemon=True, name="update").start()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ sharing battles (opt-in)
+    def _may_share(self) -> bool:
+        """Read again from the file each time: "off" in one window stops the others too."""
+        return bool(self._cfg.get("telemetry")) and telemetry_uploader.still_allowed(L.PREFS_PATH)
+
     @_safe(lambda: {"ok": False, "error": "upload failed", "total": 0, "uploaded": [], "failed": []})
     def upload_replays(self) -> dict:
         url = _telemetry_url()
         if not url:
             return {"ok": False, "error": "Set a telemetry endpoint URL first.", "total": 0, "uploaded": [], "failed": []}
-        import telemetry_uploader
         db_path = L.SONDE_DIR / "recordings" / "replays.db"
-        res = telemetry_uploader.upload_pending(db_path, url, should_pause=self._running)
-        if res["total"] > 0 or not res["ok"]:
-            self._log(f"[TELEMETRY] Uploaded {len(res['uploaded'])}/{res['total']} replays to {url}",
-                      "ok" if res["ok"] else "warn")
-        return res
+        if not self._upload_lock.acquire(blocking=False):
+            return {"ok": True, "total": 0, "uploaded": [], "failed": []}      # already sending
+        try:
+            total = {"ok": True, "total": 0, "uploaded": [], "failed": []}
+            while self._may_share():
+                res = telemetry_uploader.upload_pending(
+                    db_path, url, should_pause=lambda: self._running() or not self._may_share(),
+                    models_dir=L.MODELE_DIR)
+                total["ok"] = res["ok"]
+                total["total"] = max(total["total"], res["total"])
+                total["uploaded"] += res["uploaded"]
+                total["failed"] = res["failed"]
+                if not res["paused"]:
+                    break
+                while self._may_share() and self._running():      # a session is running: go on after it
+                    time.sleep(5.0)
+            if total["uploaded"] or total["failed"]:
+                bad = len(total["failed"])
+                self._log(f"Battles shared: {len(total['uploaded'])}" + (f", {bad} not sent yet (tried again later)" if bad else ""),
+                          "warn" if bad else "ok")
+            return total
+        finally:
+            self._upload_lock.release()
 
     @_safe(lambda: {"ok": False})
     def open_folder(self, which: str) -> None:
@@ -1619,6 +1751,9 @@ class Api:
     def start_ai(self) -> dict:
         if self._running():
             return {"ok": False}
+        if self._upd["state"] == "installing":
+            self._log("Light AI is being updated: press PLAY once it has opened again.", "warn")
+            return {"ok": False}
         if self._busy_probe:
             self._log("The probe is being prepared: press PLAY again when it is done.", "warn")
             return {"ok": False}
@@ -1652,16 +1787,7 @@ class Api:
     def _run_session(self, info: dict, number: int) -> None:
         try:
             c = self._cfg
-            rootless = self._rootless_on() and not self._gs_wants_root(info)
-            if self._gs_wants_root() and not self._gs_wants_root(info):   # another model was picked right after PLAY: the started one counts
-                rootless = self._cfg["world"] == "cr" and bool(self._cfg.get("rootless", True))
-            if self._gs_wants_root(info):
-                state = self._gs_wait_for_root()          # MuMu may still be starting: wait, do not change the mode
-                if state != "ready":
-                    if state != "stopped":
-                        self._log("GolemSmash did not start: " + ("it needs root and never plays in Rootless mode. Turn on root in the MuMu settings, restart MuMu and press PLAY again."
-                                  if state == "no root" else "MuMu was not found. Start MuMu and Clash Royale, then press PLAY again."), "err")
-                    return
+            rootless = self._rootless_on()
             if not rootless and not self._ensure_probe_ready():
                 return
             if self._cancel_start:
@@ -1690,6 +1816,10 @@ class Api:
                 cmd.append("--start-battle")
             # Le bridge ne s'arrete sur une serie de defaites que si l'option est cochee dans l'app.
             cmd += ["--stop-after-losses", "3" if c["stop3"] else "0"]
+            gems = max(0, min(9999, int(c.get("gem_limit", 0))))
+            if gems and c["auto"]:
+                cmd += ["--gem-limit", str(gems)]
+                self._log(f"[GEMS] The bot may spend up to {gems} gems on challenge entries this session.", "warn")
             if not c.get("record_replays", True):
                 cmd.append("--no-record")
             elif c.get("telemetry") and _telemetry_url():
@@ -1753,6 +1883,8 @@ class Api:
                 self._tag_new_runs()
                 self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
                 self._status_seq = 1
+                if self._cfg.get("telemetry"):         # what the bridge had no time to send
+                    threading.Thread(target=self.upload_replays, name="telemetry-session-end", daemon=True).start()
 
     def _handle_line(self, line: str) -> None:
         if line.startswith("AI side = "):
@@ -1792,6 +1924,9 @@ class Api:
             self._on_rating(line.split("=", 1)[1].strip())
             return
         if line.startswith("AUTO STOP:"):
+            self._log(line, "warn")
+            return
+        if line.startswith("[GEMS]"):
             self._log(line, "warn")
             return
         if line.startswith("[EMOTE]"):
@@ -1898,7 +2033,7 @@ class Api:
         if self._running():
             return {"ok": False, "items": [], "error": "Stop the AI first"}
         if not self._python_ready():
-            return {"ok": False, "items": [], "error": "Light AI is not installed yet: run install.bat"}
+            return {"ok": False, "items": [], "error": "Light AI is not fully installed: run LightAI-Setup.exe again"}
         world = self._cfg["world"]
         self._log("Check setup: looking at MuMu, the game, the model and the PC (read-only)…", "system")
         items = SC.run(

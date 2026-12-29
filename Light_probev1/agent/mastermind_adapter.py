@@ -5,7 +5,7 @@ his encoder, his network, his memory of the match and his way to draw the action
 
 Mastermind reads the same board format as GolemSmash (CRForge schema 4, one decision every 5 ticks, level 11), so the
 frame of the reader is turned into numbers by GolemSmashSession. Not taken from GolemSmash: its small corrections made
-for the Golem deck, its deck warning, its touch rules, its root rule, and its fixed level: GolemSmash only knows level
+for the Golem deck, its deck warning, its touch rules, its note about root, and its fixed level: GolemSmash only knows level
 11, so its session shows every battle as if it were level 11. Mastermind learned with cards and towers of different
 levels, so it gets the real ones, with the real hit points.
 The model file is loaded with torch.load(weights_only=True): it can only hold tensors, never code.

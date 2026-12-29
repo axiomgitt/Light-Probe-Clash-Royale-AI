@@ -1612,6 +1612,8 @@ static void emit_player_rich_json(struct Buf *b, int owner, int own, const struc
 //   file    gestionnaire +0x38 -> liste (+0x08 donnees, +0x14 nombre) ; commande : +0x10 tick de l'appui,
 //           +0x14/+0x18 compte, +0x28 objet (capacite), +0x2c/+0x30 position, +0x38 fiche de carte,
 //           +0x48 parametre de carte, +0x50 numero de pose. La pose a lieu 20 ticks apres l'appui.
+//   attaque composant 0 : +0x24 temps d'attaque ecoule (il frappe en passant un multiple de sa vitesse d'attaque),
+//           +0x28 preparation restante. Mesures sur un combat (build 172612006, 2026-12-29).
 // Null's a d'autres offsets : voir make_nulls_reader.py.
 #define READ_EXTRAS 1
 
@@ -1622,6 +1624,13 @@ static void emit_object_extras(struct Buf *b, uintptr_t o, uint32_t native_id, i
   if (native_id / 1000000u == 5u) {
     bput(b, ",\"headingX\":%d,\"headingY\":%d,\"stateRaw\":%d,\"levelRaw\":%d,\"tags\":%llu",
          r_s32(o + 0x120), r_s32(o + 0x124), r_s32(o + 0x144), r_s32(o + 0x148), (unsigned long long)r64(o + 0xd8));
+    uintptr_t comps = r64(o + 0x18);
+    int32_t cap = r_s32(o + 0x20), cnt = r_s32(o + 0x24);
+    if (comps == 0 || cnt <= 0 || cap < cnt || cap > 16 || !readable(comps, 8)) return;
+    uintptr_t c0 = r64(comps);
+    if (c0 == 0 || !readable(c0, 0x2c) || r64(c0 + 0x08) != o || r64(c0) != g_base + kCompType0Vtable) return;
+    int32_t ran = r_s32(c0 + 0x24), load = r_s32(c0 + 0x28);
+    if (ran >= 0 && load >= 0 && load <= 60000) bput(b, ",\"attackMs\":%d,\"loadMs\":%d", ran, load);
   }
 }
 
@@ -1742,13 +1751,14 @@ static const char *CAPABILITIES_JSON =
 // Trophees au debut du combat (Voie des trophees), mesures en direct le 12/12 : gestionnaire +0xd8 / +0xe0
 // -> fiche du joueur 0 / 1 ; identifiant de compte en +0x18/+0x1c, trophees en +0x88 (la meme valeur en +0x94).
 // On ne lit la valeur que si l'identifiant de la fiche est celui du joueur : sinon null.
-static int32_t trophies_of(uintptr_t m, const struct Player *p) {
+// Medailles (Champion ultime) en +0x1d0 de la meme fiche, comme le lecteur sans root.
+static int32_t rating_of(uintptr_t m, const struct Player *p, uintptr_t field) {
   if (m == 0 || p == NULL || p->player == 0) return -1;
   for (int k = 0; k < 2; ++k) {
     uintptr_t info = r64(m + 0xd8 + (size_t)k * 8);
-    if (info < 0x10000 || (info & 7) || !readable(info, 0x98)) continue;
+    if (info < 0x10000 || (info & 7) || !readable(info, field + 4)) continue;
     if (r32(info + 0x18) != p->acc_hi || r32(info + 0x1c) != p->acc_lo) continue;
-    int32_t t = r_s32(info + 0x88);
+    int32_t t = r_s32(info + field);
     return (t >= 0 && t <= 100000) ? t : -1;
   }
   return -1;
@@ -1907,9 +1917,10 @@ static int observe_into(struct Buf *b, int rich) {
             "\"elixirRaw\":%d,\"elixir\":%.4f,\"crownsRaw\":%d,",
          emit ? "," : "", owner, (unsigned long long)(((uint64_t)p->acc_hi << 32) | p->acc_lo),
          p->acc_hi, p->acc_lo, p->elixir, (double)p->elixir / 10000.0, crowns[owner]);
-    int32_t trophies = trophies_of(m, p);
+    int32_t trophies = rating_of(m, p, 0x88), medals = rating_of(m, p, 0x1d0);
     if (trophies >= 0) bput(b, "\"trophies\":%d,", trophies);
     else bput(b, "\"trophies\":null,");
+    if (medals > 0) bput(b, "\"medals\":%d,", medals);
     bput(b, "\"hand\":[");
     int emitted = 0;
     for (int32_t i = 0; i < p->hand.count; ++i) {

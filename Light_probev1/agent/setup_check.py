@@ -58,7 +58,7 @@ def mumu_running() -> bool:
 def python_items(python_exe: Path, model: dict | None) -> list[dict]:
     if not Path(python_exe).is_file():
         return [item("PC", "Light AI's Python", False, f"not found: {python_exe}",
-                     "Run install.bat in the Light AI folder, then press Check setup again.")]
+                     "Run LightAI-Setup.exe again (or install.bat if you use the zip), then press Check setup again.")]
     out = [item("PC", "Light AI's Python", True, str(python_exe))]
     code = ("import json\nr={}\ntry:\n import torch;r['torch']=torch.__version__;r['cuda']=bool(torch.cuda.is_available())\n"
             " r['gpu']=torch.cuda.get_device_name(0) if r['cuda'] else ''\nexcept Exception as e: r['torch_err']=str(e)[:160]\n"
@@ -71,18 +71,18 @@ def python_items(python_exe: Path, model: dict | None) -> list[dict]:
         r = json.loads(line[6:])
     except Exception as err:
         return out + [item("PC", "AI libraries (PyTorch)", False, f"could not be checked: {err}",
-                           "Run install.bat again.")]
+                           "Run LightAI-Setup.exe again (or install.bat).")]
     if "torch" in r:
         where = f"CUDA on {r['gpu']}" if r.get("cuda") else "on the processor (fast enough to play)"
         out.append(item("PC", "PyTorch", True, f"{r['torch']} · runs {where}"))
     else:
-        out.append(item("PC", "PyTorch", False, r.get("torch_err", "missing"), "Run install.bat again."))
+        out.append(item("PC", "PyTorch", False, r.get("torch_err", "missing"), "Run LightAI-Setup.exe again (or install.bat)."))
     is_onnx = bool(model and str(model.get("name", "")).lower().endswith(".onnx"))
     if "onnx" in r:
-        out.append(item("PC", "ONNX runtime (GolemSmash)", True, r["onnx"]))
+        out.append(item("PC", "ONNX runtime (.onnx models)", True, r["onnx"]))
     else:
-        out.append(item("PC", "ONNX runtime (GolemSmash)", False if is_onnx else None,
-                        r.get("onnx_err", "missing"), "Run install.bat again (GolemSmash models need it)."))
+        out.append(item("PC", "ONNX runtime (.onnx models)", False if is_onnx else None,
+                        r.get("onnx_err", "missing"), "Run LightAI-Setup.exe again (or install.bat): GolemSmash and CRYPtonite need it."))
     return out
 
 

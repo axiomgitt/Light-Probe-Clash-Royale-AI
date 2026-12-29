@@ -1,4 +1,4 @@
-"""Rules of the GolemSmash author: who needs root, who keeps the user's settings. No model file needed."""
+"""Rules of the GolemSmash author: plain taps, and a note about root that leaves the choice to the user. No model file needed."""
 import hashlib
 import os
 import sys
@@ -21,7 +21,7 @@ class GolemSmashRules(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.old, self.new = self.model("golemsmash_v2.onnx", b"old"), self.model("golemsmash_v3.onnx", b"new")
         sha = hashlib.sha256(Path(self.old["path"]).read_bytes()).hexdigest()
-        patcher = mock.patch.dict(rules.BEFORE_ROOT_RULE, {sha: "v2"})
+        patcher = mock.patch.dict(rules.BEFORE_ROOT_ADVICE, {sha: "v2"})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.other = {"bridge": L.BRIDGE_SFNET, "name": "sfnet.pt", "path": self.new["path"]}
@@ -34,27 +34,34 @@ class GolemSmashRules(unittest.TestCase):
         path.write_bytes(body + b"crforge.metadata")
         return {"bridge": L.BRIDGE_GOLEMSMASH, "name": name, "path": str(path)}
 
-    def test_only_the_new_golemsmash_forces_root(self):
-        for model, rootless, taps in ((self.new, False, True), (self.old, True, True), (self.other, True, False)):
+    def test_the_user_chooses_rootless_for_every_model(self):
+        for model, note, taps in ((self.new, True, True), (self.old, False, True), (self.other, False, False)):
             self.app._selected = model
-            self.assertEqual((self.app._rootless_on(), self.app._gs_plain_taps()), (rootless, taps), model["name"])
+            for choice in (False, True):
+                self.app.set_cfg("rootless", choice)
+                self.assertEqual((self.app._rootless_on(), self.app._gs_root_note(), self.app._gs_plain_taps()), (choice, note, taps), model["name"])
 
     def test_the_file_name_does_not_matter(self):
         self.app._selected = self.model("golemsmash_v2_copy.onnx", b"unknown")
-        self.assertFalse(self.app._rootless_on())
+        self.assertTrue(self.app._gs_root_note())
 
-    def test_the_settings_of_the_other_models_stay(self):
+    def test_no_note_without_a_reason(self):
+        self.app._selected = None
+        self.assertFalse(self.app._gs_root_note())
         self.app._selected = self.new
-        for key in ("rootless", "human", "human_drag"):
+        self.app._cfg["world"] = "nr"
+        self.assertFalse(self.app._gs_root_note())
+
+    def test_the_touch_settings_of_the_other_models_stay(self):
+        self.app._selected = self.new
+        for key in ("human", "human_drag"):
             self.app.set_cfg(key, False)
-        self.assertEqual((self.app._cfg["rootless"], self.app._cfg["human"], self.app._cfg["human_drag"]), (True,) * 3)
-        self.app._selected = self.other
-        self.assertTrue(self.app._rootless_on())
+        self.assertEqual((self.app._cfg["human"], self.app._cfg["human_drag"]), (True, True))
 
     def test_released_versions(self):
-        self.assertFalse(rules.needs_root("8553771C3D9BF231CBA6F3B5C396EE3F4988F56D858E7AD414D32F3DA4031514"))
-        self.assertFalse(rules.needs_root("c18d6988a061694575f7752b5d85b02efb68a508649cd44c5929c9bf5526d95c"))
-        self.assertTrue(rules.needs_root("0" * 64) and rules.needs_root(None))
+        self.assertFalse(rules.root_recommended("8553771C3D9BF231CBA6F3B5C396EE3F4988F56D858E7AD414D32F3DA4031514"))
+        self.assertFalse(rules.root_recommended("c18d6988a061694575f7752b5d85b02efb68a508649cd44c5929c9bf5526d95c"))
+        self.assertTrue(rules.root_recommended("0" * 64) and rules.root_recommended(None))
 
     def start_rootless(self, loaded):
         from rootless import ipc_touch, rootless_probe
@@ -71,15 +78,12 @@ class GolemSmashRules(unittest.TestCase):
                 mock.patch.object(B, "_watch_stop_requests", lambda *a: None):
             try:
                 B.run(B.parse_args(["--checkpoint", "x.pt"]))
-            except B.BridgeError as err:
-                return str(err)
             except ZeroDivisionError:
                 return seen["human"]
 
     def test_bridge_in_rootless(self):
-        old_sha = next(iter(rules.BEFORE_ROOT_RULE))
-        self.assertIn("never plays in Rootless", self.start_rootless(NS(is_golemsmash=True, checkpoint_sha256="0" * 64)))
-        self.assertEqual(self.start_rootless(NS(is_golemsmash=True, checkpoint_sha256=old_sha)), "0")   # plain taps
+        for sha in ("0" * 64, *rules.BEFORE_ROOT_ADVICE):
+            self.assertEqual(self.start_rootless(NS(is_golemsmash=True, checkpoint_sha256=sha)), "0")   # it starts, with plain taps
         self.assertEqual(self.start_rootless(NS(is_golemsmash=False)), "1")       # other models: as the user set it
 
 

@@ -46,6 +46,8 @@ class RematchTest(unittest.TestCase):
         self.auto._in_battle = lambda: self.battle
         self.auto._screen = lambda: self.show()
         self.auto._save_unknown = lambda shot, keep=40: ""        # no test picture among the real ones
+        self.label = "Combat"                                     # what the yellow button says, away from home
+        self.auto._ocr = lambda png: ([{"t": self.label, "x": 300, "y": 500, "w": 90, "h": 30}], 2000)
         self.on_play_again = lambda: None
         self.on_ok = lambda: None
         self.on_close = lambda: None
@@ -322,8 +324,10 @@ class RematchTest(unittest.TestCase):
         self.assertEqual(len(list(self.auto.UNKNOWN_DIR.glob("*.png"))), 1)
 
     def test_play_again_without_effect_never_enters_a_challenge(self):
-        self._dead_play_again(COMBAT)                     # a yellow button, but not on the home page
+        self._dead_play_again(COMBAT)                     # a yellow button, not on the home page and not read as Battle
+        self.label = "Entrer"
         self.auto.quick_rematch()
+        self.assertIn("could not be read", self.auto.stop_reason)
         self.assertEqual([t[1:] for t in self.taps], [(310, 1652)] * 3 + [(640, 1652)])
 
     def test_search_that_starts_late_is_not_cancelled(self):
