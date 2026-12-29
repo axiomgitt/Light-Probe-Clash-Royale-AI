@@ -2,6 +2,11 @@
 
 An AI that plays Clash Royale and Null's Royale on the MuMu Player emulator (Windows).
 
+## ⬇️ [Download Light AI for Windows](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest)
+
+The Setup is in the **Releases**, not in the files of this page: open the link, go down to **Assets** and take
+**`LightAI-Setup-….exe`**. It installs everything. After that, Light AI tells you when there is an update.
+
 **Discord:** https://discord.gg/cQN77Ngv7 · **Free weights:** https://huggingface.co/axiomgitt/clash-royale-graveyard-ai
 
 <p align="center">
