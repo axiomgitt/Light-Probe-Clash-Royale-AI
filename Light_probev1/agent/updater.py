@@ -9,6 +9,7 @@ Nothing about the player is sent: this is an anonymous read of a public page.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -102,6 +103,9 @@ def download(asset: dict, folder: Path, progress: Callable[[int, int], None] | N
 
 def install(setup: Path, root: Path) -> None:
     """Start the Setup on this Light AI folder. Light AI must close right after: the Setup waits for it, then reopens it."""
+    # LightAI.exe hands its temporary folder down to the programs it starts. That folder is deleted when it closes, so
+    # the Light AI that the Setup reopens must make its own ("Failed to load Python DLL").
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen([str(setup), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=1", f"/DIR={root}"],
-                     creationflags=flags, close_fds=True, cwd=str(Path(setup).parent))
+                     creationflags=flags, close_fds=True, env=env, cwd=str(Path(setup).parent))

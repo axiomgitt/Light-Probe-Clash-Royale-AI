@@ -284,17 +284,19 @@ class LastMemoryZoneTest(unittest.TestCase):
 
 
 class RichViewTest(unittest.TestCase):
+    VERSION = 172612006
     HERO, ENEMY, PLAYER = 0x2000000, 0x3000000, 0x4000000
 
     def setUp(self):
         from types import SimpleNamespace
         from rootless import rich_view as rv
         m = self.mem = FakeMemory()
+        shift = self.shift = rv.TABLE_SHIFT[self.VERSION]
         comps, c0, c3, entries, entry, buff = (0x5000000 + i * 0x1000000 for i in range(6))
         m.put(comps, 32, x0=("Q", c0), x18=("Q", c3))
-        m.put(c0, 0x2C, x0=("Q", m.libg_base + rv.TARGET_COMP_VT), x8=("Q", self.HERO), x10=("Q", self.ENEMY),
+        m.put(c0, 0x2C, x0=("Q", m.libg_base + shift + rv.TARGET_COMP_VT), x8=("Q", self.HERO), x10=("Q", self.ENEMY),
               x20=("i", 2), x24=("i", 1250), x28=("i", 650))
-        m.put(c3, 0x38, x0=("Q", m.libg_base + rv.BUFF_COMP_VT), x8=("Q", self.HERO), x18=("Q", entries),
+        m.put(c3, 0x38, x0=("Q", m.libg_base + shift + rv.BUFF_COMP_VT), x8=("Q", self.HERO), x18=("Q", entries),
               x20=("i", 4), x24=("i", 1))
         m.put(entries, 8, x0=("Q", entry))
         m.put(entry, 0x70, x8=("i", 1500), x18=("Q", buff), x38=("Q", self.ENEMY))
@@ -310,7 +312,7 @@ class RichViewTest(unittest.TestCase):
         m.put(action, 0x48, x40=("i", 77))
         m.put(vec, 0x10, x0=("Q", members), xc=("i", 1))
         m.put(members, 8, x0=("Q", self.HERO))
-        self.view = rv.RichView(SimpleNamespace(proc=m))
+        self.view = rv.RichView(SimpleNamespace(proc=m, game_version=self.VERSION))
         self.comps = comps
 
     def row(self, addr, oid, owner, card, comps=0):
@@ -318,7 +320,7 @@ class RichViewTest(unittest.TestCase):
         for off, value in ((0x08, oid), (0x18, comps & 0xFFFFFFFF), (0x1C, comps >> 32), (0x20, 4 if comps else 0),
                            (0x24, 4 if comps else 0), (0x9C, owner), (0xA0, 9000), (0xA4, 12000), (0xD0, card)):
             words[(off - 8) // 4] = value
-        return {"address": hex(addr), "vtable_offset": hex(0x1CAC170), "candidate": True, "words": words}
+        return {"address": hex(addr), "vtable_offset": hex(0x1CAC170 + self.shift), "candidate": True, "words": words}
 
     def build(self):
         deck = [{"card_id": 26000030, "evolution_card_id": 13000030, "evolution_cycles_required": 2,
@@ -450,12 +452,28 @@ class RichViewTest(unittest.TestCase):
         self.assertIsNone(rich["players"][0]["abilityRuntime"])
         self.assertIsNone(rich["players"][0]["evolutionRuntime"])
 
+    def test_kind_comes_from_the_table_of_this_version(self):
+        """A projectile of a troop card carries the card's number: only its table says it is not a troop."""
+        from rootless import rich_view as rv
+        for table, card, kind in ((rv.PROJECTILE_VT, 26000007, "projectile"), (rv.AREA_VT, 26000038, "spell"),
+                                  (rv.EFFECT_VTS[0], 26000007, "effect"), (rv.CHARACTER_VT, 26000007, "troop"),
+                                  (rv.CHARACTER_VT, 27000000, "building"), (rv.KING_VT, -1, "tower-king")):
+            row = {**self.row(self.HERO, 4000010, 0, card), "vtable_offset": hex(table + self.shift)}
+            obj = {"nativeObjectId": 4000010, "owner": 0, "cardId": card, "dataGlobalId": 10000001, "x": 9000, "y": 12000}
+            self.view._object(0, row, obj)
+            self.assertEqual(obj["kind"], kind)
+
     def test_other_game_version_keeps_the_basic_view(self):
         from rootless.rich_view import supported
         self.assertTrue(supported(172612006, "x86_64"))
         self.assertTrue(supported(172701002, "x86_64"))
         self.assertFalse(supported(160635013, "x86_64"))
         self.assertFalse(supported(172612006, "arm64-v8a"))
+
+
+class RichViewNewBuildTest(RichViewTest):
+    """The same view on 17.456.270102, where every table moved."""
+    VERSION = 172701002
 
 
 class DiscoverMumuDirTests(unittest.TestCase):
