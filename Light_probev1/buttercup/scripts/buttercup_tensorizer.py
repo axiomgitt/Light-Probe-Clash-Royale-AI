@@ -54,7 +54,7 @@ def encode_public_history_readonly(self, observation):
 
 class SelectiveCopySpatialTensorizer(SpatialTensorizer):
     def __init__(self,spec):
-        if any(hashlib.sha256((ROOT/p.replace('\\','/')).read_bytes()).hexdigest()!=h for p,h in REFERENCES.items()):raise ValueError("reference_encoder_source_changed")
+        if any(hashlib.sha256((ROOT/p.replace('\\','/')).read_bytes().replace(b'\r\n',b'\n')).hexdigest()!=h for p,h in REFERENCES.items()):raise ValueError("reference_encoder_source_changed")
         super().__init__(spec)
 
     def encode(self, value):

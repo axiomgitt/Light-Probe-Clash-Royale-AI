@@ -255,9 +255,9 @@ class RichView:
     def _object(self, slot: int, row: dict, obj: dict) -> dict:
         """Complete `obj` (vue ordinaire) et renvoie l'objet riche correspondant."""
         addr = int(row["address"], 16)
-        vt = int(row["vtable_offset"], 16)
+        vt = int(row["vtable_offset"], 16) - self.shift
         # `words` commence a +8 dans l'objet : on remet un en-tete pour garder les memes decalages que cr_reader.c
-        block = struct.pack("<Q", self.base + vt) + struct.pack(f"<{len(row['words'])}I",
+        block = struct.pack("<Q", self.base + self.shift + vt) + struct.pack(f"<{len(row['words'])}I",
                                                                *(w & 0xFFFFFFFF for w in row["words"]))
         oid, owner, x, y = obj["nativeObjectId"], obj["owner"], obj["x"], obj["y"]
         card, has_hp = obj["cardId"], "hp" in obj

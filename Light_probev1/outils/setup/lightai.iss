@@ -222,6 +222,9 @@ begin
   if CurStep = ssPostInstall then Installed := True;
 end;
 
+function SetEnvironmentVariable(Name, Value: String): Boolean;
+external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
 { After an update from the app, Light AI opens again, also when the update could not be installed. }
 procedure DeinitializeSetup;
 var
@@ -231,6 +234,8 @@ begin
   if not IsUpdate then Exit;
   Dir := ExpandConstant('{param:DIR|}');
   if Installed then Dir := ExpandConstant('{app}');
+  { Light AI 1.6.1 and older hand down their temporary folder, deleted since: the new one must make its own. }
+  SetEnvironmentVariable('PYINSTALLER_RESET_ENVIRONMENT', '1');
   if FileExists(Dir + '\LightAI.exe') then
     Exec(Dir + '\LightAI.exe', '', Dir, SW_SHOWNORMAL, ewNoWait, Code);
 end;

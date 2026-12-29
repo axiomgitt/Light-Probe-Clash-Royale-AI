@@ -212,6 +212,18 @@ class InstallTest(unittest.TestCase):
             self.wait_error(a)
         self.assertEqual((i.called, self.closed.is_set(), self.saved), (False, False, []))
 
+    def test_the_reopened_light_makes_its_own_temporary_folder(self):
+        """Otherwise it looks for python312.dll in the folder of the Light AI that has just closed."""
+        with mock.patch.object(UP.subprocess, "Popen") as p:
+            UP.install(Path("C:/x/LightAI-Update.exe"), Path("C:/x"))
+        env = p.call_args.kwargs["env"]
+        self.assertEqual(env["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+        self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
+        setup = Path(UP.__file__).resolve().parents[1] / "outils" / "setup" / "lightai.iss"
+        if setup.is_file():                                  # not in the Setup itself
+            text = setup.read_text("utf-8-sig").split("procedure DeinitializeSetup;")[1]
+            self.assertLess(text.index("SetEnvironmentVariable('PYINSTALLER_RESET_ENVIRONMENT', '1')"), text.index("Exec("))
+
     def test_play_waits_for_an_update_that_is_installing(self):
         a = self.app()
         a._upd = {"state": "installing"}

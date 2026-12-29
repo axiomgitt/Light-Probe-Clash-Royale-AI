@@ -21,10 +21,12 @@ from pathlib import Path
 from build_runtime import file_list, list_path, runtime_id
 
 ROOT = Path(__file__).resolve().parents[2]
-SKIP = re.compile(r"(docs|telemetry_server|outils/setup|tools)/|agent/test_|CHANGELOG_|install\.bat$|requirements-train|\.gitignore$"
+# From the start of the path: third_party/sfnet/tools is needed by SF-Net. outils/light_tools holds old test programs.
+SKIP = re.compile(r"^(docs|telemetry_server|outils/setup|outils/light_tools|tools|native_runner/tools)/|agent/test_|CHANGELOG_|install\.bat$|requirements-train|\.gitignore$"
                   r"|outils/(build_lightai|ui_dev_server)\.py$")
 NEVER = re.compile(r"\.(pt|onnx|db|sqlite|log|keystore|tmp|zip)$|launcher_prefs|local_account|(^|/)(recordings|runs|\.venv)/", re.I)
-MUST = ("LightAI.exe", "agent/light_bridge.py", "agent/ui/index.html", "probe/out/cr_reader", "outils/adb/adb.exe")
+MUST = ("LightAI.exe", "agent/light_bridge.py", "agent/ui/index.html", "probe/out/cr_reader", "outils/adb/adb.exe",
+        "third_party/sfnet/tools/env_adapter.py")
 PERSONAL = re.compile(rb"[A-Z]:[\\/]+Users[\\/]+(?!Public|<|%|\w*\.\.\.)[\w.-]+", re.I)
 
 
