@@ -24,13 +24,17 @@ ROOT = Path(__file__).resolve().parents[2]
 SKIP = re.compile(r"(docs|telemetry_server|outils/setup|tools)/|agent/test_|CHANGELOG_|install\.bat$|requirements-train|\.gitignore$"
                   r"|outils/(build_lightai|ui_dev_server)\.py$")
 NEVER = re.compile(r"\.(pt|onnx|db|sqlite|log|keystore|tmp|zip)$|launcher_prefs|local_account|(^|/)(recordings|runs|\.venv)/", re.I)
+MUST = ("LightAI.exe", "agent/light_bridge.py", "agent/ui/index.html", "probe/out/cr_reader", "outils/adb/adb.exe")
 PERSONAL = re.compile(rb"[A-Z]:[\\/]+Users[\\/]+(?!Public|<|%|\w*\.\.\.)[\w.-]+", re.I)
 
 
 def stage(out: Path) -> list[str]:
     names = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT, capture_output=True,
                            check=True).stdout.decode("utf-8").split("\0")
-    names = sorted({n for n in names if n and not SKIP.search(n) and (ROOT / n).is_file()})
+    names = sorted({n for n in [*names, "LightAI.exe"] if n and not SKIP.search(n) and (ROOT / n).is_file()})
+    lost = [n for n in MUST if n not in names]           # LightAI.exe is built here, git does not know it
+    if lost:
+        sys.exit(f"these files are missing from the Setup: {lost}")
     bad = [n for n in names if NEVER.search(n)]
     if bad:
         sys.exit(f"these files must not be in the Setup: {bad}")
