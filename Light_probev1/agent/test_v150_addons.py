@@ -225,9 +225,25 @@ class SetupTest(unittest.TestCase):
         """The build Check setup asks for in root mode has the addresses written in cr_reader.c."""
         import build_profiles
         source = (Path(SC.__file__).resolve().parent.parent / "probe" / "cr_reader.c").read_text(encoding="utf-8")
-        reader = {int(v, 16) for v in re.findall(r"static const uintptr_t k\w+Vtable = (0x[0-9a-fA-F]+)", source)}
-        self.assertTrue(reader & set(build_profiles.get_profile(SC.CR_ADB_BUILD, "x86_64")["vtables"]))
+        reader = {int(v, 16) for v in re.findall(r"static uintptr_t k\w+Vtable = (0x[0-9a-fA-F]+)", source)}
+        self.assertTrue(reader & set(build_profiles.get_profile(SC.CR_BUILDS[0], "x86_64")["vtables"]))
         self.assertFalse(reader & set(build_profiles.get_profile(160635013, "x86_64")["vtables"]))
+
+    def test_every_known_build_is_known_everywhere(self):
+        """A game version is added in five places: they must agree, or Light refuses or misreads that version."""
+        import light_bridge as LB
+        from rootless import game_build, rich_view
+        source = (Path(SC.__file__).resolve().parent.parent / "probe" / "cr_reader.c").read_text(encoding="utf-8")
+        table = re.findall(r'\{"([0-9a-f]{40})", (0x[0-9a-f]+|0)\},\s*// \S+ \((\d+)\)', source)
+        self.assertEqual(tuple(int(v) for _i, _s, v in table), SC.CR_BUILDS)
+        self.assertEqual(tuple(i for i, _s, _v in table), LB.CR_LIBG_BUILD_IDS)
+        self.assertEqual({int(v): int(s, 16) for _i, s, v in table}, rich_view.TABLE_SHIFT)
+        old = game_build.layout(SC.CR_BUILDS[0])
+        for _i, shift, version in table:
+            new = game_build.layout(int(version))
+            self.assertIs(game_build.build_offsets(int(version)), game_build.build_offsets(SC.CR_BUILDS[0]))
+            for name in ("targeting", "champion", "projectile", "area_effect", "bomb"):
+                self.assertEqual(int(new[name + "_vtable"], 16), int(old[name + "_vtable"], 16) + int(shift, 16), name)
 
     def test_adb_problems_have_fixes(self):
         bad = {**self.GOOD, "wm size": "Physical size: 1080x1920\n", "su -c id": "su: not found\n",

@@ -150,6 +150,25 @@ BUILDS = {
     },
 }
 
+# 17.456.270102 (2026-12-29): same layout as 172612006, every table moved (order and sizes of the 10,000 tables of the
+# library compared). No arm64 library of this version was seen, so arm64 stays unsupported.
+BUILDS[172701002] = {
+    **{k: v for k, v in BUILDS[172612006].items() if k != "arm64"},
+    "libg_sha256": "fe63417bd0cca7adb5f7a36a6c188600ecccbd46ab372dda02711dd2e594892a",
+    "libg_size": 31887360,    # 0x1e69000
+    "targeting_vtable": "0x1cb6fe8",
+    "champion_vtable": "0x1cb2270",
+    "deployment_vtable": "0x1c849d8",
+    "projectile_vtable": "0x1cb07e8",
+    "area_effect_vtable": "0x1cafe38",
+    "bomb_vtable": "0x1cb0050",
+    "vtable_entries": {
+        "targeting_vtable": (0x1372340, 0x13723E0, 0x136B5B0),
+        "champion_vtable": (0x134D760, 0x134D770, 0x134C1C0),
+        "deployment_vtable": (0x10C4900, 0x10C0030, 0x10C4A20),
+    },
+}
+
 _OFFSETS_16 = {
     "entity_read_bytes": 384,
     "entity_head_bytes": 0x88,
@@ -236,6 +255,7 @@ STRUCT_OFFSETS = {
     160635010: _OFFSETS_16,
     160635013: _OFFSETS_16,
     172612006: _OFFSETS_17,
+    172701002: _OFFSETS_17,
 }
 
 # arm64-v8a (MuMu Player Pro on Apple-silicon Macs) layouts, keyed by game version, entered only after a recording

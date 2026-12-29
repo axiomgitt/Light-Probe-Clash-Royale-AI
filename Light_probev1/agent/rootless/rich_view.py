@@ -1,7 +1,7 @@
 """Vue riche du mode Rootless (lecture seule) : capacites, evolutions, cibles, effets, projectiles, zones.
 
 Meme contrat et memes emplacements memoire que `probe/cr_reader.c` (le lecteur root), lus ici depuis la RAM de MuMu.
-Seule la version 172612006 x86_64 est connue : pour une autre version, `supported()` renvoie False et Light garde
+Versions connues : celles de `TABLE_SHIFT`, en x86_64. Pour une autre version, `supported()` renvoie False et Light garde
 la vue de base. Un champ illisible ou douteux vaut None, il n'est jamais devine.
 """
 from __future__ import annotations
@@ -9,7 +9,10 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-SUPPORTED = {(172612006, "x86_64")}
+# Decalage des tables de chaque version par rapport aux adresses ci-dessous (celles de 172612006), comme `kBuilds`
+# dans `probe/cr_reader.c`.
+TABLE_SHIFT = {172612006: 0, 172701002: 0x3EE0}
+SUPPORTED = {(version, "x86_64") for version in TABLE_SHIFT}
 CHARACTER_VT, KING_VT, PROJECTILE_VT, AREA_VT = 0x1CAC170, 0x1CACE08, 0x1CAC908, 0x1CABF58
 EFFECT_VTS = (0x1CAC398, 0x1CAC6F0)
 TARGET_COMP_VT, BUFF_COMP_VT = 0x1CB3108, 0x1CB3090
@@ -64,6 +67,7 @@ class RichView:
     def __init__(self, reader: Any) -> None:
         self.proc = reader.proc
         self.base = int(self.proc.libg_base)
+        self.shift = TABLE_SHIFT.get(int(getattr(reader, "game_version", 0) or 0), 0)
         self._static: dict[tuple[str, int], Any] = {}     # fiches de cartes : elles ne changent pas pendant un match
         self._enemy_plays: dict[tuple[int, int], dict] = {}     # cartes adverses vues dans la file
         self._seen_tick = 0
@@ -77,7 +81,7 @@ class RichView:
         return data if data is not None and len(data) == size else None
 
     def _vt(self, block: bytes) -> int:
-        return _u64(block, 0) - self.base
+        return _u64(block, 0) - self.base - self.shift
 
     def _name(self, addr: int, limit: int = 128) -> str | None:
         """Chaine du jeu : longueur en +4, texte en +8 (direct si moins de 8 octets, sinon pointeur)."""

@@ -20,8 +20,7 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SIZES = ("900x2000", "1080x2400", "720x1600")          # agent/geometry_profiles.json
 CR_PACKAGE = "com.supercell.clashroyale"
 NULLS_PACKAGE = "nullsroyale.rel.free"
-CR_ADB_BUILD = 172612006          # cr_reader (ADB + root mode): its addresses are those of this build only
-ROOTLESS_RICH_BUILD = 172612006   # Rootless gives the full (rich) view on this build only
+CR_BUILDS = (172612006, 172701002)   # 17.456.261206 and .270102: the builds cr_reader and the full Rootless view know
 NULLS_VERSION = "16.635"
 MUMU_PROCESSES = ("mumuvmmheadless.exe", "mumunxheadless.exe", "mumunxdevice.exe")
 MUMU_PAGE = "mumuplayer.com"
@@ -160,15 +159,16 @@ def package_version(dumpsys: str) -> tuple[int | None, str]:
 
 def game_version_item(world: str, code: int | None, name: str, rootless: bool) -> dict:
     label = f"{name or '?'} (build {code or '?'})"
+    known = " or ".join(map(str, CR_BUILDS))
     if world == "nr":
         return item("Game", "Null's Royale version", name.startswith(NULLS_VERSION), label,
                     f"Install Null's Royale {NULLS_VERSION}: the reader only knows this version.")
     if rootless:
-        return item("Game", "Clash Royale version", True if code == ROOTLESS_RICH_BUILD else None, label,
-                    f"Rootless gives the full view (abilities, evolutions, spells) on build {ROOTLESS_RICH_BUILD} only. "
+        return item("Game", "Clash Royale version", True if code in CR_BUILDS else None, label,
+                    f"Rootless gives the full view (abilities, evolutions, spells) on build {known} only. "
                     "Other versions keep the basic view.")
-    return item("Game", "Clash Royale version", code == CR_ADB_BUILD, label,
-                f"ADB + root mode needs Clash Royale build {CR_ADB_BUILD}. Or turn Rootless mode on.")
+    return item("Game", "Clash Royale version", code in CR_BUILDS, label,
+                f"ADB + root mode needs Clash Royale build {known}. For a newer game, look for a Light AI update.")
 
 
 def adb_items(serial: str, world: str, connected: bool, ask: Ask) -> list[dict]:

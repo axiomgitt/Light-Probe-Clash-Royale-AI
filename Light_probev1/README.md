@@ -69,7 +69,7 @@ A model marked *old format* was made for another version of the network and cann
 | Reader | **Rootless** (default): reads MuMu's memory from Windows, read only. No root, no ADB. | `nulls_reader` inside MuMu, read only. Needs root and ADB. |
 | Other reader | `cr_reader` (turn Rootless off): needs root and ADB | Frida probe, developer fallback: this one loads code into the game |
 | Touches | MuMu's own input library | ADB |
-| Game versions | Rootless: 16.635 (`160635010`, `160635013`) and 17.456 (`172612006`), x86_64. `cr_reader` (root): 17.456 (`172612006`) only | 16.635 |
+| Game versions | Rootless: 16.635 (`160635010`, `160635013`) and 17.456 (`172612006`, `172701002`), x86_64. `cr_reader` (root): 17.456 (`172612006`, `172701002`) only | 16.635 |
 
 Settings has two touch options, *Humanized touches* (on by default) and *Mixed curved drags*. Turn them off for plain,
 exact taps.

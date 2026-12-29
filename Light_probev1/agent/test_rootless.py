@@ -453,6 +453,7 @@ class RichViewTest(unittest.TestCase):
     def test_other_game_version_keeps_the_basic_view(self):
         from rootless.rich_view import supported
         self.assertTrue(supported(172612006, "x86_64"))
+        self.assertTrue(supported(172701002, "x86_64"))
         self.assertFalse(supported(160635013, "x86_64"))
         self.assertFalse(supported(172612006, "arm64-v8a"))
 

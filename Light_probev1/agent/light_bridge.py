@@ -47,7 +47,8 @@ if str(HERE) not in sys.path:
 import gem_guard  # noqa: E402
 
 # ---------------------------------------------------------------- attestation epinglee
-EXPECTED_LIBG_BUILD_ID = "6c2b4a7f47d8670685e0dadd1f5bcdcd50ea1f88"
+EXPECTED_LIBG_BUILD_ID = "6c2b4a7f47d8670685e0dadd1f5bcdcd50ea1f88"     # 17.456.261206
+CR_LIBG_BUILD_IDS = (EXPECTED_LIBG_BUILD_ID, "dd86ecb2a2f183f3553d653320065b12192689df")    # + 17.456.270102 (`kBuilds` in cr_reader.c)
 NULLS_LIBG_BUILD_ID = "179ac4bd38c205bc5041d372a79f1c2f929b1c30"      # Null's Royale 16.635 (probe/NULLS_READER.md)
 EXPECTED_PROBE_SHA256 = "9a7de680a01105dd35a70c9db7981f2856babf561efe8d073c4652ea03ac29e2"
 EXPECTED_PROBE_PATH = SONDE / "probe" / "out" / "cr_reader"
@@ -400,8 +401,10 @@ class Gate:
         problems = []
         if payload.get("probe_sha256") != local_sha:
             problems.append(f"sonde chargee {payload.get('probe_sha256')} != artefact local {local_sha}")
-        if payload.get("libg_build_id") != self.libg_build_id:
-            problems.append(f"build libg {payload.get('libg_build_id')} != {self.libg_build_id}")
+        known = CR_LIBG_BUILD_IDS if self.libg_build_id == EXPECTED_LIBG_BUILD_ID else (self.libg_build_id,)
+        if payload.get("libg_build_id") not in known:
+            problems.append("this version of the game is not supported yet, look for a Light AI update "
+                            f"(build libg {payload.get('libg_build_id')} != {known[-1]})")
         if payload.get("hook_install_ok") is not True:
             problems.append("hook_install_ok faux")
         if status.get("mode") != "live-observer":
