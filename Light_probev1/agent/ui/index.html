@@ -432,7 +432,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
           <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="d-rapi">Open RoyaleAPI</button><button class="btn acc" id="d-load">↻ Load popular decks</button></div></div>
         <div class="htool"><div class="htabs" id="d-tabs"><button data-dview="rapi" aria-pressed="true">RoyaleAPI <span class="note" id="d-n1"></span></button><button data-dview="mine" aria-pressed="false">Recently copied <span class="note" id="d-n2"></span></button></div>
           <span class="note" id="d-src"></span></div>
-        <div class="note" id="d-own" hidden>In black and white: cards you don't have yet</div>
+        <div class="note" id="d-own" hidden>In black and white: cards you don't have yet. The deck is copied without them</div>
         <div class="box dpaste" id="d-pastebox"><input type="text" id="d-link" placeholder="Paste a deck link from RoyaleAPI (or the game’s Copy Deck link) — Ctrl+V" spellcheck="false" autocomplete="off"><button class="btn" id="d-send" disabled>Copy to MuMu</button>
           <div id="d-prev" class="dprev"></div></div>
         <div class="box fill" style="padding:0" id="d-list"></div>
@@ -1040,7 +1040,7 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.id==="d-load"){t.disabled=true;const o=I18N.textOf(t);t.textContent="Loading… (10-30 s)";const r=await call("load_rapi_decks");t.disabled=false;t.textContent=o;
     if(r)toast(r.ok?r.n+" decks loaded":r.error);S.dview="rapi";return loadDecks()}
   if(t.id==="d-send"||t.dataset.recopy){const link=t.dataset.recopy||$("d-link").value;t.disabled=true;const r=await call("copy_deck",link);t.disabled=false;
-    if(r){toast(r.ok?"Deck sent: confirm the copy in the game":r.error);if(r.ok&&!t.dataset.recopy){$("d-link").value="";$("d-prev").innerHTML="";$("d-send").disabled=true}}return loadDecks()}
+    if(r){const no=(r.without||[]).join(", ");toast(!r.ok?r.error:no?`Deck sent without ${no}: confirm the copy in the game`:"Deck sent: confirm the copy in the game",no?4000:0);if(r.ok&&!t.dataset.recopy){$("d-link").value="";$("d-prev").innerHTML="";$("d-send").disabled=true}}return loadDecks()}
   if(t.id==="m-import"){t.disabled=true;const r=await call("import_model");t.disabled=false;if(r&&r.ok){const m=await call("models");if(Array.isArray(m))S.models=m;await loadCatalog();renderModels();await loop()}return}}
 document.addEventListener("change",async e=>{const t=e.target;
   if(t.id==="h-mode"){S.hmode=t.value;return renderHistory()}

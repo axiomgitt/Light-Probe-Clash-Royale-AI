@@ -19,6 +19,7 @@ async function api(name, args) {
   if (!r.ok) throw new Error(j && j.error || "HTTP " + r.status);
   if (name === "poll" && j) { last = j; info(); keep(false) }
   if (name === "init" && j) setTimeout(restore);                       // once the page has drawn its first tab
+  if (name === "copy_deck" && j && j.ok) await confirmCopy(j.without || []);
   return j;
 }
 window.pywebview = {api: new Proxy({}, {get: (_, name) => typeof name !== "string" || name === "then" ? undefined : (...args) => api(name, args)})};
@@ -54,6 +55,7 @@ function restore() { if (restored) return; go(start); restored = true; root.clas
 function keep(isNew) {
   if (!restored) return;
   const r = here();
+  if (r !== "live") endCopy();
   if (location.hash === "#" + r) return;
   history[isNew ? "pushState" : "replaceState"](null, "", "#" + r);
   try { localStorage.lightTab = r } catch (_) {}
@@ -128,7 +130,8 @@ setInterval(() => { text("lv-fps", watching() && shown ? shown + "/s" : ""); sho
 
 /* ---------- touching the game ---------- */
 let touchOn = false, held = null, queue = [], sending = false, before = 0;
-$("lv-touch").addEventListener("click", () => { touchOn = !touchOn; $("lv-touch").setAttribute("aria-pressed", touchOn); $("lv-box").classList.toggle("touch", touchOn);
+function setTouch(on) { touchOn = on; $("lv-touch").setAttribute("aria-pressed", on); $("lv-box").classList.toggle("touch", on) }
+$("lv-touch").addEventListener("click", () => { setTouch(!touchOn); touchForCopy = false;
   say(!touchOn ? "Touch off: you only watch" : last && last.running ? "Touch on. The AI is playing too: your touches can get in its way" : "Touch on: tap the picture to touch the game", 3500) });
 function where(e) {
   const b = pic.getBoundingClientRect(), s = Math.min(b.width / pic.width, b.height / pic.height), w = pic.width * s, h = pic.height * s;     // without the black edges
@@ -157,6 +160,20 @@ pic.addEventListener("pointermove", e => { if (!held || e.pointerId !== held.id)
 for (const k of ["pointerup", "pointercancel", "lostpointercapture"]) pic.addEventListener(k, e => { if (!held || e.pointerId !== held.id) return; const xy = held.xy; held = null; add("up", xy) });
 setInterval(() => { if (held && performance.now() - before > 400) add("move", held.xy) }, 200);                        // still holding
 document.addEventListener("visibilitychange", () => { if (document.hidden && held) { const xy = held.xy; held = null; add("up", xy) } });
+
+/* ---------- a deck was sent: the game asks to confirm it, so show the game, ready to be touched ---------- */
+let touchForCopy = false;
+async function confirmCopy(without) {
+  const may = await post("/touch", []).then(r => r.status !== 403, () => true), names = without.join(", ");
+  text("lv-copy-t", may ? "Deck sent: one tap left" : "Touching the game is off: confirm it on the PC");
+  text("lv-copy-no", !names ? "" : without.length > 1 ? `Without ${names}: you don't have them, their places stay empty` : `Without ${names}: you don't have it, its place stays empty`);
+  go("live"); keep(true);
+  $("lv-copy").hidden = false;
+  if (may && !touchOn) { setTouch(true); touchForCopy = true }
+  setTimeout(() => $("toast").classList.remove("on"));                 // says the same, over the game
+}
+function endCopy() { $("lv-copy").hidden = true; if (touchForCopy) { touchForCopy = false; setTouch(false) } }
+$("lv-copy-ok").addEventListener("click", endCopy);
 
 /* ---------- full screen ---------- */
 function full(on) { root.classList.toggle("lvfull", on); const d = document;

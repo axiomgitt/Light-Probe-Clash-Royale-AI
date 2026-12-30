@@ -86,6 +86,8 @@ Watch the game and control Light AI from the phone's browser, without installing
 2. If the firewall shows *Closed*, press **Open the firewall** and answer **Yes** to Windows.
 3. Scan the code with the phone's camera, or type the address and the key.
 
+To use a deck of the *Decks* tab: **Copy to MuMu** opens the game on the phone, ready to be touched. Pick the deck to replace at the top of the game, then tap its yellow button **Copy to deck**.
+
 At home the phone must be on the same Wi-Fi as the PC. Away from home, use [Tailscale](https://tailscale.com) on both.
 The PC and MuMu must stay on. Nothing is opened to the Internet and no server of ours is used: the page only answers
 devices of your own network that have the key. It is not encrypted on your Wi-Fi, so use it on networks you trust.
@@ -104,7 +106,7 @@ Turn off **Allow touching the game** to only watch, press PLAY and STOP.
 | *no battle found yet* | Normal in the menu: start a battle. |
 | *the battle could not be read for 30 s* | The game closed or froze. Light AI waits 90 s for the battle to come back, then stops: open the game again in MuMu and press **PLAY**. |
 | Deck copy does not work | It needs MuMu's ADB, even in Rootless mode. Check the ADB address in Settings. |
-| A card of a deck is in black and white | The account in MuMu does not have it yet. The deck can still be copied. Light AI reads this from the game's memory (Clash Royale, Rootless mode, not while the AI plays); it stays on the PC. |
+| A card of a deck is in black and white | The account in MuMu does not have it yet. The game refuses a deck with such a card, so the deck is copied without it and its place stays empty. Light AI reads this from the game's memory (Clash Royale, Rootless mode, not while the AI plays); it stays on the PC. |
 | Cards are not placed | Check the screen size (step 2). |
 | Antivirus alert | `LightAI.exe` is not signed and reads another program's memory. You can run `agent/light_app.py` from source instead (`pip install pywebview`). |
 

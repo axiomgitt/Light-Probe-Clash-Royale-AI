@@ -306,7 +306,7 @@ _RAPI_JS = r"""(()=>{if(window.__lightDeck)return;window.__lightDeck=1;
 function note(r){let e=document.getElementById('__light_note');if(!e){e=document.createElement('div');e.id='__light_note';
  e.style.cssText='position:fixed;z-index:2147483647;left:50%;bottom:26px;transform:translateX(-50%);max-width:80vw;background:#12161d;color:#fff;font:600 14px Segoe UI,sans-serif;padding:12px 18px;border-radius:10px;border:1px solid #ffb020;box-shadow:0 8px 30px rgba(0,0,0,.55)';document.body.appendChild(e)}
  e.style.borderColor=r&&r.ok?'#ffb020':'#ff5470';
- e.textContent=r&&r.msg?'Light AI: '+r.msg:r&&r.ok?'Light AI: deck sent to MuMu ('+r.names+'). Tap "Copy to deck" in the game.':'Light AI: '+((r&&r.error)||'copy failed');
+ e.textContent=r&&r.msg?'Light AI: '+r.msg:r&&r.ok?'Light AI: deck sent to MuMu ('+r.names+')'+(r.without&&r.without.length?' without '+r.without.join(', ')+', which you don\'t have':'')+'. Tap "Copy to deck" in the game.':'Light AI: '+((r&&r.error)||'copy failed');
  clearTimeout(e._t);e._t=setTimeout(()=>e.remove(),7000)}
 const ready=()=>window.pywebview&&window.pywebview.api;
 function send(h){if(!ready())return note({ok:false,error:'not ready yet, try again'});
@@ -646,6 +646,7 @@ class Api:
     _pics_lock = threading.Lock()
     _own: list[int] | None = None             # cards the account in MuMu has: own_cards
     _own_busy, _own_next = False, None
+    _own_sure = False                         # read since Light AI started, not only kept from another day
     _own_lock = threading.Lock()
     _phone_lock = threading.Lock()
 
@@ -1603,21 +1604,27 @@ class Api:
         if not L.adb_connected(serial):
             return {"ok": False, "error": f"Deck copy needs MuMu's ADB, even in Rootless mode, and nothing answered on {serial}. "
                                           "Open MuMu and check the ADB address in Settings"}
+        lacks = self._left_out(d["ids"])
+        sent = [c for c in d["cards"] if c["id"] not in lacks]
+        without = [c["name"] for c in d["cards"] if c["id"] in lacks]
+        if not sent:
+            return {"ok": False, "error": "Your account has none of these cards"}
+        names = ", ".join(c["name"] for c in sent[:4]) + "…"
         last = getattr(self, "_last_copy", (None, 0.0))
         if last[0] == d["url"] and time.time() - last[1] < 5:
-            return {"ok": True, "names": "already sent", "cards": d["cards"]}
+            return {"ok": True, "names": names, "cards": d["cards"], "without": without}
+        link = d["url"].replace(";".join(map(str, d["ids"])), ";".join(str(c["id"]) for c in sent))
         world = self._cfg["world"]
         pkg = GAME_PACKAGES.get(world, GAME_PACKAGES["cr"])
         try:
             r = subprocess.run([str(L.ADB_EXE), "-s", serial, "shell",
-                                f"am start -a android.intent.action.VIEW -p {pkg} -d '{d['url']}'"],
+                                f"am start -a android.intent.action.VIEW -p {pkg} -d '{link}'"],
                                capture_output=True, text=True, timeout=15, creationflags=L.CREATE_NO_WINDOW)
             out = (r.stdout + r.stderr).strip()
             ok = r.returncode == 0 and "Error" not in out
         except Exception as err:
             ok, out = False, str(err)
         self._last_copy = (d["url"], time.time()) if ok else (None, 0.0)
-        names = ", ".join(c["name"] for c in d["cards"][:4]) + "…"
         if not ok:
             why = "the game does not accept copy links" if "unable to resolve" in out.lower() else out[-160:]
             self._log(f"Deck copy failed: {why}", "err")
@@ -1638,13 +1645,25 @@ class Api:
             path.write_text(json.dumps(items[:40], indent=1), encoding="utf-8")
         except Exception:
             pass
-        self._log(f"Deck sent to MuMu: {', '.join(c['name'] for c in d['cards'])}", "ok")
+        self._log(f"Deck sent to MuMu{' without ' + ', '.join(without) if without else ''}: "
+                  f"{', '.join(c['name'] for c in sent)}", "ok")
         if self._window is not None:
             try:
                 self._window.evaluate_js("window.__deckCopied&&window.__deckCopied()")
             except Exception:
                 pass
-        return {"ok": True, "names": names, "cards": d["cards"]}
+        return {"ok": True, "names": names, "cards": d["cards"], "without": without}
+
+    def _left_out(self, ids: list[int]) -> list[int]:
+        """Cards of a deck that the account does not have: the game refuses the whole deck because of one of them, and takes
+        it without them. Only from a reading made since Light AI started, which is waited for (about 5 s): the list kept
+        from another day may lack a card won since."""
+        for _ in range(60):
+            own = self.own_cards()
+            if self._own_sure or not own["busy"] or set(ids) <= set(own["cards"] or ()):
+                break
+            time.sleep(0.2)
+        return [i for i in ids if i not in own["cards"]] if self._own_sure and own["cards"] else []
 
     def copied_decks(self) -> list:
         try:
@@ -1755,6 +1774,7 @@ class Api:
         finally:
             with self._own_lock:
                 self._own = cards or self._own   # the game is closed or still loading: what was read last
+                self._own_sure = self._own_sure or bool(cards)
                 self._own_busy, self._own_next = False, time.monotonic() + 60
 
     def rapi_decks(self) -> dict:

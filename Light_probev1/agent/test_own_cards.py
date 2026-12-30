@@ -1,10 +1,12 @@
 """Cards of the account, read from the game's memory: a card is called missing only when that is sure."""
 import json
+import re
 import struct
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import light_app as A
@@ -142,6 +144,55 @@ class ApiTest(unittest.TestCase):
             api._cfg[key] = value
             self.assertEqual(api.own_cards(), {"cards": None, "busy": False})
         self.assertEqual(len(self.asked), 1)
+
+
+class CopyTest(unittest.TestCase):
+    """The game refuses a deck with a card the account does not have: it is sent without that card."""
+    IDS = CARDS[:7] + [26_000_072]
+
+    def setUp(self):
+        ApiTest.setUp(self)
+        self.sent, self.told = [], []
+        run = lambda cmd, **_: self.sent.append(cmd[-1]) or SimpleNamespace(returncode=0, stdout="", stderr="")
+        for p in (patch.object(A.L, "adb_connected", return_value=True), patch.object(A.subprocess, "run", run)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def start(self):
+        api = ApiTest.start(self)
+        api._log = lambda text, kind="": self.told.append(text)
+        api._window = None
+        return api
+
+    def copy(self, ids, api=None):
+        r = (api or self.api).copy_deck("copyDeck?deck=" + ";".join(map(str, ids)) + "&tt=159000000")
+        return r, [int(i) for i in re.search(r"deck=([\d;]+)&tt=159000000&l=Royals", self.sent.pop())[1].split(";")] if self.sent else None
+
+    def test_without_the_card_it_does_not_have(self):
+        r, sent = self.copy(self.IDS)
+        self.assertEqual((r["ok"], r["without"], sent), (True, ["Archer Queen"], self.IDS[:7]))
+        self.assertEqual(len(r["cards"]), 8)
+        self.assertTrue(self.told[-1].startswith("Deck sent to MuMu without Archer Queen: "))
+        self.assertEqual(self.copy(self.IDS), (r, None))                               # pressed twice: sent once
+        self.answer = {"cards": CARDS + [26_000_072]}                                  # won since: the kept deck is whole
+        again = self.start()
+        self.assertEqual([c["id"] for c in again.copied_decks()[0]["cards"]], self.IDS)
+        self.assertEqual(self.copy(self.IDS, again)[1], self.IDS)
+
+    def test_a_deck_it_has(self):
+        r, sent = self.copy(CARDS[:8])
+        self.assertEqual((r["without"], sent), ([], CARDS[:8]))
+
+    def test_not_known_what_it_has(self):
+        self.answer = None
+        self.assertEqual(self.copy(self.IDS)[1], self.IDS)
+        (self.dir / "my_cards.json").write_text(json.dumps(CARDS), encoding="utf-8")   # from another day: not sure
+        r, sent = self.copy(self.IDS, self.start())
+        self.assertEqual((r["without"], sent), ([], self.IDS))
+
+    def test_none_of_its_cards(self):
+        r, sent = self.copy([26_000_060 + i for i in range(8)])
+        self.assertEqual((r["ok"], sent), (False, None))
 
 
 if __name__ == "__main__":
