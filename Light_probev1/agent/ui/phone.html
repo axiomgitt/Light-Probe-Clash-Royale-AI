@@ -1,0 +1,24 @@
+<section class="page" id="pg-live">
+  <div class="lvinfo"><span class="lvstate" id="lv-state"></span><b class="lvscore" id="lv-score"></b><span class="mono" id="lv-clock"></span><span class="lvelix" title="Elixir"><i class="you" id="lv-ex0"></i><i class="foe" id="lv-ex1"></i></span></div>
+  <div class="lvcopy" id="lv-copy" role="status" hidden><div><b id="lv-copy-t">Deck sent: one tap left</b><span id="lv-copy-how">In the game: at the top, pick the deck to replace (1 to 5). Then tap the yellow button at the bottom, “Copy to deck”.</span><span id="lv-copy-no"></span></div><button class="btn" id="lv-copy-ok">Done</button></div>
+  <div class="lvbox" id="lv-box"><canvas id="lv-pic" width="450" height="1000" aria-label="Game screen"></canvas>
+    <aside class="lvcups" id="lv-cups" hidden><svg viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3m10-5h3v2a3 3 0 0 1-3 3m-5 4v4m-4 2h8"/></svg><small>Trophies</small><b id="cu-now" translate="no"></b><span id="cu-net" translate="no"></span>
+      <div id="cu-from"><small>Started with</small><b id="cu-start" translate="no"></b></div><small id="cu-wait">Counting starts with the first battle</small><ol id="cu-list" translate="no" aria-label="Last battles"></ol></aside>
+    <div class="lvmsg" id="lv-msg">Connecting to MuMu…</div></div>
+  <div class="lvbar">
+    <button class="lvb" id="lv-touch" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 11V5a2 2 0 0 1 4 0v6l5 1.4a2 2 0 0 1 1.4 2.4L18 21h-8l-4.6-5.6a1.7 1.7 0 0 1 2.6-2.2z"/></svg><span>Touch</span></button>
+    <button class="lvb" id="lv-after" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 4v16M9 5l10 7-10 7z"/></svg><span>Last match</span></button>
+    <button class="lvgo" id="lv-go">PLAY</button>
+    <button class="lvb" id="lv-q"><svg viewBox="0 0 24 24"><path d="M4 18V9M10 18V5M16 18v-7M21 18H3"/></svg><span id="lv-qt">Normal</span><i id="lv-fps" translate="no"></i></button>
+    <button class="lvb" id="lv-full" title="Full screen"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg><span>Full screen</span></button>
+  </div>
+</section>
+<nav class="pnav" aria-label="Pages">
+  <button class="nav" data-p="play"><svg viewBox="0 0 24 24"><path d="M7 4l12 8-12 8V4z"/></svg><span>Play</span></button>
+  <button class="nav" data-p="live"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>Screen</span></button>
+  <button class="nav" data-p="models"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg><span>Models</span></button>
+  <button class="nav" data-p="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>History</span></button>
+  <button class="nav" data-p="decks"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="11" height="15" rx="2"/><path d="M9 21h9a2 2 0 0 0 2-2V8"/></svg><span>Decks</span></button>
+  <button class="nav" data-p="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span>Settings</span></button>
+</nav>
+<div class="pnet" id="pnet" role="status">No connection with the PC. Trying again…</div>

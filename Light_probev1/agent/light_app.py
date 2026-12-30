@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,7 @@ def _crash_write(text: str) -> None:
         pass
 
 
+import card_pictures as CP  # noqa: E402
 import light_launcher as L  # noqa: E402
 import model_catalog as MC  # noqa: E402
 import emotes as EM  # noqa: E402
@@ -60,6 +62,8 @@ import session_rules as SR  # noqa: E402
 import setup_check as SC  # noqa: E402
 import golemsmash_rules  # noqa: E402
 import online_count  # noqa: E402
+import phone_firewall as PF  # noqa: E402
+import phone_server as PS  # noqa: E402
 import telemetry_uploader  # noqa: E402
 import updater as UP  # noqa: E402
 
@@ -222,13 +226,20 @@ def _slug_keys() -> dict:
     return out
 
 
-def _card_keys() -> dict:
-    keys = dict(_slug_keys())
+def _learned_keys() -> dict:
     try:
-        keys.update({k: int(v) for k, v in json.loads(CARD_KEYS_PATH().read_text(encoding="utf-8")).items()})
+        return {str(k): int(v) for k, v in json.loads(CARD_KEYS_PATH().read_text(encoding="utf-8")).items()}
     except Exception:
-        pass
-    return keys
+        return {}
+
+
+def _card_keys() -> dict:
+    return {**_slug_keys(), **_learned_keys()}
+
+
+def _keys_by_card() -> dict:
+    """card id -> its key on RoyaleAPI: what its pages said first, else from the card's name."""
+    return {**{cid: k for k, cid in _slug_keys().items()}, **CP.KEYS, **{cid: k for k, cid in _learned_keys().items()}}
 
 
 def _learn_card_keys(pairs) -> None:
@@ -295,7 +306,7 @@ _RAPI_JS = r"""(()=>{if(window.__lightDeck)return;window.__lightDeck=1;
 function note(r){let e=document.getElementById('__light_note');if(!e){e=document.createElement('div');e.id='__light_note';
  e.style.cssText='position:fixed;z-index:2147483647;left:50%;bottom:26px;transform:translateX(-50%);max-width:80vw;background:#12161d;color:#fff;font:600 14px Segoe UI,sans-serif;padding:12px 18px;border-radius:10px;border:1px solid #ffb020;box-shadow:0 8px 30px rgba(0,0,0,.55)';document.body.appendChild(e)}
  e.style.borderColor=r&&r.ok?'#ffb020':'#ff5470';
- e.textContent=r&&r.msg?'Light AI: '+r.msg:r&&r.ok?'Light AI: deck sent to MuMu ('+r.names+'). Tap "Copy to deck" in the game.':'Light AI: '+((r&&r.error)||'copy failed');
+ e.textContent=r&&r.msg?'Light AI: '+r.msg:r&&r.ok?'Light AI: deck sent to MuMu ('+r.names+')'+(r.without&&r.without.length?' without '+r.without.join(', ')+', which you don\'t have':'')+'. Tap "Copy to deck" in the game.':'Light AI: '+((r&&r.error)||'copy failed');
  clearTimeout(e._t);e._t=setTimeout(()=>e.remove(),7000)}
 const ready=()=>window.pywebview&&window.pywebview.api;
 function send(h){if(!ready())return note({ok:false,error:'not ready yet, try again'});
@@ -326,6 +337,10 @@ let last='',tm=0;function push(){buttons();if(!ready())return;const d=harvest();
 push();new MutationObserver(()=>{clearTimeout(tm);tm=setTimeout(push,800)}).observe(document.body,{childList:true,subtree:true});
 window.addEventListener('pywebviewready',push);setInterval(push,3000);
 })()"""
+
+
+def _card_ids(v: object) -> list[int] | None:
+    return v if isinstance(v, list) and v and all(type(i) is int for i in v) else None
 
 
 class _DeckBridge:
@@ -369,7 +384,10 @@ def _telemetry_url() -> str:
     return (os.environ.get("LIGHT_TELEMETRY_URL") or DEFAULT_TELEMETRY_URL).strip()
 
 
+LANGS = ("en", "es")               # one file each in ui/lang/, except English
+
 DEFAULT_CFG = {
+    "lang": "en",
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
     "attest": True, "prep": True, "rich": True,
@@ -381,6 +399,7 @@ DEFAULT_CFG = {
     "record_replays": True,
     "telemetry": False, "telemetry_prompted": False,
     "online_count": True, "online_told_sharing": False,      # the anonymous "one more user online" signal, see online_count.py
+    "phone_on": False, "phone_touch": True,        # the page for the phone (phone_server.py), and touching the game from it
     "auto_update": False,           # off: Light AI says there is a new version and the player clicks
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
@@ -614,12 +633,22 @@ class Api:
     _compute_model_stats = L.LightLauncherApp._compute_model_stats
 
     _starting, _ai_proc, _selected = False, None, None
+    _trophies = SR.SessionTrophies()          # a new one at each PLAY: _reset_counters
     _notice: dict | None = None               # last message to show on any page of the window
     _log_id = 0
     _end_reason = ""                          # why the session is ending
     _by_user = False
     _told_missing = ""
     _pipe_lock = threading.Lock()
+    _rev = 0                                  # grows with every change of the settings: two pages (PC, phone) stay the same
+    _phone, _phone_error = None, ""
+    _pics: CP.CardPictures | None = None
+    _pics_lock = threading.Lock()
+    _own: list[int] | None = None             # cards the account in MuMu has: own_cards
+    _own_busy, _own_next = False, None
+    _own_sure = False                         # read since Light AI started, not only kept from another day
+    _own_lock = threading.Lock()
+    _phone_lock = threading.Lock()
 
     def _stats_world(self) -> str:
         return self._cfg["world"]
@@ -696,6 +725,8 @@ class Api:
                 self._cfg["online_told_sharing"] = True
                 self._save_prefs(changed="online_told_sharing")
             self._online.start()
+        if self._cfg.get("phone_on"):
+            threading.Thread(target=self._phone_apply, name="phone-start", daemon=True).start()
 
     # ------------------------------------------------------------------ prefs
     @staticmethod
@@ -729,6 +760,7 @@ class Api:
         """Write the settings; False when the file could not be written. Sharing battles is only written by the window
         where it was changed: another Light AI window left open must not switch it back on."""
         self._unsaved.add(changed)
+        self._rev += 1
         prev = self._read_prefs()
         if prev is None:
             return False
@@ -1027,6 +1059,11 @@ class Api:
         return snap
 
     @_safe(dict)
+    def settings(self) -> dict:
+        """The settings again, for the page that did not make the last change."""
+        return {"cfg": self._cfg, "models": [self._model_row(m) for m in self._all_models]}
+
+    @_safe(dict)
     def poll(self, since: int = 0) -> dict:
         with self._lock:
             logs = [e for e in self._logs if e["id"] > since][-400:]
@@ -1041,6 +1078,7 @@ class Api:
             hero = {"bridge": f"{tag} ({cls})", "model": sel["name"], "mb": round(sel["mb"], 1), "hist": hist}
         return {
             "logs": logs,
+            "rev": self._rev,
             "running": running,
             "starting": self._starting,
             "busy_probe": self._busy_probe,
@@ -1060,6 +1098,7 @@ class Api:
             "hero": hero,
             "deck": self._deck_banner(),
             "rating": self._rating,
+            "trophies": self._trophies.as_dict() if self._cfg["world"] == "cr" else None,
             "mode_off": bool(sel) and sel["bridge"] in OWN_SAMPLING,
             "gs_root": self._gs_root_note(),       # GolemSmash v3+ is picked: the window notes that its author recommends root
             "gs_taps": self._gs_plain_taps(),      # any GolemSmash: the two humanized touch switches are locked
@@ -1117,6 +1156,8 @@ class Api:
                 return {"ok": False, "value": self._cfg[key]}
         elif key == "adb":
             value = value.strip() or L.DEFAULT_ADB_SERIAL
+        elif key == "lang" and value not in LANGS:
+            return {"ok": False, "value": self._cfg[key]}
         elif key == "dev" and value not in ("auto", "cuda", "cpu"):
             return {"ok": False}
         elif key == "mode" and value not in ("Hybrid", "Deterministic", "Stochastic"):
@@ -1144,6 +1185,9 @@ class Api:
             self._set_overlay(bool(self._cfg.get("overlay")), bool(self._cfg.get("overlay_trails")))
         if key in ("adb", "port", "rootless"):
             self._status_seq = 1
+        if key == "phone_on":
+            self._phone_apply()
+            value = self._cfg[key]                 # off again when the server could not start
         if key == "rootless":
             mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
             self._log(f"Reader mode → {mode_lbl}", "ok")
@@ -1170,6 +1214,62 @@ class Api:
             elif key in NEXT_PLAY_CFG:
                 return {"ok": True, "value": value, "next_play": True}
         return {"ok": True, "value": value}
+
+    # ------------------------------------------------------------------ phone page (phone_server.py)
+    def _phone_key(self, new: bool = False) -> tuple[str, str]:
+        saved = (self._read_prefs() or {}).get("phone")
+        if new or not (isinstance(saved, dict) and len(PS.clean_key(saved.get("key"))) == 8 and len(str(saved.get("secret"))) >= 32):
+            saved = {"key": PS.new_key(), "secret": secrets.token_urlsafe(32)}
+            self._save_prefs(phone=saved)
+        return saved["key"], saved["secret"]
+
+    def _phone_screen_command(self) -> tuple[list[str], dict]:
+        below_normal = 0x4000                      # the AI and MuMu go first
+        return ([str(L.PYTHON_EXE), str(L.AGENT_DIR / "phone_screen.py"), "--serial", str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL],
+                {"env": {**_child_env(), "PYTHONPATH": L.FIRSTLIGHT_ROOT}, "cwd": str(L.AGENT_DIR),
+                 "creationflags": L.CREATE_NO_WINDOW | below_normal})
+
+    def _phone_apply(self) -> None:
+        with self._phone_lock:
+            old, self._phone, self._phone_error = self._phone, None, ""
+            if old is not None:
+                old.close()
+            if not self._cfg.get("phone_on"):
+                if old is not None:
+                    self._log("Phone page off.", "system")
+                return
+            try:
+                self._phone = PS.PhoneServer(self, UI_DIR, *self._phone_key(), self._phone_screen_command, log=self._log)
+                self._log("Phone page on: open Setup & settings > Phone and scan the code.", "ok")
+            except Exception as err:
+                self._phone_error = str(err)[:200]
+                self._cfg["phone_on"] = False
+                self._log(f"The phone page could not start: {err}", "err")
+
+    @_safe(lambda: {"on": False, "error": "internal error, see the log"})
+    def phone_status(self) -> dict:
+        phone = self._phone
+        return {**PS.status(phone, self._phone_key()[0] if phone else "", self._phone_error),
+                "firewall": PF.now(phone.port) if phone else ""}
+
+    @_safe(lambda: {"ok": False, "why": "failed", "firewall": ""})
+    def phone_firewall(self) -> dict:
+        """The button of the PC's window: Windows asks Yes / No, then the phone can reach this page."""
+        phone = self._phone
+        if phone is None:
+            return {"ok": False, "why": "off", "firewall": ""}
+        r = PF.open_it(phone.port)
+        if r["ok"]:
+            self._log("Windows firewall open for the phone page.", "ok")
+        return r
+
+    @_safe(lambda: {"on": False, "error": "internal error, see the log"})
+    def phone_new_key(self) -> dict:
+        """Every phone has to enter again."""
+        self._phone_key(new=True)
+        self._phone_apply()
+        self._log("New key for the phone page: the phones have to enter again.", "ok")
+        return self.phone_status()
 
     def _tell_bridge(self, line: str) -> bool:
         proc = self._ai_proc
@@ -1504,21 +1604,27 @@ class Api:
         if not L.adb_connected(serial):
             return {"ok": False, "error": f"Deck copy needs MuMu's ADB, even in Rootless mode, and nothing answered on {serial}. "
                                           "Open MuMu and check the ADB address in Settings"}
+        lacks = self._left_out(d["ids"])
+        sent = [c for c in d["cards"] if c["id"] not in lacks]
+        without = [c["name"] for c in d["cards"] if c["id"] in lacks]
+        if not sent:
+            return {"ok": False, "error": "Your account has none of these cards"}
+        names = ", ".join(c["name"] for c in sent[:4]) + "…"
         last = getattr(self, "_last_copy", (None, 0.0))
         if last[0] == d["url"] and time.time() - last[1] < 5:
-            return {"ok": True, "names": "already sent", "cards": d["cards"]}
+            return {"ok": True, "names": names, "cards": d["cards"], "without": without}
+        link = d["url"].replace(";".join(map(str, d["ids"])), ";".join(str(c["id"]) for c in sent))
         world = self._cfg["world"]
         pkg = GAME_PACKAGES.get(world, GAME_PACKAGES["cr"])
         try:
             r = subprocess.run([str(L.ADB_EXE), "-s", serial, "shell",
-                                f"am start -a android.intent.action.VIEW -p {pkg} -d '{d['url']}'"],
+                                f"am start -a android.intent.action.VIEW -p {pkg} -d '{link}'"],
                                capture_output=True, text=True, timeout=15, creationflags=L.CREATE_NO_WINDOW)
             out = (r.stdout + r.stderr).strip()
             ok = r.returncode == 0 and "Error" not in out
         except Exception as err:
             ok, out = False, str(err)
         self._last_copy = (d["url"], time.time()) if ok else (None, 0.0)
-        names = ", ".join(c["name"] for c in d["cards"][:4]) + "…"
         if not ok:
             why = "the game does not accept copy links" if "unable to resolve" in out.lower() else out[-160:]
             self._log(f"Deck copy failed: {why}", "err")
@@ -1539,13 +1645,25 @@ class Api:
             path.write_text(json.dumps(items[:40], indent=1), encoding="utf-8")
         except Exception:
             pass
-        self._log(f"Deck sent to MuMu: {', '.join(c['name'] for c in d['cards'])}", "ok")
+        self._log(f"Deck sent to MuMu{' without ' + ', '.join(without) if without else ''}: "
+                  f"{', '.join(c['name'] for c in sent)}", "ok")
         if self._window is not None:
             try:
                 self._window.evaluate_js("window.__deckCopied&&window.__deckCopied()")
             except Exception:
                 pass
-        return {"ok": True, "names": names, "cards": d["cards"]}
+        return {"ok": True, "names": names, "cards": d["cards"], "without": without}
+
+    def _left_out(self, ids: list[int]) -> list[int]:
+        """Cards of a deck that the account does not have: the game refuses the whole deck because of one of them, and takes
+        it without them. Only from a reading made since Light AI started, which is waited for (about 5 s): the list kept
+        from another day may lack a card won since."""
+        for _ in range(60):
+            own = self.own_cards()
+            if self._own_sure or not own["busy"] or set(ids) <= set(own["cards"] or ()):
+                break
+            time.sleep(0.2)
+        return [i for i in ids if i not in own["cards"]] if self._own_sure and own["cards"] else []
 
     def copied_decks(self) -> list:
         try:
@@ -1610,6 +1728,54 @@ class Api:
             except Exception:
                 pass
         return {"ok": True, "n": len(decks)}
+
+    @_safe(lambda: {})
+    def card_pictures(self, cards: list) -> dict:
+        """{"26000036:1": picture or None} for cards written "id:form" (card_pictures.py)."""
+        with self._pics_lock:
+            if self._pics is None:
+                self._pics = CP.CardPictures(L.RUNS_DIR / "cards")
+        keys, wanted = _keys_by_card(), {}
+        for c in list(cards or ())[:24]:
+            cid, _, form = str(c).partition(":")
+            if cid.isdigit() and form in ("0", "1", "2") and int(cid) in keys:
+                wanted[str(c)] = (keys[int(cid)], int(form))
+        return self._pics.many(wanted)
+
+    @_safe(lambda: {"cards": None, "busy": False})
+    def own_cards(self) -> dict:
+        """Cards the account in MuMu has, None when not known. The game's memory is read again (rootless/collection.py,
+        about 5 s, in the background) when a page asks, once a minute at most and never while the AI plays."""
+        if not self._rootless_on():
+            return {"cards": None, "busy": False}
+        with self._own_lock:
+            now = time.monotonic()
+            if self._own_next is None:
+                self._own_next = now
+                try:
+                    self._own = _card_ids(json.loads((L.RUNS_DIR / "my_cards.json").read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    pass
+            if now >= self._own_next and not self._own_busy and not self._running():
+                self._own_busy = True
+                threading.Thread(target=self._read_own_cards, daemon=True).start()
+            return {"cards": self._own, "busy": self._own_busy}
+
+    def _read_own_cards(self) -> None:
+        cards = None
+        try:
+            cards = _card_ids((self._venv_tool([str(L.AGENT_DIR / "rootless" / "collection.py"), "--serial",
+                                                str(self._cfg["adb"])], 90) or {}).get("cards"))
+            if cards:
+                L.RUNS_DIR.mkdir(parents=True, exist_ok=True)
+                (L.RUNS_DIR / "my_cards.json").write_text(json.dumps(cards), encoding="utf-8")
+        except OSError:
+            pass                                 # not kept for the next start, that is all
+        finally:
+            with self._own_lock:
+                self._own = cards or self._own   # the game is closed or still loading: what was read last
+                self._own_sure = self._own_sure or bool(cards)
+                self._own_busy, self._own_next = False, time.monotonic() + 60
 
     def rapi_decks(self) -> dict:
         data = getattr(self, "_rapi_decks", None)
@@ -1886,6 +2052,23 @@ class Api:
         """The figures of the "current session": from zero at each PLAY."""
         self._wins = self._losses = self._draws = self._plays = self._streak = self._best = 0
         self._crowns = [0, 0]
+        last = self._trophies.now
+        self._trophies = SR.SessionTrophies(self._last_trophies() if last is None else last)
+
+    @staticmethod
+    def _last_trophies() -> int | None:
+        """Trophies after the last Clash Royale battle played with Light AI, until the next one gives them."""
+        try:
+            files = sorted(L.RUNS_DIR.glob("*/*/result.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in files[:10]:
+                count, res = SR.SessionTrophies(), json.loads(p.read_text("utf-8"))
+                if res.get("game") == "cr":
+                    count.result(res)
+                if count.now is not None:
+                    return count.now
+        except Exception:
+            pass
+        return None
 
     def _run_session(self, info: dict, number: int) -> None:
         since, code = self._log_id, None
@@ -2007,6 +2190,7 @@ class Api:
             self._in_match = True
         if line.startswith("MATCH ") and " interrupted:" in line:
             self._live, self._in_match = None, False
+            self._trophies.interrupted()
             self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
             self._log(line, "warn")
             return
@@ -2020,6 +2204,7 @@ class Api:
                 p = json.loads(line.split("=", 1)[1].strip())
                 slots = p.get("slots")
                 self._live = p.get("live") if isinstance(p.get("live"), dict) else None
+                self._trophies.battle(p.get("trophies"))
                 self._neural = {
                     "active": True,
                     "act": max(0.0, min(1.0, float(p.get("act_prob", 0.0)))),
@@ -2072,6 +2257,7 @@ class Api:
                     self._draws += bool(res.get("terminated"))
                     tag, status = "info", "🏁 FINISHED"
                 self._run_games += 1
+                self._trophies.result(res)
                 self._live, self._in_match = None, False
                 self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
                 crowns = _my_crowns(res.get("crowns"), res.get("owner"), res)
@@ -2287,6 +2473,9 @@ class Api:
             pass
         if self._window is not None:
             self._save_geometry()
+        phone, self._phone = self._phone, None
+        if phone is not None:
+            phone.close()
         self._cancel_start = True
         proc = self._ai_proc
         if proc is not None and proc.poll() is None:

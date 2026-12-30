@@ -74,6 +74,25 @@ A model marked *old format* was made for another version of the network and cann
 Settings has two touch options, *Humanized touches* (on by default) and *Mixed curved drags*. Turn them off for plain,
 exact taps.
 
+## Language
+
+*Setup & settings > Language*: English or Spanish. The texts are in `agent/ui/lang/`; a text without a translation stays in English.
+
+## On your phone (optional, off by default)
+
+Watch the game and control Light AI from the phone's browser, without installing anything on the phone. Beside the game it counts your trophies: what you had at the first battle of the session, what you have now and what each battle changed (Clash Royale only).
+
+1. *Setup & settings > Phone*: turn on **Use Light AI from the phone**.
+2. If the firewall shows *Closed*, press **Open the firewall** and answer **Yes** to Windows.
+3. Scan the code with the phone's camera, or type the address and the key.
+
+To use a deck of the *Decks* tab: **Copy to MuMu** opens the game on the phone, ready to be touched. Pick the deck to replace at the top of the game, then tap its yellow button **Copy to deck**.
+
+At home the phone must be on the same Wi-Fi as the PC. Away from home, use [Tailscale](https://tailscale.com) on both.
+The PC and MuMu must stay on. Nothing is opened to the Internet and no server of ours is used: the page only answers
+devices of your own network that have the key. It is not encrypted on your Wi-Fi, so use it on networks you trust.
+Turn off **Allow touching the game** to only watch, press PLAY and STOP.
+
 ## Problems
 
 | What you see | What to do |
@@ -87,6 +106,7 @@ exact taps.
 | *no battle found yet* | Normal in the menu: start a battle. |
 | *the battle could not be read for 30 s* | The game closed or froze. Light AI waits 90 s for the battle to come back, then stops: open the game again in MuMu and press **PLAY**. |
 | Deck copy does not work | It needs MuMu's ADB, even in Rootless mode. Check the ADB address in Settings. |
+| A card of a deck is in black and white | The account in MuMu does not have it yet. The game refuses a deck with such a card, so the deck is copied without it and its place stays empty. Light AI reads this from the game's memory (Clash Royale, Rootless mode, not while the AI plays); it stays on the PC. |
 | Cards are not placed | Check the screen size (step 2). |
 | Antivirus alert | `LightAI.exe` is not signed and reads another program's memory. You can run `agent/light_app.py` from source instead (`pip install pywebview`). |
 
@@ -125,7 +145,7 @@ Clash Royale AI models.
 
 ```
 cd agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit test_i18n test_phone test_session_trophies test_card_pictures test_own_cards
 ```
 
 ## Licence and credits
