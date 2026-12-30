@@ -13,4 +13,6 @@ Light AI's own code is under the MIT licence (`LICENSE`). These parts come from 
 | The models CRYPtonite v0.6 and v0.5 (`agent/cryptonite_adapter.py` plays it) | CRYPtonite by crip-torium, https://huggingface.co/crip-torium/CRYPtonite | CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/): non-commercial use only. The weights are used unchanged. They are not included: Light AI downloads them from the author's page when you install the model. |
 | Some card data in `agent/data/light_tables/` | CRForge, github.com/voonhous/crforge | Apache-2.0 (text in `native_runner/LICENSE`, notice in `agent/data/light_tables/NOTICE-crforge`) |
 
+The pictures of the cards in the decks are not part of this repository: Light AI downloads each one once from [RoyaleAPI](https://royaleapi.com) when it is first shown, and keeps it on the PC (`agent/card_pictures.py`).
+
 Clash Royale, its card names and its artwork belong to Supercell. Light AI is not affiliated with or endorsed by Supercell.

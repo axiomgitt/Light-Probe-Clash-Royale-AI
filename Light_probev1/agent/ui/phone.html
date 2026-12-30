@@ -1,6 +1,9 @@
 <section class="page" id="pg-live">
   <div class="lvinfo"><span class="lvstate" id="lv-state"></span><b class="lvscore" id="lv-score"></b><span class="mono" id="lv-clock"></span><span class="lvelix" title="Elixir"><i class="you" id="lv-ex0"></i><i class="foe" id="lv-ex1"></i></span></div>
-  <div class="lvbox" id="lv-box"><canvas id="lv-pic" width="450" height="1000" aria-label="Game screen"></canvas><div class="lvmsg" id="lv-msg">Connecting to MuMu…</div></div>
+  <div class="lvbox" id="lv-box"><canvas id="lv-pic" width="450" height="1000" aria-label="Game screen"></canvas>
+    <aside class="lvcups" id="lv-cups" hidden><svg viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0zM7 5H4v2a3 3 0 0 0 3 3m10-5h3v2a3 3 0 0 1-3 3m-5 4v4m-4 2h8"/></svg><small>Trophies</small><b id="cu-now" translate="no"></b><span id="cu-net" translate="no"></span>
+      <div id="cu-from"><small>Started with</small><b id="cu-start" translate="no"></b></div><small id="cu-wait">Counting starts with the first battle</small><ol id="cu-list" translate="no" aria-label="Last battles"></ol></aside>
+    <div class="lvmsg" id="lv-msg">Connecting to MuMu…</div></div>
   <div class="lvbar">
     <button class="lvb" id="lv-touch" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 11V5a2 2 0 0 1 4 0v6l5 1.4a2 2 0 0 1 1.4 2.4L18 21h-8l-4.6-5.6a1.7 1.7 0 0 1 2.6-2.2z"/></svg><span>Touch</span></button>
     <button class="lvb" id="lv-after" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 4v16M9 5l10 7-10 7z"/></svg><span>Last match</span></button>

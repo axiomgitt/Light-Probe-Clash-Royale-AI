@@ -199,8 +199,10 @@ tr.on td{background:var(--srf2)}
 .hitem .t small{display:block;font-weight:500;font-size:11.5px;color:var(--sub);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hitem .bar{margin:0}.hitem .p{text-align:right;font-weight:800}
 .hitem .wl{font-size:11px;color:var(--sub);margin-top:4px}
-.hcards{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.hcard{font-size:11px;font-weight:600;color:var(--sec);background:#1b212b;border-radius:5px;padding:2px 7px}
+.hcards{display:grid;grid-template-columns:repeat(8,minmax(0,54px));gap:5px;margin-top:7px}
+.hcard{aspect-ratio:5/6;display:grid;place-items:center;overflow:hidden;font-size:9.5px;line-height:1.15;font-weight:600;text-align:center;overflow-wrap:anywhere;color:var(--sec);background:#1b212b;border-radius:6px;padding:2px}
+.hcard.pic{background:none;padding:0}.hcard img{width:100%;height:100%;object-fit:contain;display:block}
+.hcard.no{filter:grayscale(1);opacity:.6}
 .hcard.e{color:#dcc4ff;background:rgba(150,80,255,.16)}.hcard.h{color:#ffe1a0;background:rgba(255,190,60,.12)}
 .hres{font-weight:800;font-size:12px}.hres.v{color:var(--ok)}.hres.d{color:var(--bad)}.hres.n{color:var(--mut)}
 .hdeckname{cursor:pointer;color:var(--sec)}.hdeckname:hover{color:var(--acc)}
@@ -430,6 +432,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
           <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="d-rapi">Open RoyaleAPI</button><button class="btn acc" id="d-load">↻ Load popular decks</button></div></div>
         <div class="htool"><div class="htabs" id="d-tabs"><button data-dview="rapi" aria-pressed="true">RoyaleAPI <span class="note" id="d-n1"></span></button><button data-dview="mine" aria-pressed="false">Recently copied <span class="note" id="d-n2"></span></button></div>
           <span class="note" id="d-src"></span></div>
+        <div class="note" id="d-own" hidden>In black and white: cards you don't have yet</div>
         <div class="box dpaste" id="d-pastebox"><input type="text" id="d-link" placeholder="Paste a deck link from RoyaleAPI (or the game’s Copy Deck link) — Ctrl+V" spellcheck="false" autocomplete="off"><button class="btn" id="d-send" disabled>Copy to MuMu</button>
           <div id="d-prev" class="dprev"></div></div>
         <div class="box fill" style="padding:0" id="d-list"></div>
@@ -764,7 +767,20 @@ function renderModels(){const sel=S.selected,w=W[S.world];renderCatalog();if(!S.
 async function loadHistory(quiet){if(!api)return;const at=quiet===true?$("h-table").scrollTop:0;if(quiet!==true)$("h-table").innerHTML=`<div class="empty">Loading…</div>`;const h=await call("history");
   if(!h){$("h-table").innerHTML=`<div class="empty"><b>History unavailable</b>Could not read the runs folder.</div>`;return}S.hist=h;try{renderHistory();$("h-table").scrollTop=at}catch(e){console.error(e)}}
 const FORMC=c=>c.form===1?"e":c.form===2?"h":"";
-const hCards=cards=>`<div class="hcards">${(cards||[]).map(c=>`<span class="hcard ${FORMC(c)}">${esc(c.name)}</span>`).join("")}</div>`;
+/* cards of a deck: their picture, or their name until it is there. Only those seen are asked for */
+const PICS={},picWait=new Set(),picImg=(k,name)=>`<img src="${PICS[k]}" alt="${name}" draggable="false">`;
+const hCards=cards=>{clearTimeout(S.picT);S.picT=setTimeout(()=>{ownCards();document.querySelectorAll(".hcard:not(.pic)").forEach(e=>picSeen.observe(e))});
+  return `<div class="hcards">${(cards||[]).map(c=>{const k=`${+c.id}:${+c.form||0}`,n=esc(c.name);return `<span class="hcard ${FORMC(c)}${PICS[k]?" pic":""}${lacks(c.id)?" no":""}" data-pic="${k}" data-name="${n}" title="${n}${lacks(c.id)?LACKS:""}">${PICS[k]?picImg(k,n):n}</span>`}).join("")}</div>`};
+const picSeen=new IntersectionObserver(l=>{for(const e of l)if(e.isIntersecting){picSeen.unobserve(e.target);picWait.add(e.target.dataset.pic)}for(let i=0;i<3;i++)loadPics()});
+/* black and white: a card the account in MuMu does not have (nothing changes while that is not known) */
+const LACKS=" · you don't have this card",lacks=id=>!!S.own&&!S.own.has(+id);
+async function ownCards(){clearTimeout(S.ownT);const r=await call("own_cards");if(!r)return;S.own=r.cards&&new Set(r.cards);
+  document.querySelectorAll(".hcard").forEach(e=>{const no=lacks(e.dataset.pic.split(":")[0]);if(e.classList.toggle("no",no)!==e.title.length>e.dataset.name.length)e.title=e.dataset.name+(no?LACKS:"")});
+  $("d-own").hidden=!document.querySelector("#d-list .hcard.no");if(r.busy)S.ownT=setTimeout(ownCards,2000)}
+async function loadPics(){if(S.picN>2)return;S.picN=(S.picN||0)+1;         // a few at a time, three times over: a slow one does not hold the others
+  try{while(picWait.size){const ks=[...picWait].slice(0,4);ks.forEach(k=>picWait.delete(k));const r=await call("card_pictures",ks);
+    for(const k of ks)if(r&&r[k]){PICS[k]=r[k];document.querySelectorAll(`.hcard[data-pic="${k}"]:not(.pic)`).forEach(e=>{e.classList.add("pic");e.innerHTML=picImg(k,esc(e.dataset.name))})}}}
+  finally{S.picN--}}
 const pctOf=(a,b)=>Math.round(a*100/Math.max(1,a+b));
 const pctCol=p=>p>=50?"var(--ok)":"var(--bad)";
 // nom court d'un deck : ses deux cartes les plus "marquantes" (win condition en premier si elle y est)

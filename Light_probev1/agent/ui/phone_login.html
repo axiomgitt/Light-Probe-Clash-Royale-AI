@@ -39,7 +39,7 @@ async function enter(key) {
   $("b").disabled = true; $("err").textContent = "";
   try {
     const r = await fetch("/enter", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({key})}), j = await r.json();
-    if (r.ok) return location.replace("/");
+    if (r.ok) return location.reload();                                // the same link: the tab asked for stays in it
     $("err").textContent = r.status === 429 ? `Too many tries: wait ${j.wait} seconds` : "Wrong key";
   } catch (_) { $("err").textContent = "No connection with the PC" }
   $("b").disabled = false;

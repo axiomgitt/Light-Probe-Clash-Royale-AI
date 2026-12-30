@@ -209,6 +209,52 @@ class SessionRating:
                 "ocr": seen[:120], **self.tracker.as_dict()}
 
 
+class SessionTrophies:
+    """The trophies shown for the session: what the player had at its first battle, and what each battle changed.
+    Clash Royale gives the count at the start of a battle. What the battle just finished changed is worked out
+    (trophy_change) until the next one starts and tells the exact count. No rule depends on it."""
+    GATE = 10000        # a loss does not go below it
+
+    def __init__(self, last: int | None = None) -> None:
+        self.start: int | None = None
+        self.now = last                       # before the first battle: the last count known
+        self.battles: list[dict] = []
+        self._at: int | None = None           # count at the start of the battle being played
+
+    def battle(self, count) -> None:
+        """The count at the start of the battle being played. Can be said again, and put right, until its result."""
+        if type(count) is not int or not 0 <= count <= 100000 or count == self._at:
+            return
+        before = self.battles[-1] if self.battles else None
+        if before is None or self.start is None:
+            self.start = count
+        if before and before["at"] is not None:
+            before["delta"] = count - before["at"]
+        self._at = self.now = count
+
+    def result(self, res: dict) -> None:
+        self.battle(res.get("trophies_start"))
+        at, won, delta = self._at, res.get("won"), None
+        if at is not None and res.get("terminated"):
+            delta = 0
+            if won is not None and res.get("battle_mode") in MODES["trophies"]:
+                delta = trophy_change(at, res.get("trophies_enemy"), won)
+                if delta is None:
+                    delta = LADDERS["trophies"][3] * (1 if won else -1)
+                if at >= self.GATE:
+                    delta = max(delta, self.GATE - at)
+        self.battles.append({"at": at, "won": won, "delta": delta})
+        self._at, self.now = None, self.now if at is None else at + (delta or 0)
+
+    def interrupted(self) -> None:
+        if self._at is not None:
+            self.result({})
+
+    def as_dict(self) -> dict:
+        return {"start": self.start, "now": self.now, "net": 0 if self.start is None else self.now - self.start,
+                "battles": [b["delta"] for b in self.battles[-12:]]}
+
+
 # ----------------------------------------------------------------------------- end-screen reading
 _SIGNED = re.compile(r"([+\-−–])\s?(\d{1,3})(?!\d)")
 

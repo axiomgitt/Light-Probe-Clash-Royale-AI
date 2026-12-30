@@ -54,6 +54,7 @@ def _crash_write(text: str) -> None:
         pass
 
 
+import card_pictures as CP  # noqa: E402
 import light_launcher as L  # noqa: E402
 import model_catalog as MC  # noqa: E402
 import emotes as EM  # noqa: E402
@@ -225,13 +226,20 @@ def _slug_keys() -> dict:
     return out
 
 
-def _card_keys() -> dict:
-    keys = dict(_slug_keys())
+def _learned_keys() -> dict:
     try:
-        keys.update({k: int(v) for k, v in json.loads(CARD_KEYS_PATH().read_text(encoding="utf-8")).items()})
+        return {str(k): int(v) for k, v in json.loads(CARD_KEYS_PATH().read_text(encoding="utf-8")).items()}
     except Exception:
-        pass
-    return keys
+        return {}
+
+
+def _card_keys() -> dict:
+    return {**_slug_keys(), **_learned_keys()}
+
+
+def _keys_by_card() -> dict:
+    """card id -> its key on RoyaleAPI: what its pages said first, else from the card's name."""
+    return {**{cid: k for k, cid in _slug_keys().items()}, **CP.KEYS, **{cid: k for k, cid in _learned_keys().items()}}
 
 
 def _learn_card_keys(pairs) -> None:
@@ -329,6 +337,10 @@ let last='',tm=0;function push(){buttons();if(!ready())return;const d=harvest();
 push();new MutationObserver(()=>{clearTimeout(tm);tm=setTimeout(push,800)}).observe(document.body,{childList:true,subtree:true});
 window.addEventListener('pywebviewready',push);setInterval(push,3000);
 })()"""
+
+
+def _card_ids(v: object) -> list[int] | None:
+    return v if isinstance(v, list) and v and all(type(i) is int for i in v) else None
 
 
 class _DeckBridge:
@@ -621,6 +633,7 @@ class Api:
     _compute_model_stats = L.LightLauncherApp._compute_model_stats
 
     _starting, _ai_proc, _selected = False, None, None
+    _trophies = SR.SessionTrophies()          # a new one at each PLAY: _reset_counters
     _notice: dict | None = None               # last message to show on any page of the window
     _log_id = 0
     _end_reason = ""                          # why the session is ending
@@ -629,6 +642,11 @@ class Api:
     _pipe_lock = threading.Lock()
     _rev = 0                                  # grows with every change of the settings: two pages (PC, phone) stay the same
     _phone, _phone_error = None, ""
+    _pics: CP.CardPictures | None = None
+    _pics_lock = threading.Lock()
+    _own: list[int] | None = None             # cards the account in MuMu has: own_cards
+    _own_busy, _own_next = False, None
+    _own_lock = threading.Lock()
     _phone_lock = threading.Lock()
 
     def _stats_world(self) -> str:
@@ -1079,6 +1097,7 @@ class Api:
             "hero": hero,
             "deck": self._deck_banner(),
             "rating": self._rating,
+            "trophies": self._trophies.as_dict() if self._cfg["world"] == "cr" else None,
             "mode_off": bool(sel) and sel["bridge"] in OWN_SAMPLING,
             "gs_root": self._gs_root_note(),       # GolemSmash v3+ is picked: the window notes that its author recommends root
             "gs_taps": self._gs_plain_taps(),      # any GolemSmash: the two humanized touch switches are locked
@@ -1691,6 +1710,53 @@ class Api:
                 pass
         return {"ok": True, "n": len(decks)}
 
+    @_safe(lambda: {})
+    def card_pictures(self, cards: list) -> dict:
+        """{"26000036:1": picture or None} for cards written "id:form" (card_pictures.py)."""
+        with self._pics_lock:
+            if self._pics is None:
+                self._pics = CP.CardPictures(L.RUNS_DIR / "cards")
+        keys, wanted = _keys_by_card(), {}
+        for c in list(cards or ())[:24]:
+            cid, _, form = str(c).partition(":")
+            if cid.isdigit() and form in ("0", "1", "2") and int(cid) in keys:
+                wanted[str(c)] = (keys[int(cid)], int(form))
+        return self._pics.many(wanted)
+
+    @_safe(lambda: {"cards": None, "busy": False})
+    def own_cards(self) -> dict:
+        """Cards the account in MuMu has, None when not known. The game's memory is read again (rootless/collection.py,
+        about 5 s, in the background) when a page asks, once a minute at most and never while the AI plays."""
+        if not self._rootless_on():
+            return {"cards": None, "busy": False}
+        with self._own_lock:
+            now = time.monotonic()
+            if self._own_next is None:
+                self._own_next = now
+                try:
+                    self._own = _card_ids(json.loads((L.RUNS_DIR / "my_cards.json").read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    pass
+            if now >= self._own_next and not self._own_busy and not self._running():
+                self._own_busy = True
+                threading.Thread(target=self._read_own_cards, daemon=True).start()
+            return {"cards": self._own, "busy": self._own_busy}
+
+    def _read_own_cards(self) -> None:
+        cards = None
+        try:
+            cards = _card_ids((self._venv_tool([str(L.AGENT_DIR / "rootless" / "collection.py"), "--serial",
+                                                str(self._cfg["adb"])], 90) or {}).get("cards"))
+            if cards:
+                L.RUNS_DIR.mkdir(parents=True, exist_ok=True)
+                (L.RUNS_DIR / "my_cards.json").write_text(json.dumps(cards), encoding="utf-8")
+        except OSError:
+            pass                                 # not kept for the next start, that is all
+        finally:
+            with self._own_lock:
+                self._own = cards or self._own   # the game is closed or still loading: what was read last
+                self._own_busy, self._own_next = False, time.monotonic() + 60
+
     def rapi_decks(self) -> dict:
         data = getattr(self, "_rapi_decks", None)
         if data is None:
@@ -1966,6 +2032,23 @@ class Api:
         """The figures of the "current session": from zero at each PLAY."""
         self._wins = self._losses = self._draws = self._plays = self._streak = self._best = 0
         self._crowns = [0, 0]
+        last = self._trophies.now
+        self._trophies = SR.SessionTrophies(self._last_trophies() if last is None else last)
+
+    @staticmethod
+    def _last_trophies() -> int | None:
+        """Trophies after the last Clash Royale battle played with Light AI, until the next one gives them."""
+        try:
+            files = sorted(L.RUNS_DIR.glob("*/*/result.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in files[:10]:
+                count, res = SR.SessionTrophies(), json.loads(p.read_text("utf-8"))
+                if res.get("game") == "cr":
+                    count.result(res)
+                if count.now is not None:
+                    return count.now
+        except Exception:
+            pass
+        return None
 
     def _run_session(self, info: dict, number: int) -> None:
         since, code = self._log_id, None
@@ -2087,6 +2170,7 @@ class Api:
             self._in_match = True
         if line.startswith("MATCH ") and " interrupted:" in line:
             self._live, self._in_match = None, False
+            self._trophies.interrupted()
             self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
             self._log(line, "warn")
             return
@@ -2100,6 +2184,7 @@ class Api:
                 p = json.loads(line.split("=", 1)[1].strip())
                 slots = p.get("slots")
                 self._live = p.get("live") if isinstance(p.get("live"), dict) else None
+                self._trophies.battle(p.get("trophies"))
                 self._neural = {
                     "active": True,
                     "act": max(0.0, min(1.0, float(p.get("act_prob", 0.0)))),
@@ -2152,6 +2237,7 @@ class Api:
                     self._draws += bool(res.get("terminated"))
                     tag, status = "info", "🏁 FINISHED"
                 self._run_games += 1
+                self._trophies.result(res)
                 self._live, self._in_match = None, False
                 self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
                 crowns = _my_crowns(res.get("crowns"), res.get("owner"), res)

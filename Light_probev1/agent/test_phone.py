@@ -108,6 +108,18 @@ class ServerTest(unittest.TestCase):
         self.api._cfg["phone_touch"] = False
         self.assertEqual(self.ask("POST", "/touch", [["down", 0.5, 0.5, 0]])[0], 403)
 
+    def test_a_connection_left_open_says_nothing_once_closed(self):
+        """Phone page off and on again: the phone must find the new page, not be asked for its key by the old one."""
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=10)
+        self.addCleanup(c.close)
+        h = {"Host": self.host, "Cookie": f"{P.COOKIE}={self.SECRET}"}
+        c.request("GET", "/", None, h)
+        self.assertIn(b"phone.js", c.getresponse().read())
+        self.srv.close()
+        with self.assertRaises((http.client.RemoteDisconnected, ConnectionError)):
+            c.request("GET", "/", None, h)
+            c.getresponse()
+
     def test_closed_means_closed(self):
         self.ask("GET", "/screen?after=0")
         proc = self.srv.screen._proc

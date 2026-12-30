@@ -31,7 +31,7 @@ PORT = 8790
 COOKIE = "light_phone"
 KEY_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"          # no 0/O, 1/I/L
 READ = {"init", "poll", "settings", "models", "model_catalog", "download_status", "copied_decks", "rapi_decks",
-        "parse_deck", "history", "ui_error"}
+        "parse_deck", "history", "ui_error", "card_pictures", "own_cards"}
 ACT = {"set_world", "set_cfg", "select_model", "toggle_ai", "stop_after_match", "prepare_probe", "test_adb", "check_setup",
        "test_emote", "test_rating_read", "copy_deck", "load_rapi_decks", "download_model", "cancel_download", "uninstall_model"}
 PC_ONLY_CFG = {"phone_on", "phone_touch", "adb", "port", "compact", "top", "auto_update"}      # settings of the PC itself
@@ -264,7 +264,7 @@ class PhoneServer:
         self.http.serve_forever(poll_interval=0.3)
 
     def close(self) -> None:
-        self.guard.secret = ""                         # connections still open are refused from now on
+        self.guard.secret = ""                         # connections still open get no answer from now on
         self.http.shutdown()
         self.http.server_close()
         self.screen.close()
@@ -307,6 +307,12 @@ class PhoneServer:
 
             def log_message(self, fmt, *args):
                 pass
+
+            def parse_request(self) -> bool:
+                ok = super().parse_request()
+                if not srv.guard.secret:                # closed: this connection too, so the phone looks for the page again
+                    self.close_connection, ok = True, False
+                return ok
 
             def _send(self, code: int, body: bytes = b"", ctype: str = "application/json", **headers) -> None:
                 self.send_response(code)

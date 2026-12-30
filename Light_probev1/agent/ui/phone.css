@@ -3,6 +3,7 @@
 .phone #compact,.phone #m-open,.phone #m-import,.phone #h-open,.phone #d-rapi,.phone #st-phone,.phone #sp-phone,.phone .tg:has([data-txt=adb]),.phone .tg:has([data-num=port]),.phone .tg:has([data-sw=top]),.phone .box:has(#up-btn){display:none}
 .phone #tel-open{pointer-events:none;text-decoration:none}
 .phone .play small,.phone .mini .note{display:none}
+.phone.wait .view{visibility:hidden}
 .phone.offline .pnet{display:block;position:fixed;z-index:15;left:0;right:0;top:0;padding:calc(6px + env(safe-area-inset-top)) 12px 6px;background:#7a1024;color:#fff;font-weight:700;font-size:12.5px;text-align:center}
 .phone body{-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
 
@@ -16,9 +17,19 @@
 .lvelix .you{background:#a92bea;color:#fff}.lvelix .foe{background:#3a2347;color:#e3a6ff}
 #pg-live>.lvbox{flex:1 1 0;min-height:0}
 .lvbox{position:relative;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden}
-.lvbox canvas{display:block;max-width:100%;max-height:100%;width:auto;height:100%;object-fit:contain;-webkit-touch-callout:none}
+.lvbox{--cups:96px}.lvbox:has(.lvcups[hidden]),.lvfull .lvbox{--cups:0px}
+.lvbox canvas{display:block;flex:none;max-width:calc(100% - var(--cups));max-height:100%;width:auto;height:100%;object-fit:contain;-webkit-touch-callout:none}
 .lvbox.touch canvas{touch-action:none}.lvbox.touch{box-shadow:inset 0 0 0 2px var(--acc)}
-.lvmsg{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--sec);background:rgba(0,0,0,.72);font-size:13.5px}.lvmsg[hidden]{display:none}
+.lvcups{flex:1 1 var(--cups);max-width:170px;align-self:stretch;min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:14px 6px 8px;overflow:hidden;background:var(--side);border-left:1px solid var(--line);text-align:center}
+.lvcups[hidden],.lvcups [hidden],.lvfull .lvcups{display:none}
+.lvcups svg{width:28px;height:28px;flex:none;fill:none;stroke:#ffc83d;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lvcups small{font-size:10.5px;color:var(--mut);line-height:1.25}.lvcups b{display:block;font-size:14px}
+#cu-now{font:400 24px "Lilita One","Segoe UI Black","Arial Black",sans-serif;line-height:1.1}
+#cu-net{font-weight:800;font-size:15px;border-radius:999px;padding:2px 11px;background:var(--line)}
+.lvcups .up{color:var(--ok)}.lvcups .down{color:var(--bad)}
+#cu-from{margin-top:6px}
+#cu-list{list-style:none;margin:6px 0 0;padding:7px 0 0;width:100%;border-top:1px solid var(--line);font:700 13px Consolas,monospace;line-height:1.65;overflow:hidden;flex:0 1 auto;min-height:0}#cu-list:empty{display:none}
+.lvmsg{position:absolute;inset:0 var(--cups) 0 0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--sec);background:rgba(0,0,0,.72);font-size:13.5px}.lvmsg[hidden]{display:none}
 .lvbar{display:grid;grid-template-columns:1fr 1fr 1.5fr 1fr 1fr;gap:6px;padding:7px 8px;background:var(--side);border-top:1px solid var(--line)}
 .lvb{border:0;border-radius:10px;background:none;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;font-weight:700;min-height:46px;padding:2px;line-height:1.15}
 .lvb svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -82,7 +93,11 @@
   .phone #mtable td:nth-child(4){grid-column:2;grid-row:1;font-size:11px;color:var(--sub)}.phone #mtable td:nth-child(6){grid-column:2;grid-row:2/5}
   .phone #mtable td[colspan]{grid-column:1/-1}
   .phone .dpaste{grid-template-columns:minmax(0,1fr)}
-  .phone .ditem{grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;padding:12px 14px}.phone .ditem>.btn{grid-column:1/-1}
+  .phone .ditem{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:12px 14px}.phone .ditem>.btn,.phone .ditem .hcards{grid-column:1/-1}
+  /* the eight cards on one line, as wide as the screen: the win rate goes up beside the name */
+  .phone .ditem>div:first-child,.phone .hitem:has(.hcards)>.t{display:contents}.phone .ditem .t small{display:block;margin:2px 0 0}
+  .phone .ditem>div:nth-child(2){grid-row:1;grid-column:2}.phone .hitem .hcards{grid-row:2;grid-column:1/-1}.phone .hitem:has(.hcards)>div:nth-child(2){grid-row:3}
+  .phone .hcards{grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:0;max-width:560px}.phone .hcard{font-size:7.5px;border-radius:5px;padding:1px}
   /* settings: the categories become a row that slides */
   .phone .setw{grid-template-columns:minmax(0,1fr);gap:12px}
   .phone .scats{position:sticky;top:0;z-index:2;flex-flow:row nowrap;overflow-x:auto;gap:7px;margin:0 -12px;padding:2px 12px 8px;background:var(--bg);scrollbar-width:none}

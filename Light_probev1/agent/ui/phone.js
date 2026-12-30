@@ -17,7 +17,8 @@ async function api(name, args) {
   if (r.status === 401) { location.reload(); return null }             // new key on the PC: enter again
   const j = await r.json();
   if (!r.ok) throw new Error(j && j.error || "HTTP " + r.status);
-  if (name === "poll" && j) { last = j; info() }
+  if (name === "poll" && j) { last = j; info(); keep(false) }
+  if (name === "init" && j) setTimeout(restore);                       // once the page has drawn its first tab
   return j;
 }
 window.pywebview = {api: new Proxy({}, {get: (_, name) => typeof name !== "string" || name === "then" ? undefined : (...args) => api(name, args)})};
@@ -28,6 +29,37 @@ if (!navigator.clipboard) Object.defineProperty(navigator, "clipboard", {value: 
 let toastT = 0;
 function say(t, ms = 2500) { const e = $("toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), ms) }
 function text(id, t) { const e = $(id); if (e.dataset.t !== t) { e.dataset.t = t; e.textContent = t } }
+
+/* ---------- every tab has its link (#live, #settings/touch): reloading, coming back later or "back" find the same one ---------- */
+const SUB = {settings: [".scat", "cat", "aria-selected"], history: ["#h-tabs button", "hview", "aria-pressed"], decks: ["#d-tabs button", "dview", "aria-pressed"]};
+const pageTab = p => [...document.querySelectorAll(".pnav .nav")].find(b => b.dataset.p === p);
+const subTabs = p => SUB[p] ? [...document.querySelectorAll(SUB[p][0])].filter(b => b.id !== "st-phone") : [];
+function here() {
+  const p = document.querySelector(".page.on").id.slice(3), on = subTabs(p).find(b => b.getAttribute(SUB[p][2]) === "true");
+  return p + (on ? "/" + on.dataset[SUB[p][1]] : "");
+}
+function go(route) {
+  const [p, k] = route.split("/"), b = pageTab(p);
+  if (!b) return;
+  if (here().split("/")[0] !== p) b.click();
+  const s = subTabs(p).find(x => x.dataset[SUB[p][1]] === k);
+  if (s && s.getAttribute(SUB[p][2]) !== "true") s.click();
+}
+const asked0 = location.hash.slice(1);
+let start = pageTab(asked0.split("/")[0]) ? asked0 : "", restored = false;
+try { start = start || localStorage.lightTab || "play" } catch (_) { start = start || "play" }
+root.classList.toggle("wait", start.split("/")[0] !== "play");          // not a glimpse of the first tab before the right one
+setTimeout(() => root.classList.remove("wait"), 4000);
+function restore() { if (restored) return; go(start); restored = true; root.classList.remove("wait"); keep(false) }
+function keep(isNew) {
+  if (!restored) return;
+  const r = here();
+  if (location.hash === "#" + r) return;
+  history[isNew ? "pushState" : "replaceState"](null, "", "#" + r);
+  try { localStorage.lightTab = r } catch (_) {}
+}
+document.addEventListener("click", e => { if (e.isTrusted && e.target.closest("button")) setTimeout(() => keep(true)) });
+addEventListener("popstate", () => { go(location.hash.slice(1)); keep(false); try { localStorage.lightTab = here() } catch (_) {} });
 
 /* ---------- figures over the game ---------- */
 let last = null;
@@ -40,7 +72,20 @@ function info() {
   $("lv-clock").classList.toggle("ot", !!(v && v.overtime));
   text("lv-ex0", v ? (+r.neural.elixir || 0).toFixed(1) : ""); text("lv-ex1", v ? v.enemy.elixir.toFixed(1) : "");
   text("lv-go", r.running ? "STOP" : "PLAY");
+  cups(r.trophies);
   $("lv-after").disabled = !r.running; $("lv-after").setAttribute("aria-pressed", !!r.stop_after);
+}
+/* trophies of the session, beside the picture: only Clash Royale gives them */
+const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n), side = n => n > 0 ? "up" : n < 0 ? "down" : "";
+function cups(t) {
+  $("lv-cups").hidden = !t;
+  if (!t) return;
+  text("cu-now", t.now === null ? "—" : t.now); text("cu-net", signed(t.net)); $("cu-net").className = side(t.net);
+  text("cu-start", t.start === null ? "" : t.start); $("cu-from").hidden = $("cu-net").hidden = t.start === null; $("cu-wait").hidden = t.start !== null;
+  const rows = t.battles.map(n => n === null ? "?" : signed(n)).reverse(), k = rows.join();
+  if ($("cu-list").dataset.k === k) return;
+  $("cu-list").dataset.k = k;
+  $("cu-list").replaceChildren(...rows.map((s, i) => { const li = document.createElement("li"); li.textContent = s; li.className = side(t.battles[t.battles.length - 1 - i]); return li }));
 }
 $("lv-go").addEventListener("click", () => $("go").click());
 $("lv-after").addEventListener("click", async () => { const on = !(last && last.stop_after); await api("stop_after_match", [on]).catch(() => {}); say(on ? "The AI will stop after this match." : "The AI keeps playing after this match") });
@@ -86,8 +131,8 @@ let touchOn = false, held = null, queue = [], sending = false, before = 0;
 $("lv-touch").addEventListener("click", () => { touchOn = !touchOn; $("lv-touch").setAttribute("aria-pressed", touchOn); $("lv-box").classList.toggle("touch", touchOn);
   say(!touchOn ? "Touch off: you only watch" : last && last.running ? "Touch on. The AI is playing too: your touches can get in its way" : "Touch on: tap the picture to touch the game", 3500) });
 function where(e) {
-  const b = pic.getBoundingClientRect();
-  return [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (e.clientY - b.top) / b.height))].map(v => Math.round(v * 1e4) / 1e4);
+  const b = pic.getBoundingClientRect(), s = Math.min(b.width / pic.width, b.height / pic.height), w = pic.width * s, h = pic.height * s;     // without the black edges
+  return [(e.clientX - b.left - (b.width - w) / 2) / w, (e.clientY - b.top - (b.height - h) / 2) / h].map(v => Math.min(1, Math.max(0, v))).map(v => Math.round(v * 1e4) / 1e4);
 }
 function add(kind, xy) {
   const now = performance.now(), ms = kind === "down" ? 0 : Math.min(200, Math.round(now - before)), end = queue[queue.length - 1];

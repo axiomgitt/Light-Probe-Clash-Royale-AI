@@ -80,7 +80,7 @@ exact taps.
 
 ## On your phone (optional, off by default)
 
-Watch the game and control Light AI from the phone's browser, without installing anything on the phone.
+Watch the game and control Light AI from the phone's browser, without installing anything on the phone. Beside the game it counts your trophies: what you had at the first battle of the session, what you have now and what each battle changed (Clash Royale only).
 
 1. *Setup & settings > Phone*: turn on **Use Light AI from the phone**.
 2. If the firewall shows *Closed*, press **Open the firewall** and answer **Yes** to Windows.
@@ -104,6 +104,7 @@ Turn off **Allow touching the game** to only watch, press PLAY and STOP.
 | *no battle found yet* | Normal in the menu: start a battle. |
 | *the battle could not be read for 30 s* | The game closed or froze. Light AI waits 90 s for the battle to come back, then stops: open the game again in MuMu and press **PLAY**. |
 | Deck copy does not work | It needs MuMu's ADB, even in Rootless mode. Check the ADB address in Settings. |
+| A card of a deck is in black and white | The account in MuMu does not have it yet. The deck can still be copied. Light AI reads this from the game's memory (Clash Royale, Rootless mode, not while the AI plays); it stays on the PC. |
 | Cards are not placed | Check the screen size (step 2). |
 | Antivirus alert | `LightAI.exe` is not signed and reads another program's memory. You can run `agent/light_app.py` from source instead (`pip install pywebview`). |
 
@@ -142,7 +143,7 @@ Clash Royale AI models.
 
 ```
 cd agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit test_i18n test_phone
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit test_i18n test_phone test_session_trophies test_card_pictures test_own_cards
 ```
 
 ## Licence and credits

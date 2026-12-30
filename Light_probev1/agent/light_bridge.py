@@ -4789,6 +4789,7 @@ def run_single_match(
                             "chosen_slot": viz_payload.get("chosen_slot"),
                             "elixir": round(float(me_now.elixir_exact or 0.0), 1),
                             "slots": slots_out,
+                            "trophies": trophies_start,
                         }
                         if live is not None:
                             try:
