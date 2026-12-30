@@ -87,3 +87,10 @@ CREATE TABLE IF NOT EXISTS online (
     version TEXT NOT NULL,
     playing INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+-- Hourly archive of online player counts (aggregate totals only, kept forever for long-term charts).
+CREATE TABLE IF NOT EXISTS online_history (
+    ts INTEGER PRIMARY KEY,
+    online INTEGER NOT NULL,
+    playing INTEGER NOT NULL
+) WITHOUT ROWID;

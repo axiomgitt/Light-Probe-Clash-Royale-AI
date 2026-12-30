@@ -675,6 +675,53 @@ async function online(env) {
   return body;
 }
 
+const HISTORY_TTL_MS = 5 * 60_000;
+const historyKept = new WeakMap();
+
+/** Every hour: save aggregate {online, playing} totals to online_history (archived forever, no PII). */
+async function recordOnlineSnapshot(env, now = Date.now()) {
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS n, COALESCE(SUM(playing), 0) AS p FROM online WHERE seen >= ?"
+  ).bind(Math.floor(now / ONLINE_STEP_MS) - ONLINE_STEPS).first();
+  const ts = Math.floor(now / 3600_000) * 3600;
+  await env.DB.prepare(
+    "INSERT INTO online_history (ts, online, playing) VALUES (?, ?, ?) " +
+    "ON CONFLICT(ts) DO UPDATE SET online = MAX(online_history.online, excluded.online), playing = MAX(online_history.playing, excluded.playing)"
+  ).bind(ts, row ? row.n : 0, row ? row.p : 0).run();
+}
+
+/** Private archived online history for Explorer charts (hourly + daily rollups). */
+async function onlineHistory(url, env) {
+  const rawHours = Math.floor(Number(url.searchParams.get("hours") || 48));
+  const hours = Number.isFinite(rawHours) ? Math.min(720, Math.max(1, rawHours)) : 48;
+  const daysParam = (url.searchParams.get("days") || "30").toLowerCase();
+  const days = daysParam === "all" || daysParam === "0" ? 0
+    : (Number.isFinite(Number(daysParam)) ? Math.min(3650, Math.max(1, Math.floor(Number(daysParam)))) : 30);
+  const key = `${hours}:${days}`;
+  let byKey = historyKept.get(env.DB);
+  if (!byKey) historyKept.set(env.DB, byKey = new Map());
+  const kept = byKey.get(key);
+  if (kept && Date.now() - kept.at < HISTORY_TTL_MS) return jsonResp(200, kept.body);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const hourly = (await env.DB.prepare(
+    "SELECT ts, online, playing FROM online_history WHERE ts >= ? ORDER BY ts ASC"
+  ).bind(nowSec - hours * 3600).all()).results || [];
+  const dailySql = days > 0
+    ? "SELECT date(ts, 'unixepoch') AS day, ROUND(AVG(online), 1) AS avg_online, MAX(online) AS peak_online, " +
+      "ROUND(AVG(playing), 1) AS avg_playing, MAX(playing) AS peak_playing, COUNT(*) AS samples " +
+      "FROM online_history WHERE ts >= ? GROUP BY day ORDER BY day ASC"
+    : "SELECT date(ts, 'unixepoch') AS day, ROUND(AVG(online), 1) AS avg_online, MAX(online) AS peak_online, " +
+      "ROUND(AVG(playing), 1) AS avg_playing, MAX(playing) AS peak_playing, COUNT(*) AS samples " +
+      "FROM online_history GROUP BY day ORDER BY day ASC";
+  const dailyStmt = env.DB.prepare(dailySql);
+  const daily = (await (days > 0 ? dailyStmt.bind(nowSec - days * 86400) : dailyStmt).all()).results || [];
+  const current = await online(env);
+  const body = { ok: true, current: { online: current.online, playing: current.playing, by_version: current.by_version }, hourly, daily };
+  if (byKey.size > 32) byKey.clear();
+  byKey.set(key, { at: Date.now(), body });
+  return jsonResp(200, body);
+}
+
 const STATS_TTL_MS = 5 * 60_000;             // counting reads the whole table
 const statsKept = new WeakMap();
 
@@ -685,12 +732,29 @@ async function stats(env) {
     const rows = await env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM replays GROUP BY k`).all();
     return Object.fromEntries((rows.results || []).map((r) => [r.k, r.n]));
   };
+  const modelSql = (where) =>
+    "SELECT COALESCE(recorded_by, 'unknown') AS model, COUNT(*) AS games, " +
+    "SUM(CASE WHEN winner IS NOT NULL AND winner >= 0 AND winner = recorded_side THEN 1 ELSE 0 END) AS wins, " +
+    "SUM(CASE WHEN winner IS NOT NULL AND winner >= 0 AND winner != recorded_side THEN 1 ELSE 0 END) AS losses, " +
+    "SUM(CASE WHEN winner = -1 THEN 1 ELSE 0 END) AS draws, " +
+    "ROUND(AVG(CASE WHEN recorded_side = 0 THEN trophies0 ELSE trophies1 END)) AS avg_trophies, " +
+    "ROUND(AVG(CASE WHEN recorded_side = 0 THEN medals0 ELSE medals1 END)) AS avg_medals " +
+    `FROM replays ${where} GROUP BY model ORDER BY games DESC`;
+  const since7d = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
   const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM replays").first();
+  const [byMode, byModel, modelAll, model7d] = await Promise.all([
+    count("COALESCE(mode, game_mode, 'unknown')"),
+    count("COALESCE(recorded_by, 'unknown')"),
+    env.DB.prepare(modelSql("")).all(),
+    env.DB.prepare(modelSql("WHERE COALESCE(recorded_on, received_on) >= ?")).bind(since7d).all(),
+  ]);
   const body = {
     ok: true,
     total_replays: total ? total.n : 0,
-    by_mode: await count("COALESCE(mode, game_mode, 'unknown')"),
-    by_model: await count("COALESCE(recorded_by, 'unknown')"),
+    by_mode: byMode,
+    by_model: byModel,
+    model_stats: modelAll.results || [],
+    model_stats_7d: model7d.results || [],
   };
   statsKept.set(env.DB, { at: Date.now(), body });
   return jsonResp(200, body);
@@ -768,7 +832,7 @@ async function route(request, env) {
   if (request.method !== "GET") return jsonResp(404, { ok: false, error: "not found" });
   if (path === "/" || path === "/index.html") return explorer();
   if (path === "/health") return jsonResp(200, { ok: true });
-  if (path === "/v1/public-models" || path === "/v1/stats" || path === "/v1/online" || path === "/v1/replays" || path.startsWith("/v1/replays/")) {
+  if (path === "/v1/public-models" || path === "/v1/stats" || path === "/v1/online" || path === "/v1/online/history" || path === "/v1/replays" || path.startsWith("/v1/replays/")) {
     if (!(await allowed(request, env.READ_LIMIT, "read", READ_LIMIT_MAX))) {
       return jsonResp(429, { ok: false, error: "rate limit exceeded" }, { "Retry-After": "60" });
     }
@@ -779,6 +843,7 @@ async function route(request, env) {
       return jsonResp(200, reader ? all : { ok: true, online: all.online });
     }
     if (!reader) return jsonResp(401, { ok: false, error: "unauthorized" });
+    if (path === "/v1/online/history") return onlineHistory(url, env);
     if (path === "/v1/stats") return stats(env);
     if (path === "/v1/replays") return list(url, env);
     return one(path.slice("/v1/replays/".length), env);
@@ -787,7 +852,11 @@ async function route(request, env) {
 }
 
 export default {
-  async scheduled(_event, env) {
+  async scheduled(event, env) {
+    if (event && event.cron === "0 * * * *") {
+      await recordOnlineSnapshot(env);
+      return;
+    }
     try {
       await cleanUp(env);
     } finally {                              // the signals of the day are forgotten whatever happens to the files
