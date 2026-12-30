@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+import cpu_threads
 import golemsmash_adapter as gs
 from golemsmash_adapter import E, FIRST_ABILITY, H, HAND, HEADER, ENT, MAX_ENT, N_ACTIONS, SEAT_INTS, TILES
 
@@ -30,7 +31,8 @@ CODE = Path(__file__).resolve().parent.parent / "third_party" / "mastermind"
 FORMAT = b"mastermind-actor-v1"
 OTHER = "<other>"           # a unit Mastermind has no name for: still shown to it, as "unknown"
 HERO, EVOLUTION = 2, 1      # deck slot flags of CRForge
-THREADS = 2                 # nearly as fast as 4 or 6 on a 6-core PC, and the game needs the rest
+LAST_MOVE = ("last_cmd_kind", "last_card", "last_played_card", "last_tile", "last_frame")       # the encoder's own notes
+BOT_MEMORY = ("vector", "enc", "hist", "step_count", "rngs", "ene_ab_state", "ene_ab_prev", "ene_ab_last_cast", "last_ab_submit")
 # Left, King, right of each side as the player sees them, in the order Mastermind keeps them (x, y).
 TOWER_XY = ((3500, 6500), (9000, 3000), (14500, 6500), (3500, 25500), (9000, 29000), (14500, 25500))
 
@@ -111,10 +113,9 @@ class _Vector:
 
 
 def load_mastermind(path: str | Path, device: str = "cpu") -> MastermindLoaded:
-    import torch
     author = _author_module()
     if not str(device).startswith("cuda"):
-        torch.set_num_threads(max(1, min(THREADS, (os.cpu_count() or 2) // 2)))
+        cpu_threads.pytorch()
     bot = author.MastermindBot(checkpoint=path, device=device)
     vocab = bot.bundle.vocab
     tables = sys.modules["mastermind.tables"]
@@ -133,7 +134,7 @@ def _fast(bot: Any, metadata: dict) -> Any:
     try:
         import mastermind_fast
         bot.bind(_Vector(metadata))
-        return mastermind_fast.build(bot, bot.hist, max(1, min(THREADS, (os.cpu_count() or 2) // 2)))
+        return mastermind_fast.build(bot, bot.hist, cpu_threads.count())
     except Exception as err:            # the author's PyTorch network does the same work, only slower
         print(f"[MASTERMIND] fast mode not available, using PyTorch: {type(err).__name__}: {str(err)[:200]}", flush=True)
         return None
@@ -153,6 +154,7 @@ class _Brain:
         self.vector = _Vector(metadata)
         self.action = 0
         self._seen: dict[str, np.ndarray] = {}
+        self._before: tuple | None = None  # what the encoder knew of the move before the last one
         bot.bind(self.vector)              # a new memory of the match for every session
         if fast is not None:
             from mastermind_fast import FastHistory
@@ -205,12 +207,15 @@ class _Brain:
         enc.prev_tick[0] = tick - gs.DECISION_TICKS
 
     def run(self, _names: Any, feeds: dict[str, np.ndarray]) -> list[np.ndarray]:
+        before = {k: getattr(self.bot.enc, k).copy() for k in LAST_MOVE}, dict(self.bot.last_ab_submit)
         self.vector.observations[0, 0] = feeds["observations"][0]
         self.vector.masks[0, 0] = feeds["masks"][0]
         self._towers_known(self.vector.observations[0, 0])
         self._moves(self.vector.observations[0, 0])
         self._seen, self.action = {}, 0
         self.action = int(self.bot.act(np.zeros(1, dtype=np.int64), np.zeros(1, dtype=np.int64))[0])
+        if self.action:
+            self._before = before
         first = np.full(1 + HAND + 2, -np.inf)
         gate, cand = self._seen["gate_logits"], self._seen["cand_logits"]
         first[0] = gate[0] - np.logaddexp(gate[0], gate[1])
@@ -218,11 +223,19 @@ class _Brain:
         return [first[None], np.zeros((1, HAND, TILES))]
 
 
+    def forget_move(self) -> None:
+        """The author's encoder notes a move as soon as it is chosen. This one was not played: back to the one before."""
+        notes, self.bot.last_ab_submit = self._before
+        for k, v in notes.items():
+            getattr(self.bot.enc, k)[:] = v
+
+
 class MastermindSession(gs.GolemSmashSession):
     def __init__(self, loaded: MastermindLoaded, owner: int) -> None:
         self._begun = False
         self._king = gs.LEVEL
         self._levels_seen: dict[str, int] = {}
+        self._move: tuple | None = None    # the last move chosen: its tick, and the card played before it
         self._brain = _Brain(loaded.bot, loaded.metadata, loaded.fast)
         super().__init__(replace(loaded, sess=self._brain), owner=owner, temperature=loaded.bot.cand_temp, sample=True,
                          auto_hp_scale=False)
@@ -234,7 +247,7 @@ class MastermindSession(gs.GolemSmashSession):
 
     def _reset(self) -> None:
         super()._reset()
-        self._begun = False
+        self._begun, self._move = False, None
 
     def _begin(self) -> None:
         deck = sorted(self._raw_player().get("deck") or (), key=lambda d: int(d.get("deckSlot", 0)))[:8]
@@ -293,4 +306,33 @@ class MastermindSession(gs.GolemSmashSession):
         self._objects = self._raw_objects()
         if not self._begun:
             self._begin()
-        return super().decide(obs, force_act=force_act)
+        card = self._last_played_card_name
+        out = super().decide(obs, force_act=force_act)
+        if self._brain.action:
+            self._move = int(obs.tick), card
+        return out
+
+    def _forget_move(self) -> None:
+        self._last_played_card_name, self._move = self._move[1], None
+        self._brain.forget_move()
+
+    def note_given(self, _action: Any, record: dict) -> None:
+        """Called by the bridge with what became of a move: blocked, or its touch failed."""
+        if self._move and record.get("confirmed") is not True and (
+                record.get("failed") or record.get("dry_run") or record.get("confirmed") is False):
+            self._forget_move()
+
+    def note_lost(self, lost: list) -> None:
+        """The cards that never landed: the game tells it about 2 seconds after the touch."""
+        if self._move and any(p.requested_tick == self._move[0] for p in lost):
+            self._forget_move()
+
+    def keep(self) -> tuple:
+        """What a new session needs to go on with the same battle."""
+        return (self.owner, {k: getattr(self._brain.bot, k) for k in BOT_MEMORY},
+                {k: getattr(self, k) for k in ("_brain", "L", "_begun", "_king", "_levels_seen", "_move", "_last_played_card_name")})
+
+    def resume(self, kept: tuple | None) -> None:
+        if kept and kept[0] == self.owner:
+            vars(self._brain.bot).update(kept[1])
+            vars(self).update(kept[2])

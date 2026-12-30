@@ -46,16 +46,16 @@ class LiveViewTest(unittest.TestCase):
         self.assertEqual([c["card"] for c in s["hand"]], ["Knight"])
         self.assertEqual([c["card"] for c in s["next"]], ["Archers", "Skeletons", "Hog Rider", "Fireball"])
 
-    def test_a_missed_play_does_not_shift_the_cycle(self):
+    def test_a_refused_card_does_not_shift_the_cycle(self):
         v = self.view(10.0)
         for i, card in enumerate(ORDER):
             if i == 2:
-                continue                      # this play was never seen
+                continue                      # the game refused this card: its number is skipped, nothing was played
             v.update(frame(200 + 100 * i, [play(card, 199 + 100 * i, i + 1)]))
             v.update(frame(220 + 100 * i))
         s = v.snapshot()
-        self.assertEqual([c["card"] for c in s["hand"]], ["Knight"])
-        self.assertEqual(v.after[ORDER[0]], 4)
+        self.assertEqual(s["hand"], [])       # only three cards were played after the Knight
+        self.assertEqual(v.after[ORDER[0]], 3)
 
     def test_a_play_is_counted_once(self):
         v = self.view()
@@ -133,6 +133,22 @@ class LiveViewTest(unittest.TestCase):
     def test_names(self):
         self.assertEqual(V.pretty("IceSpirits"), "Ice Spirit")
         self.assertEqual(V.pretty("HogRider"), "Hog Rider")
+
+    def test_only_the_hero_itself_has_an_ability(self):
+        costs = {**COSTS, 26000069: 4.0, 26000023: 3.0}
+        king = {"nativeObjectId": 5000050, "owner": 1, "kind": "troop", "name": "SkeletonKing", "cardId": 26000069, "hp": 9, "maxHp": 9}
+        ice = {**king, "nativeObjectId": 5000051, "name": "IceWizardHero", "cardId": 203000023}
+        own = [king, ice, {**king, "nativeObjectId": 5000052, "name": "SkeletonKingSkeleton"},
+               {**king, "nativeObjectId": 5000053, "kind": "projectile", "name": "SkeletonKingProjectile"}]
+        timer = {"owner": 1, "remainingCharges": 1, "remainingCooldownMs": 0}
+        v = V.EnemyView(1, costs, lambda _ms: 28000)
+        v.start(0, 8.0)
+        v.update({"tick": 100, "objects": own, "abilityTimers": [{**timer, "objectIds": [5000050]}, {**timer, "objectIds": [5000051]}]})
+        self.assertEqual({a["id"]: a["cost"] for a in v.ability_states()}, {5000050: 2, 5000051: 2})
+        w = V.EnemyView(1, costs, lambda _ms: 28000)      # a reader without the game's timers: the names tell
+        w.start(0, 8.0)
+        w.update({"tick": 100, "objects": own})
+        self.assertEqual([a["id"] for a in w.ability_states()], [5000050])
 
     def test_enemy_hero_ability_cooldown_and_elixir_cost(self):
         costs = dict(COSTS)

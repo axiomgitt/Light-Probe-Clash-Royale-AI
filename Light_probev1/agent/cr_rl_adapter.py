@@ -39,6 +39,7 @@ from cr_ai.env.engine_adapter import (
 )
 from cr_ai.env.opponent_tracker import OpponentTracker
 from cr_ai.model.net import Net, input_keys
+from enemy_extras import JOINED_LATE, EnemyExtras, EnemyPlays, raw_levels
 
 
 @dataclass
@@ -141,7 +142,6 @@ def _norm_form(raw_form: Any) -> str:
     return ""
 
 
-OPP_PLAY_DEDUP_TICKS = 30        # issue #3: one opponent play per (card, 1.5 s window)
 ABILITY_COOLDOWN_TICKS = 30      # do not press the same ability again while the last press resolves
 # TEST : si ce fichier existe, la capacite est activee des que la sonde la dit disponible.
 FORCE_ABILITY_FLAG = HERE / "force_ability.flag"
@@ -199,6 +199,8 @@ def _status_vector(effect_states: Any) -> np.ndarray | None:
 class CrRlSession:
     """Drop-in replacement for PolicySessionV4 used by agent/light_bridge.py."""
 
+    _joined_late: bool | None = False         # None until the first look at a battle (start_episode)
+
     def __init__(self, loaded: CrRlLoaded, owner: int, sample: bool = False, temperature: float = 0.6) -> None:
         self.loaded = loaded
         self.net = loaded.model
@@ -210,13 +212,15 @@ class CrRlSession:
         self.id_to_name, self.uvoc = _build_id_maps()
         self.keys = input_keys(self.cfg)
         self.opp_tracker = OpponentTracker(self.cfg.env)
+        self.opp_extras = EnemyExtras(self.owner)
+        self.raw: dict | None = None                   # the frame of the game, given by the bridge
         self.h: torch.Tensor | None = None
         self.c: torch.Tensor | None = None
         self.own_plays: dict[str, int] = {}
         self.hand_before: list[str | None] = [None] * 4
         self.forms: dict[str, str] = {}
         self.seen_opp_oids: set[int] = set()
-        self.opp_last_play: dict[str, int] = {}
+        self.opp_plays = EnemyPlays()
         self.ab_uses: dict[int, list[int]] = {}
         self.last_card: str | None = None
         self.last_cell: int = -1
@@ -232,6 +236,7 @@ class CrRlSession:
         self.h = torch.zeros(1, H, device=self.dev, dtype=torch.float32)
         self.c = torch.zeros(1, H, device=self.dev, dtype=torch.float32)
         self.opp_tracker.reset()
+        self.opp_extras.reset()
         if initial_elixir and (1 - self.owner) in initial_elixir:
             self.opp_tracker.elixir = float(initial_elixir[1 - self.owner])
         self.opp_tracker.tick = int(obs.tick)
@@ -239,13 +244,17 @@ class CrRlSession:
         self.hand_before = [None] * 4
         self.forms.clear()
         self.seen_opp_oids.clear()
-        self.opp_last_play.clear()
+        self._joined_late: bool | None = None
+        self.opp_plays.reset()
         self.ab_uses.clear()
         self.native_ability_draws = 0
         self._ability_seen = False
         self.last_card = None
         self.last_cell = -1
         self.king_fired = [False, False]
+
+    def knows_card(self, card: str) -> bool:
+        return T_cr.card_id(card) != T_cr.UNK
 
     def end_episode(self) -> None:
         self.h = None
@@ -280,6 +289,9 @@ class CrRlSession:
         rows = []
         statuses: dict[int, np.ndarray] = {}
         tick = int(obs.tick)
+        levels = raw_levels(self.raw)
+        # Units already there when the AI joins a battle under way: known cards, but paid before our estimate starts
+        late, self._joined_late = self._joined_late is None and tick >= JOINED_LATE, False
         for t in obs.towers:
             is_king = getattr(t, "tower_kind", "") == "king"
             cls = CLS_KING if is_king else CLS_TOWER
@@ -344,18 +356,26 @@ class CrRlSession:
             rows.append((oid, uid, own, cls, air, int(round(ex)), int(round(ey)),
                          vx, vy, hp, mhp, dep, float(radius), ab_ready, ab_cost))
 
-            # Issue #3: one play per card per window, only for the object the card itself puts down
+            # Issue #3: one play per card (EnemyPlays), only for the object the card itself puts down
             if own != self.owner and oid not in self.seen_opp_oids and cls in (CLS_TROOP, CLS_BUILDING, CLS_SPELL, CLS_PROJ):
                 self.seen_opp_oids.add(oid)
-                if not card or T_cr.card_id(card) == T_cr.UNK:
+                new = name_maps.new_card(e)
+                if new:
+                    card = unit = new
+                known = bool(card) and T_cr.card_id(card) != T_cr.UNK
+                if not known and card not in name_maps.NEW_CARD_COSTS:
                     continue
-                if not name_maps.is_card_own_object(card, unit):
+                if not name_maps.is_card_own_object(card, unit, kind):
                     continue
-                last = self.opp_last_play.get(card)
-                if last is not None and tick - last < OPP_PLAY_DEDUP_TICKS:
+                play = self.opp_plays.judge(card, tick, levels.get(oid, 0), spell=cls not in (CLS_TROOP, CLS_BUILDING))
+                if play is None:
                     continue
-                self.opp_last_play[card] = tick
-                self.opp_tracker.on_play(card, "", tick, T_cr.card_cost(card))
+                if play == "mirror":
+                    self.opp_tracker.on_play("Mirror", "", tick, T_cr.card_cost(card) + 1)
+                elif known:
+                    self.opp_tracker.on_play(card, "", tick, 0 if late else T_cr.card_cost(card))
+                elif not late:                              # a card newer than the model: only its price can be counted
+                    self.opp_tracker.on_ability(tick, name_maps.NEW_CARD_COSTS[card])
 
         if not rows:
             return np.zeros(0, dtype=UNIT_DTYPE), statuses
@@ -398,6 +418,14 @@ class CrRlSession:
         oc = self.cfg.obs
         p = self.owner
         self.opp_tracker.advance(tick)
+        spent, gained = self.opp_extras.update(self.raw, tick)
+        for card in self.opp_extras.instant_spells:
+            if self.opp_plays.judge(card, tick, spell=True):
+                self.opp_tracker.on_play(card, "", tick, T_cr.card_cost(card))
+        if gained:
+            self.opp_tracker.on_collector(tick, gained)
+        if spent:
+            self.opp_tracker.on_ability(tick, spent)
         K = int(ec.get("max_abilities", 2))
 
         me = next(pl for pl in obs.players if int(pl.owner) == p)

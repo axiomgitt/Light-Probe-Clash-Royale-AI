@@ -459,6 +459,19 @@ def _result_files() -> list:
     return list(RUNS_DIR.glob("*/*/result.json")) + list(RUNS_DIR.glob("*/result.json"))
 
 
+def plays_text(result: dict) -> str:
+    """Cards placed / cards tried. The abilities, also in "plays", are not cards."""
+    done, lost = result.get("confirmed_plays"), result.get("failed_plays")
+    return f"{done}/{result.get('plays') if done is None or lost is None else done + lost}"
+
+
+def run_world(result_path: Path, result: dict, worlds: dict) -> str:
+    """"cr" or "nr": the game a saved match was played on. Old results do not say it: then the table of the app does."""
+    if result.get("game") in ("cr", "nulls"):
+        return "nr" if result["game"] == "nulls" else "cr"
+    return worlds.get(result_path.relative_to(RUNS_DIR).parts[0], "cr")
+
+
 def _reader_outdated(port: int) -> bool:
     """True when the cr_reader running on MuMu is not the probe/out/cr_reader shipped with Light."""
     try:
@@ -703,7 +716,6 @@ class LightLauncherApp(tk.Tk):
         self._device_var = tk.StringVar(value="auto")
         self._mode_var = tk.StringVar(value="Hybrid")
         self._rich_var = tk.BooleanVar(value=True)
-        self._safe_sem_var = tk.BooleanVar(value=True)
 
         self._auto_play_var = tk.BooleanVar(value=True)
         self._stop_3loss_var = tk.BooleanVar(value=False)
@@ -1482,9 +1494,16 @@ class LightLauncherApp(tk.Tk):
         stats: dict[str, dict] = {}
         if not RUNS_DIR.is_dir():
             return stats
+        world, worlds = getattr(self, "_stats_world", lambda: "")(), {}      # "" = both games (old Tk window)
+        try:
+            worlds = json.loads((RUNS_DIR / "worlds.json").read_text("utf-8")) if world else {}
+        except (OSError, ValueError):
+            pass
         for rp in _result_files():
             try:
                 d = json.loads(rp.read_text("utf-8"))
+                if world and run_world(rp, d, worlds) != world:
+                    continue
                 won = d.get("won")
                 if won is None:
                     continue
@@ -1539,7 +1558,7 @@ class LightLauncherApp(tk.Tk):
                     "won": won,
                     "model": mname,
                     "deck": deck_lbl,
-                    "plays": f"{d.get('confirmed_plays')}/{d.get('plays')}",
+                    "plays": plays_text(d),
                     "elixir": d.get("avg_elixir"),
                     "played": mtime.strftime("%Y-%m-%d %H:%M"),
                 })
@@ -1707,9 +1726,6 @@ class LightLauncherApp(tk.Tk):
 
         r_rich = _setting_row(c_probe, "Rich observation (v3)", "Full spatial + elixir telemetry")
         _ToggleSwitch(r_rich, self._rich_var, bg=BG_SURFACE).pack(side=tk.RIGHT)
-
-        r_safe = _setting_row(c_probe, "Safe mode (unknown cards)", "Allow --allow-unknown-semantics")
-        _ToggleSwitch(r_safe, self._safe_sem_var, bg=BG_SURFACE).pack(side=tk.RIGHT)
 
         # Card 3: AI runtime
         c_rt = _card(1, 0, "AI runtime")
@@ -2749,8 +2765,6 @@ class LightLauncherApp(tk.Tk):
                 cmd.append("--stochastic")
             if not self._rich_var.get():
                 cmd.append("--no-rich")
-            if self._safe_sem_var.get():
-                cmd.append("--allow-unknown-semantics")
             if self._auto_play_var.get():
                 cmd.append("--auto-ui")
 
@@ -2827,7 +2841,7 @@ class LightLauncherApp(tk.Tk):
                 c_plays = int(res.get("confirmed_plays") or res.get("plays") or 0)
                 self._confirmed_plays += c_plays
                 summary = (
-                    f"{status} | plays {res.get('confirmed_plays')}/{res.get('plays')} | "
+                    f"{status} | plays {plays_text(res)} | "
                     f"avg elixir {res.get('avg_elixir')} | rich {res.get('rich_frames')}/{res.get('total_frames')}"
                 )
                 self._session_history.append({"status": status, "summary": summary})

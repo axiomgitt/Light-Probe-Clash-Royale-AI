@@ -42,7 +42,6 @@ def is_cryptonite_checkpoint(path: str | Path) -> bool:
 
 
 def load_cryptonite(path: str | Path, device: str = "cpu") -> CryptoniteLoaded:
-    """One thread, as for GolemSmash: 2 save about 20 ms of 75 but cost half as much work again, and the game needs the rest."""
     base = gs.load_golemsmash(path, device=device)
     meta = base.sess.get_modelmeta().custom_metadata_map
     size = int(meta.get("model.memory_ints") or 0)

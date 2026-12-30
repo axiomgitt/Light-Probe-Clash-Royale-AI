@@ -45,7 +45,7 @@ def guard_placement(
     owner: int,
     raw: dict[str, Any] | None,
     *,
-    legal_tiles: set[tuple[int, int]] | None = None,
+    is_legal: Any = None,
 ) -> tuple[int, int, str | None]:
     """Retourne `(col, row, note)` : inchange dans 99 % des cas, ajuste d'1 case sur quasi-rate connu."""
     if card_id is None or int(card_id) not in INFERNO_TOWER_CARD_IDS:
@@ -71,11 +71,11 @@ def guard_placement(
     # Cherche la case legale la plus proche de (col, row) qui est <= 7200 gu de l'Arc-X
     best_tile: tuple[int, int] | None = None
     best_shift = 1e9
-    min_r = 0 if owner == 0 else 17
-    max_r = 14 if owner == 0 else 31
+    min_r = 0 if owner == 0 else 18           # our half, without the river
+    max_r = 13 if owner == 0 else 31
     for nc in range(max(0, col - 2), min(COLS, col + 3)):
         for nr in range(max(min_r, row - 2), min(max_r + 1, row + 3)):
-            if legal_tiles is not None and (nc, nr) not in legal_tiles:
+            if is_legal is not None and not is_legal(nc, nr):
                 continue
             tx, ty = _tile_center(nc, nr)
             if math.hypot(tx - bx, ty - by) <= INFERNO_XBOW_RANGE_GU:

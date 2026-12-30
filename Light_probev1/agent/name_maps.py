@@ -42,6 +42,12 @@ def _load(name: str) -> dict:
         return {}
 
 
+# Cards that came to the game after these tables: a model that does not know them still has to count their price.
+NEW_CARDS = {26000108: "BarbarianKing"}
+NEW_CARD_COSTS = {"BarbarianKing": 7.0}
+NEW_CARD_UNITS = {2306196429: "BarbarianKing"}     # its unit's own number in the game
+
+
 @lru_cache(maxsize=1)
 def _tables() -> dict[str, Any]:
     specs = _load("card_specs.json.gz").get("specs") or []
@@ -79,6 +85,11 @@ def _tables() -> dict[str, Any]:
             r = 0.0
         if r > 0:
             card_radius[nm] = r * 1000.0
+
+    for cid, nm in NEW_CARDS.items():
+        if cid not in card_name:
+            card_name[cid] = nm
+            card_unit[nm], card_places[nm], card_kind[nm] = nm, {nm}, "troop"
 
     gid_name: dict[int, str] = {}
     for gid, nm in cat.get("character_global_ids") or ():
@@ -147,8 +158,18 @@ def entity_unit_name(entity: Any) -> str | None:
 
 
 def entity_card_name(entity: Any) -> str | None:
-    """Card that created a board entity (for opponent play tracking)."""
-    return card_name(getattr(entity, "card_id", None))
+    """Card that created a board entity (for opponent play tracking), the evolved and hero forms included."""
+    from live_view import base_card
+
+    card_id = getattr(entity, "card_id", None)
+    base = base_card(card_id, _tables()["card_name"])
+    return card_name(card_id if base is None else base)
+
+
+def new_card(entity: Any) -> str | None:
+    """The card newer than the tables this unit comes from: the bridge gives it the number of an older card, that the
+    models know (Skeleton King for Barbarian King). Right to show it on the board, wrong to count its price."""
+    return NEW_CARD_UNITS.get(getattr(entity, "native_data_global_id", None))
 
 
 def is_airborne(unit: str | None, gid: Any = None) -> bool:
@@ -181,10 +202,36 @@ _SPAWNED = re.compile(r"(?:_Bomb|(?<!^)Bomb|Bottle(?:Evo)?|FloatingCube|IceCube|
 _SPAWNED_PAIRS = {("SkeletonBalloon", "Skeleton")}
 
 
-def is_card_own_object(card: str | None, unit: str | None) -> bool:
-    """True when `unit` is an object the card itself puts down (a play), not a spawn/death unit/troop projectile."""
+_FORM_SUFFIX = re.compile(r"(?:_EV1(?:_\d+)?(?:_TEMPNAME)?|Hero|_hero)$")
+
+
+@lru_cache(maxsize=1)
+def _own_units() -> dict[str, frozenset[str]]:
+    """Card -> the exact units it puts down, every form included (the table of the GolemSmash adapter)."""
+    from golemsmash_adapter import _tables as gs_tables
+
+    t = gs_tables()
+    return {t["name"][cid]: frozenset(units) for cid, units in t["primary"].items() if cid in t["name"]}
+
+
+def is_card_own_object(card: str | None, unit: str | None, kind: str | None = None) -> bool:
+    """True when `unit` is an object the card itself puts down (a play), not a spawn/death unit/troop projectile.
+
+    With `kind` (what the object is), a troop's shots and effects never count, whatever their name."""
     if not card:
         return False
+    if kind:
+        placed_kind = "troop" in kind or "build" in kind
+        if placed_kind == (_tables()["card_kind"].get(card) == "spell"):
+            return False
+        if unit and unit.endswith("ReRolling"):    # the hero Barbarian Barrel rolls again: its ability
+            return False
+        exact = _own_units().get(card) if placed_kind else None
+        if exact and unit:                         # not the pieces of a Golem nor the goblins of a drill
+            if unit.endswith("_Spectral"):
+                return False
+            unit = {"electro_dragon_ev1": "ElectroDragon_EV1"}.get(unit, unit)
+            return unit in exact or _FORM_SUFFIX.sub("", unit) in exact
     if not unit:
         return True
     if unit != card and (_SPAWNED.search(unit) or (card, unit) in _SPAWNED_PAIRS):

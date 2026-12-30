@@ -15,6 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 import numpy as np
+
+import cpu_threads
 HERE = Path(__file__).resolve().parent
 SONDE = HERE.parent
 DEFAULT_MODEL = SONDE / 'third_party' / 'golemsmash' / 'model.onnx'
@@ -377,8 +379,9 @@ def load_golemsmash(path: str | Path=DEFAULT_MODEL, device: str='cpu') -> GolemS
     p = Path(path)
     sha = hashlib.sha256(p.read_bytes()).hexdigest()
     so = ort.SessionOptions()
-    so.intra_op_num_threads = 1
+    so.intra_op_num_threads = cpu_threads.count()
     so.inter_op_num_threads = 1
+    so.add_session_config_entry("session.intra_op.allow_spinning", "0")
     sess = ort.InferenceSession(str(p), sess_options=so, providers=['CPUExecutionProvider'])
     meta = sess.get_modelmeta().custom_metadata_map
     md = json.loads(meta['crforge.metadata'])
@@ -614,6 +617,7 @@ class GolemSmashSession:
         self._recent_phoenix_eggs: list[tuple[int, int, int]] = []
         self._last_evo_skel_alive_tick: int = -999
         self._enemy_cmd_done: set[tuple[int, int]] = set()
+        self._cmds_in_flight: dict[tuple[Any, int, int], Any] = {}
         self._enemy_tunnel_play: dict[int, dict[str, Any]] = {}
         self._enemy_play_events: list[list[Any]] = []
         self._pending_abilities: dict[int, dict[str, Any]] = {}
@@ -808,7 +812,7 @@ class GolemSmashSession:
             return unit_norm == card
         if unit_norm in prim:
             return True
-        stripped = re.sub('(_EV1(_\\d+)?|Hero|_hero)$', '', unit_norm)
+        stripped = re.sub('(_EV1(_\\d+)?(_TEMPNAME)?|Hero|_hero)$', '', unit_norm)
         return stripped in prim
 
     def _s90_tower_info(self, ent: Any, ro: Mapping[str, Any] | None=None) -> tuple[str, str] | None:
@@ -1180,13 +1184,15 @@ class GolemSmashSession:
                                 prev_tun['flags'] &= ~PF_DIAMOND
                     continue
             raw_cid_hint = (ro.get('commandCardId') if isinstance(ro, Mapping) else None) or (ro.get('deckCardId') if isinstance(ro, Mapping) else None) or getattr(e, 'card_id', None)
-            ent_lvl = int(getattr(e, 'level', 0) or ro.get('level') or 0) if isinstance(ro, Mapping) else int(getattr(e, 'level', 0) or 0)
+            ent_lvl = int(getattr(e, 'level', 0) or ro.get('levelRaw') or 0) if isinstance(ro, Mapping) else int(getattr(e, 'level', 0) or 0)
             dedup_ticks = 70 if card in ('RoyalDelivery', 'Void') else 60 if card in ('Snowball', 'Vines') else 45 if card in ('Zap', 'Log', 'BarbLog', 'Lightning') else 30
+            if ent_lvl > 0 and any(p['card_id'] == MIRROR_ID and p.get('cast_cid') == cid and p.get('level') == ent_lvl and tick - p['tick'] < 30 for p in self.enemy_plays):
+                continue                      # the other units of a card played with Mirror
             prev_same = next((p for p in reversed(self.enemy_plays) if p['card_id'] == deck_id and tick - p['tick'] < dedup_ticks and (tick - p['tick'] < 30 or p['x'] < 0 or (x_cur - p['x']) ** 2 + (y_cur - p['y']) ** 2 <= 1800 ** 2)), None)
             is_mirror_repeat = False
             if prev_same is not None:
                 prev_lvl = int(prev_same.get('level') or 0)
-                if raw_cid_hint == MIRROR_ID or (ent_lvl > 0 and prev_lvl > 0 and (ent_lvl == prev_lvl + 1) and (tick - prev_same['tick'] >= 8)):
+                if raw_cid_hint == MIRROR_ID or (ent_lvl > 0 and prev_lvl > 0 and (ent_lvl != prev_lvl) and (tick - prev_same['tick'] >= 8)):
                     is_mirror_repeat = True
                 else:
                     pts = prev_same.get('pts')
@@ -1211,7 +1217,7 @@ class GolemSmashSession:
                     between = self.enemy_plays[prev_idx + 1:]
                     had_mirror = any((bp['flags'] & PF_MIRROR or bp['card_id'] == MIRROR_ID for bp in between))
                     other_distinct = len({bp['card_id'] for bp in between if bp['card_id'] != deck_id and bp['card_id'] != MIRROR_ID})
-                    if other_distinct == 0 and (not had_mirror) and (ent_lvl > 0) and (prev_lvl > 0) and (ent_lvl == prev_lvl + 1) and (dt_cyc >= 8):
+                    if other_distinct == 0 and (not had_mirror) and (ent_lvl > 0) and (prev_lvl > 0) and (ent_lvl != prev_lvl) and (dt_cyc >= 8):
                         is_mirror_repeat = True
                     elif not had_mirror and (dt_cyc < 200 and other_distinct < 3 or (dt_cyc < 300 and other_distinct == 0)):
                         self.skipped_enemy[f'cycle_dup:{card}:{unit}'] = self.skipped_enemy.get(f'cycle_dup:{card}:{unit}', 0) + 1
@@ -1341,13 +1347,13 @@ class GolemSmashSession:
         self._track_enemy_abilities(alive, raw_now, tick)
 
     def _track_enemy_instant_spells_post_landing(self, tick: int) -> None:
-        cmds = (self.raw or {}).get('commands')
-        if not cmds:
-            return
+        # The game stops listing a play when it lands, often between two decisions: remember it while it flies.
+        for c in (self.raw or {}).get('commands') or ():
+            if isinstance(c, Mapping) and c.get('kind') == 'play':
+                self._cmds_in_flight[(c.get('owner'), int(c.get('playNumber') or 0), int(c.get('tapTick') or 0))] = c
+        self._cmds_in_flight = {k: c for k, c in self._cmds_in_flight.items() if tick - k[2] <= PLAY_DELAY_TICKS + 40}
         T = self.T
-        for c in cmds:
-            if not isinstance(c, Mapping) or c.get('kind') != 'play':
-                continue
+        for c in self._cmds_in_flight.values():
             c_own = c.get('owner')
             if c_own is None or int(c_own) == self.owner:
                 continue

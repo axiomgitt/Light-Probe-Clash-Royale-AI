@@ -32,6 +32,7 @@ from typing import Any
 FORMAT = "light-ticks.v1"
 LANDING_TICKS = 20                       # a card lands 20 ticks after the tap (measured, always 20)
 TICK_MS = 50
+UNDERGROUND = 6                          # stateRaw of a Miner on its way
 DEPLOY_TICKS = 20                        # most units take one second to become active
 DEFAULT_DB = Path(__file__).resolve().parents[1] / "recordings" / "replays.db"
 
@@ -259,6 +260,8 @@ class BoardPlays:
         self._seen: set[Any] = set()
         self._last: dict[tuple[int, int], int] = {}
         self._started = False
+        self._deploys = False                 # the reader tells which units are being deployed
+        self._digging: dict[Any, dict] = {}   # Miners under the ground: their spot is known when they come out
         self._tick: int | None = None
 
     def add(self, frame: dict) -> None:
@@ -273,6 +276,8 @@ class BoardPlays:
         groups: dict[tuple[int, int], list[dict]] = {}
         for o in frame.get("objects") or ():
             uid = o.get("nativeObjectId") if isinstance(o, dict) else None
+            if uid in self._digging and _int(o.get("stateRaw")) != UNDERGROUND:
+                self.plays.append({**self._digging.pop(uid), "x": _int(o.get("x")), "y": _int(o.get("y"))})
             if uid is None or uid in self._seen:
                 continue
             self._seen.add(uid)
@@ -280,12 +285,19 @@ class BoardPlays:
             if side not in (0, 1) or "tower" in kind or not self._started and not o.get("deploying"):
                 continue                      # on the board before the recording started: played at an unknown time
             card = base_card(o.get("cardId"), name_maps._tables()["card_name"])
-            if card is None or not name_maps.is_card_own_object(name_maps.card_name(card), o.get("name")):
+            if card is None:
+                continue
+            is_spell = card // 1_000_000 == 28
+            if o.get("deployTimeMs") is not None:
+                self._deploys = True
+            elif not self._deploys and kind == "spell" and not is_spell and (_int(o.get("landTick")) or -1) > 0:
+                kind = "troop"                # a reader without the unit details calls a hero a spell
+            if not name_maps.is_card_own_object(name_maps.card_name(card), o.get("name"), kind):
                 continue
             if "Dummy" in str(o.get("name")) or "Turret" in str(o.get("name")):
                 continue                      # the hero Musketeer's turret: an ability, not a card
             # a spell card puts down a spell, the others a unit: not the goblins of a barrel nor a hero's effects
-            if (card // 1_000_000 == 28) == (kind in ("troop", "building")):
+            if is_spell == (kind in ("troop", "building")):
                 continue
             groups.setdefault((side, card), []).append(o)
         self._started = True
@@ -296,19 +308,27 @@ class BoardPlays:
                 continue
             first = found[0]
             if not spell:
-                landing = [o for o in found if o.get("deploying") is not False]
+                # the Miner digs: it never shows as being deployed. A reader without the unit details only has landTick.
+                landing = [o for o in found if o.get("deploying") is not False or o.get("name") == "Miner"
+                           or not self._deploys and (_int(o.get("landTick")) or -1) > 0]
                 if not landing and unread < DEPLOY_TICKS:
                     continue                  # already active when it appears: made by an ability or another unit
                 first = (landing or found)[0]
             same = [o for o in found if o.get("name") == first.get("name")]
-            if spell and isinstance(first.get("projectile"), dict) and first["projectile"].get("destinationX") is not None:
-                same = [{"x": first["projectile"]["destinationX"], "y": first["projectile"].get("destinationY")}]
+            aims = [o["projectile"] for o in same if isinstance(o.get("projectile"), dict)
+                    and o["projectile"].get("destinationX") is not None]
+            if spell and aims:                # Arrows: several shots around the spot, the first one can be without an aim
+                same = [{"x": a["destinationX"], "y": a.get("destinationY")} for a in aims]
             spot = [[v for v in (_int(o.get(k)) for o in same) if v is not None] for k in ("x", "y")]
             total, left = _int(first.get("deployTimeMs")), _int(first.get("deployRemainingMs"))
             late = max(0, total - left) // TICK_MS if not spell and total is not None and left is not None else 0
-            self.plays.append({"owner": side, "cardId": card, "landTick": tick - late,
-                               "x": round(sum(spot[0]) / len(spot[0])) if spot[0] else None,
-                               "y": round(sum(spot[1]) / len(spot[1])) if spot[1] else None})
+            play = {"owner": side, "cardId": card, "landTick": tick - late,
+                    "x": round(sum(spot[0]) / len(spot[0])) if spot[0] else None,
+                    "y": round(sum(spot[1]) / len(spot[1])) if spot[1] else None}
+            if first.get("name") == "Miner" and _int(first.get("stateRaw")) == UNDERGROUND:
+                self._digging[first["nativeObjectId"]] = play
+            else:
+                self.plays.append(play)
 
 
 PLAY_COLUMNS = ("match_id, side, kind, tap_tick, land_tick, card_id, card_name, deck_card_id, deck_slot, card_parameter,"

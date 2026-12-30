@@ -29,6 +29,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import cpu_threads
+
 HOME = Path(__file__).resolve().parents[1] / "third_party" / "sfnet"
 CHARACTER, PROJECTILE, AREA = 5, 4, 3
 FORMS = {0: "base", 1: "evolution", 2: "hero"}
@@ -111,12 +113,7 @@ def load_sfnet(path: str | Path, device: str = "cpu") -> SfNetLoaded:
     from model_core.nn.sf_net import SFNet, SFNetConfig
     path = Path(path)
     # SF-Net reste sur CPU : ses noyaux SDPA/masques produisent des NaN sur CUDA (batch=1)
-    # et 1 seul thread : 63 ms/decision au repos (47 ms a 2), mais 110 ms au pire quand le PC est charge,
-    # alors que 2 threads s'attendent l'un l'autre et montent a 0,5 s et plus.
-    try:
-        torch.set_num_threads(1)
-    except Exception:
-        pass
+    cpu_threads.pytorch()
     ck = torch.load(str(path), map_location="cpu", weights_only=True)
     cfg = dict(ck["model_config"])
     cfg["policy_params"] = POLICY

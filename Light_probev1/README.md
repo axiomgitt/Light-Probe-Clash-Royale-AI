@@ -54,7 +54,7 @@ For any other model, use **+ Import model** or put the file in `modele/`. Light 
 | Kylmaro Plan C | Plan C trained further, install it from *Models & Bridges* | Evo Furnace / Hero E-Wiz |
 | Buttercup by B) | huggingface.co/beeahk/buttercup-clash-royale-ai-model | Elite Barbarians / Battle Ram |
 | Mastermind v1 | github.com/Mr-Badass2/mastermind-v1, install it from *Models & Bridges* | Any deck |
-| CRYPtonite v0.5 | huggingface.co/crip-torium/CRYPtonite, install it from *Models & Bridges* (non-commercial use only) | Any deck |
+| CRYPtonite v0.6 (v0.5 too) | huggingface.co/crip-torium/CRYPtonite, install it from *Models & Bridges* (non-commercial use only) | Any deck |
 | cr-rl / PPO | github.com/Superbaaaaber/cr-rl-public (releases) | General |
 
 **GolemSmash** follows the rules of its author: always plain taps, and its own deck. From v3 on, its author asks for
@@ -104,7 +104,7 @@ It takes about 0.5 MB per battle. You can delete the file at any time when Light
 ### Players online
 
 While it is open, Light AI sends a small signal every 10 minutes, to know how many people use it: a random number (a new
-one each time it opens), its version, and if the AI is playing. It goes to `presence.ofthevalley.cc`, run by the Light AI
+one each time it opens), its version, if the AI is playing, and if you share your battles (yes or no). It goes to `presence.ofthevalley.cc`, run by the Light AI
 team. No name, no account, and the IP address is not stored. The number of players shows next to *System status*.
 Turn it off with *Setup & settings > App & updates > Count me*: you are no longer counted, the number is still shown.
 

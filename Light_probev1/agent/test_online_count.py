@@ -39,21 +39,21 @@ class OnlineCountTest(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.url = f"http://127.0.0.1:{self.server.server_port}/v1/online"
-        self.on, self.playing = True, False
+        self.on, self.playing, self.sharing = True, False, False
 
     def signal(self):
-        return OC.OnlineSignal("1.6.0", lambda: self.on, lambda: self.playing, self.url)
+        return OC.OnlineSignal("1.6.0", lambda: self.on, lambda: self.playing, self.url, lambda: self.sharing)
 
-    def test_only_these_three_things_are_sent(self):
+    def test_only_these_four_things_are_sent(self):
         s = self.signal()
         self.assertEqual(s.once(), OC.EVERY_S)
-        self.playing = True
+        self.playing = self.sharing = True
         s.once()
         (path, kind, a), (_, _, b) = self.got
         self.assertEqual((path, kind), ("/v1/online", "application/json"))
-        self.assertEqual({k: v for k, v in a.items() if k != "id"}, {"version": "1.6.0", "playing": False})
+        self.assertEqual({k: v for k, v in a.items() if k != "id"}, {"version": "1.6.0", "playing": False, "sharing": False})
         self.assertRegex(a["id"], r"^[0-9a-f]{32}$")
-        self.assertEqual((a["id"], b["playing"]), (b["id"], True))       # the same opening counts once
+        self.assertEqual((a["id"], b["playing"], b["sharing"]), (b["id"], True, True))       # the same opening counts once
         self.signal().once()
         self.assertNotEqual(self.got[2][2]["id"], a["id"])               # another opening cannot be linked to it
 

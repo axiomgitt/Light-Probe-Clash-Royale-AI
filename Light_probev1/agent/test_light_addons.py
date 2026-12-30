@@ -113,6 +113,15 @@ class TestLightAddons(unittest.TestCase):
         self.assertIsNotNone(note)
         self.assertNotEqual((nc, nr), (1, 12))
         # Hors near-miss : aucune modification
+        free = {(c, r) for c in range(18) for r in range(12)}         # only where the game takes the card, never the river
+        for owner, side in ((0, range(14)), (1, range(18, 32))):
+            for bx in range(500, 18000, 1000):
+                bow = {"objects": [{**raw["objects"][0], "owner": 1 - owner, "x": bx, "y": 19500 if owner == 0 else 12500}]}
+                for c in range(18):
+                    for r in side:
+                        self.assertIn(placement_guard.guard_placement(27000003, c, r, owner=owner, raw=bow)[1], side)
+                        x, y, moved = placement_guard.guard_placement(27000003, c, r, owner=owner, raw=bow, is_legal=lambda *t: t in free)
+                        self.assertTrue(moved is None or (x, y) in free)
         nc2, nr2, note2 = placement_guard.guard_placement(26000000, 1, 12, owner=0, raw=raw)
         self.assertIsNone(note2)
         self.assertEqual((nc2, nr2), (1, 12))

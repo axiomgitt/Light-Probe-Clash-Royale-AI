@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>Light AI</title>
-<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 /* Light AI launcher. Slate base; Clash = gold, Null's = neon violet. Logs and tables scroll on their own; a page taller than the window scrolls too, nothing is ever cut.
    Perf rules: no backdrop-filter, no infinite animations except the tiny LIVE pulse, updates patch nodes in place. */
@@ -325,6 +324,9 @@ tr.on td{background:var(--srf2)}
 @media(min-width:1600px){#bridges{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:1180px){.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.card-go{width:250px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+#mode-off[hidden]{display:none}
+.upn{white-space:pre-line;max-height:min(300px,40vh);overflow:auto;padding:8px 10px;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);user-select:text}
+input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allowed}
 .dlgt details{margin-top:8px}.dlgt summary{cursor:pointer;text-decoration:underline;width:max-content}
 </style>
 </head>
@@ -388,7 +390,7 @@ tr.on td{background:var(--srf2)}
             </div>
             <div class="log" id="log" style="flex:1 1 0;min-height:180px"><div class="hd">Session activity <span class="badge" id="logn">0</span><button id="copy">Copy</button><button id="clr">Clear</button><button class="xclose" data-sw="c_log" title="Hide the log" aria-label="Hide the log">✕</button></div><ol id="logl"></ol></div>
           </div>
-          <div class="box" id="cfgbox" style="display:flex;flex-direction:column"><h3>Configuration <span class="note" id="cfg-for">saved for Clash Royale</span></h3>
+          <div class="box" id="cfgbox" style="display:flex;flex-direction:column"><h3>Configuration <span class="note" id="cfg-for" title="Each game keeps its own model. The other settings are the same for both">model saved for Clash Royale</span></h3>
             <div class="two"><label class="f">Bridge<select id="sel-bridge"></select></label><label class="f">Expected deck<select id="sel-deck"></select></label></div>
             <label class="f">Model<select id="sel-model"></select></label>
             <div class="deck" id="deck">✓ Trained deck: —</div>
@@ -462,13 +464,13 @@ tr.on td{background:var(--srf2)}
               <div class="tg"><span>Stop after 3 losses in a row<small>A safety brake for bad days</small></span><button class="sw" role="switch" data-sw="stop3" aria-checked="false" aria-label="Stop after 3 losses in a row"></button></div>
             </div>
             <div class="box"><h3>Trophies and medals <span class="note" id="r-note">off</span></h3>
-              <div class="tg"><span>What to count<small>The +/- number on the end screen</small></span><select data-sel="ladder" style="width:190px" aria-label="What to count"><option value="trophies">Trophies</option><option value="medals">Medals (Path of Legends)</option><option value="steps">League steps</option></select></div>
+              <div class="tg"><span>What to count<small>What each battle wins or loses. Challenges and friendly battles do not count</small></span><select data-sel="ladder" style="width:190px" aria-label="What to count"><option value="trophies">Trophies</option><option value="medals">Medals (Path of Legends)</option><option value="steps">League steps</option></select></div>
               <div class="tg"><span>Stop if it drops by<small>0 = off</small></span><input type="number" min="0" max="99999" class="rin" data-rule="down" aria-label="Stop if it drops by"></div>
               <div class="tg"><span>Measure the drop from<small>Best = the best point of this session. Start = where the session began</small></span><div class="seg" role="group" aria-label="Measure the drop from" data-segk="drop_from"><button data-v="peak">Best</button><button data-v="start">Start</button></div></div>
               <div class="tg"><span>Stop if it rises by<small>0 = off</small></span><input type="number" min="0" max="99999" class="rin" data-rule="up" aria-label="Stop if it rises by"></div>
               <div class="shd">Floor and goal</div>
-              <div class="tg"><span>Use a floor or a goal<small>Turns on the two limits below. They need your current number</small></span><button class="sw" role="switch" data-sw="floor_on" aria-checked="false" aria-label="Use a floor or a goal"></button></div>
-              <div class="tg"><span>Current<small>Your number now. Updated after every match</small></span><input type="number" min="-99999" max="99999" class="rin" data-rule="cur" aria-label="Current"></div>
+              <div class="tg"><span>Use a floor or a goal<small>Turns on the two limits below</small></span><button class="sw" role="switch" data-sw="floor_on" aria-checked="false" aria-label="Use a floor or a goal"></button></div>
+              <div class="tg"><span>Current<small>Your number now. Trophies on Clash Royale: filled in by itself. Else type it once</small></span><input type="number" min="-99999" max="99999" class="rin" data-rule="cur" aria-label="Current"></div>
               <div class="tg"><span>Never drop below<small>Stops before a loss could go under it. 0 = off</small></span><input type="number" min="0" max="99999" class="rin" data-rule="floor" aria-label="Never drop below"></div>
               <div class="tg"><span>Stop on reaching<small>For a new arena or league. 0 = off</small></span><input type="number" min="0" max="99999" class="rin" data-rule="target" aria-label="Stop on reaching"></div>
               <div class="rnow" id="r-now"></div>
@@ -489,12 +491,11 @@ tr.on td{background:var(--srf2)}
             </div>
             <div class="spanel" role="tabpanel" id="sp-ai" aria-labelledby="st-ai" hidden>
             <div class="box"><h3>How it plays</h3>
-              <div class="tg"><span>Sampling mode<small>How the AI picks its moves. Hybrid is the usual choice. Deterministic always takes the best move, Stochastic leaves more to chance</small></span><div class="seg" role="group" aria-label="Sampling mode" data-segk="mode"><button data-v="Hybrid">Hybrid</button><button data-v="Deterministic">Deterministic</button><button data-v="Stochastic">Stochastic</button></div></div>
+              <div class="tg"><span>Sampling mode<small id="mode-off" style="color:var(--warn)" hidden>The selected model has its own way of choosing: this changes nothing for it</small><small>How the AI picks its moves. Hybrid is the usual choice. Deterministic always takes the best move, Stochastic leaves more to chance</small></span><div class="seg" role="group" aria-label="Sampling mode" data-segk="mode"><button data-v="Hybrid">Hybrid</button><button data-v="Deterministic">Deterministic</button><button data-v="Stochastic">Stochastic</button></div></div>
             </div>
             <div class="box"><h3>Advanced</h3>
               <div class="tg"><span>Run the AI on<small>The processor (CPU) is fast enough to play. CUDA (NVIDIA card) needs a CUDA version of torch</small></span><div class="seg" role="group" aria-label="Run the AI on" data-segk="dev"><button data-v="auto">Auto</button><button data-v="cuda">CUDA</button><button data-v="cpu">CPU</button></div></div>
               <div class="tg"><span>Rich observation (v3)<small>Gives the AI more detail: exact positions and elixir</small></span><button class="sw" role="switch" data-sw="rich" aria-checked="false" aria-label="Rich observation (v3)"></button></div>
-              <div class="tg"><span>Safe mode (unknown cards)<small>Keeps playing when a card is not known yet</small></span><button class="sw" role="switch" data-sw="safe" aria-checked="false" aria-label="Safe mode (unknown cards)"></button></div>
             </div>
             </div>
             <div class="spanel" role="tabpanel" id="sp-touch" aria-labelledby="st-touch" hidden>
@@ -520,7 +521,7 @@ tr.on td{background:var(--srf2)}
               <div class="tg"><span>Update automatically<small>Off = Light AI asks you first. On = it installs the new version when it starts, then opens again</small></span><button class="sw" role="switch" data-sw="auto_update" aria-checked="false" aria-label="Update automatically"></button></div>
             </div>
             <div class="box"><h3>Players online</h3>
-              <div class="tg"><span>Count me<small>Shows how many people use Light AI. Every 10 minutes it sends a random number, the version and if the AI is playing. No name, no account, no IP address kept</small></span><button class="sw" role="switch" data-sw="online_count" aria-checked="false" aria-label="Count me as online"></button></div>
+              <div class="tg"><span>Count me<small>Shows how many people use Light AI. Every 10 minutes it sends a random number, the version, if the AI is playing and if you share your battles. No name, no account, no IP address kept</small></span><button class="sw" role="switch" data-sw="online_count" aria-checked="false" aria-label="Count me as online"></button></div>
             </div>
             <div class="box"><h3>Window and sound</h3>
               <div class="tg"><span>Keep window on top<small>Light AI stays above MuMu</small></span><button class="sw" role="switch" data-sw="top" aria-checked="false" aria-label="Keep window on top"></button></div>
@@ -595,7 +596,7 @@ async function call(name,...args){if(!api||typeof api[name]!=="function")return 
   try{return await api[name](...args)}catch(e){console.error(name,e);toast("Action failed ("+name+") — see the log");return null}}
 window.addEventListener("error",e=>{console.error(e.error||e.message)});
 window.addEventListener("unhandledrejection",e=>{e.preventDefault();console.error(e.reason)});
-function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),1800)}
+function toast(t,ms){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),ms||1800)}
 function setText(id,t){const e=$(id);if(e&&e.textContent!==t)e.textContent=t}
 
 /* ---------- static parts ---------- */
@@ -604,25 +605,25 @@ function fillSelect(sel,vals,cur,lab){sel.innerHTML=vals.map(v=>`<option value="
 function modelLabel(n){const m=S.models.find(x=>x.name===n);return m?`${m.tag} · ${m.name} (${m.mb} MB)`:n}
 /* the list must always show the model that will really play (each world keeps its own) */
 function renderModelSelect(){const sel=$("sel-model"),key=S.filtered.join("|");
-  if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model for this bridge</option>`}return}
+  if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model yet</option>`}return}
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,modelLabel)}
   if(S.selected&&sel.value!==S.selected)sel.value=S.selected}
 function applyCfg(){const c=S.cfg;
-  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=gsLocked(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!lk);b.disabled=lk;b.style.opacity=lk?".45":"";if(b.dataset.tip===undefined)b.dataset.tip=b.title;b.title=lk?"GolemSmash always uses plain taps (rule of its author)":b.dataset.tip});document.body.classList.toggle("nolog",c.c_log===false);logEnd();
-  document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num]});
+  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=lockWhy(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!gsLocked(k));b.disabled=!!lk;b.style.opacity=lk?".45":"";if(b.dataset.tip===undefined)b.dataset.tip=b.title;b.title=lk||b.dataset.tip});document.body.classList.toggle("nolog",c.c_log===false);logEnd();
+  document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num];const lk=lockWhy(i.dataset.num);i.disabled=!!lk;i.title=lk});
   document.querySelectorAll("[data-txt]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.txt]});
-  document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v)));
+  document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>{b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v);b.disabled=g.dataset.segk==="mode"&&!!S.modeOff}));$("mode-off").hidden=!S.modeOff;
   $("sel-bridge").value=c.bridge;$("sel-deck").value=c.deck;
   document.querySelectorAll("[data-sel]").forEach(s=>{if(document.activeElement!==s)s.value=c[s.dataset.sel]});
   const rp=rulePrefix();document.querySelectorAll("[data-rule]").forEach(i=>{if(document.activeElement!==i)i.value=c[rp+"_"+i.dataset.rule]??0});
   const on=c[rp+"_down"]||c[rp+"_up"]||(c.floor_on&&(c[rp+"_floor"]||c[rp+"_target"]));
-  const needCur=c.floor_on&&(c[rp+"_floor"]||c[rp+"_target"])&&!c[rp+"_cur"]&&c.ladder!=="steps";
+  const needCur=c.floor_on&&(c[rp+"_floor"]||c[rp+"_target"])&&!c[rp+"_cur"]&&c.ladder!=="steps"&&!(S.world==="cr"&&c.ladder==="trophies");
   setText("r-note",needCur?"fill in Current":on?"on":"off");$("r-note").style.color=needCur?"var(--warn)":on?"var(--ok)":"";
   setText("em-note",c.emotes==="off"?"off":"on");$("em-note").style.color=c.emotes==="off"?"":"var(--ok)";
   const tNote=c.telemetry?(c.record_replays?"shared":"sharing on, recording off"):(c.record_replays?"on this PC only":"off");
   setText("tel-note",tNote);$("tel-note").style.color=c.telemetry?"var(--ok)":"";
   setText("em-desc",{off:"No emotes",nice_low:"2 to 4 a match: the 2nd emote of the 2nd row of your emote menu. Put a nice one there",nice_medium:"About 10 a match: friendly phrases, and the 2nd emote of the 2nd row of your menu. Put a nice one there",random:"About 10 a match, drawn from the 8 pictures of your emote menu (first page). No phrases"}[c.emotes]||"");
-  setText("cfgchip",`${c.dev} · ${c.mode}`);applyReader()}
+  setText("cfgchip",S.modeOff?c.dev:`${c.dev} · ${c.mode}`);applyReader()}
 const rulePrefix=()=>({trophies:"tr",medals:"md",steps:"st"}[S.cfg.ladder]||"tr");
 /* ---------- check setup ---------- */
 function renderSetup(r){const l=$("su-list");if(!r||!r.items){l.innerHTML="";return}
@@ -639,6 +640,8 @@ async function runSetup(btns){btns.forEach(b=>{b.disabled=true;b.dataset.o=b.tex
 const rootless=()=>S.world==="cr"&&!!S.cfg.rootless;
 /* Rules of the GolemSmash author: plain taps for every version (the switches of the other models are shown off and locked). From v3 on the author asks for root: a note only */
 const gsLocked=k=>(k==="human"||k==="human_drag")&&!!S.gsTaps;
+/* why a switch changes nothing now ("" when it works) */
+const lockWhy=k=>gsLocked(k)?"GolemSmash always uses plain taps (rule of its author)":rootless()&&(k==="prep"||k==="attest"||k==="port")?"Not used in Rootless mode":S.world==="nr"&&(k==="prep"||k==="attest")?"Not used on Null's Royale":"";
 const probeName=()=>rootless()?"Rootless reader":W[S.world].probe;
 function applyReader(){const c=S.cfg,rl=rootless();
   setText("tag-adb",rl?"Rootless":"ADB "+c.adb);setText("tag-port",rl?"MuMu touch":"Probe port "+c.port);
@@ -658,8 +661,8 @@ new ResizeObserver(logEnd).observe($("logl"));
 /* ---------- world / page ---------- */
 function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
   ["cr","nr"].forEach(k=>{$("w-"+k).setAttribute("aria-pressed",k===S.world);$("l-"+k).classList.toggle("on",k===S.world)});
-  setText("sideworld","World · "+w.name);if(S.cfg.adb)applyReader();setText("cw",w.name);setText("cname",w.name);
-  setText("cfg-for","saved for "+w.name);setText("hsub",w.sub);setText("h-world",w.name);$("emb").src=w.logo;document.title="Light AI — "+w.name;
+  setText("sideworld","World · "+w.name);if(S.cfg.adb)applyCfg();setText("cw",w.name);setText("cname",w.name);
+  setText("cfg-for","model saved for "+w.name);setText("hsub",w.sub);setText("h-world",w.name);$("emb").src=w.logo;document.title="Light AI — "+w.name;
   if(flash){const h=$("hero");h.classList.remove("swp");void h.offsetWidth;h.classList.add("swp")}
   if(S.page==="history")loadHistory()}
 function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="pg-"+p));
@@ -687,12 +690,13 @@ const shareText=open=>"<p>Share your battles, old and new. <b>Each one helps tra
 function applyUpdate(u){u=u||{state:"none"};S.upd=u;const b=$("up-btn"),v=esc(S.version||"");
   setText("up-note",u.state==="none"?"v"+(S.version||""):"v"+u.version+" available");$("up-note").style.color=u.state==="none"?"":"var(--ok)";
   const pc=u.total?Math.floor(100*u.got/u.total):0;
-  setText("up-desc",u.state==="downloading"?`Downloading… ${pc}%`:u.state==="installing"?"Light AI closes and opens again":u.state==="available"?(u.error?"Failed: "+u.error:(u.mb?`${u.mb} MB. Your models, battles and settings are kept`:"Opens the download page")):"Light AI looks for a new version when it starts");
+  setText("up-desc",u.state==="downloading"?`Downloading… ${pc}%`:u.state==="installing"?"Light AI closes and opens again":u.state==="available"?(u.error?"Failed: "+u.error:u.tried?"The automatic update did not finish: click Update now":(u.mb?`${u.mb} MB. Your models, battles and settings are kept`:"Opens the download page")):"Light AI looks for a new version when it starts");
   setText("up-btn",u.state==="none"?"Check now":"Update now");b.disabled=u.state==="downloading"||u.state==="installing"||!!S.upBusy;
-  if(u.state==="available"&&!u.error&&S.upAsked!==u.version&&!S.running&&!S.asking&&$("dlg").hidden&&!S.cfg.auto_update){S.upAsked=u.version;askUpdate(u)}}
+  if(u.state==="available"&&!u.error&&S.upAsked!==u.version&&!S.running&&!S.asking&&$("dlg").hidden&&(u.ask||!S.cfg.auto_update)){S.upAsked=u.version;askUpdate(u)}}
 async function askUpdate(u){
   const yes=await askConfirm(`Light AI ${u.version} is available`,`<p>You have ${esc(S.version)}. ${u.mb?`The update is ${u.mb} MB. Light AI closes, installs it and opens again. Your models, battles and settings are kept.`:"This opens the download page."}</p>`+
-    (u.notes?`<p style="white-space:pre-line">${esc(u.notes)}</p>`:""),"Update now",false,"Later",true);
+    (u.tried?"<p><b>The automatic update did not finish last time.</b> If it fails again, run the Setup from the release page on GitHub.</p>":"")+
+    (u.notes?`<div class="upn" tabindex="0">${esc(u.notes)}</div>`:""),"Update now",false,"Later",true);
   if(yes)startUpdate()}
 async function startUpdate(){const r=await call("install_update");if(!r||!r.ok)toast((r&&r.error)||"Update failed, see the log");else if(!r.page)toast("Downloading the update…");loop()}
 function confirmInstall(e){return askConfirm(`Install ${e.label}?`,
@@ -708,7 +712,7 @@ async function loadCatalog(){const c=await call("model_catalog");if(Array.isArra
 const BRIDGES_UI=[["Light V4","PolicySessionV4"],["cr-rl","CrRlSession"],["Plan C","PlanCSession"],["Buttercup","ButtercupSession"],["GolemSmash","GolemSmashSession"],["SF-Net","SfNetSession"],["Mastermind","MastermindSession"],["CRYPtonite","CryptoniteSession"]];
 function dlRow(e,d,busy){let st,act,prog="";const mine=busy&&d.id===e.id;
   if(mine){const pc=d.total?Math.floor(100*d.got/d.total):0;
-    st="";act=`<button class="btn" id="dl-cancel">Cancel</button>`;prog=`<div class="prog"><span class="bar"><i style="width:${pc}%"></i></span><span class="mono note">${pc}%</span></div>`}
+    st="";act=`<button class="btn" id="dl-cancel">Cancel</button>`;prog=`<div class="prog"><span class="bar"><i id="dl-bar" style="width:${pc}%"></i></span><span class="mono note" id="dl-pc">${pc}%</span></div>`}
   else if(e.installed){st="";
     act=`<button class="btn" data-unin="${esc(e.id)}" ${busy?"disabled":""}>Uninstall</button>`}
   else{st=e.error?`<span class="res d">Failed</span>`:"";
@@ -719,7 +723,9 @@ function renderCatalog(){const c=S.catalog||[],d=S.dl||{},busy=d.state==="runnin
   $("bridges").innerHTML=BRIDGES_UI.map(([t,cl])=>{const on=cur&&cur.tag===t,dl=c.filter(e=>e.tag===t);
     return `<div class="box bc ${on?"on":""}"><h3>${t}${on?`<span class="tag">Active</span>`:""}</h3><div class="m mono">${cl}</div>`+
       (dl.length?`<div class="dls">${dl.map(e=>dlRow(e,d,busy)).join("")}</div>`:`<div class="bm"><span class="note">No download available. Use + Import model.</span></div>`)+`</div>`}).join("")}
-async function pollDownload(){const d=await call("download_status");if(!d)return;S.dl=d;renderCatalog();
+async function pollDownload(){const d=await call("download_status");if(!d)return;const same=S.dl&&S.dl.id===d.id&&d.state==="running"&&$("dl-bar");S.dl=d;
+  /* only the figures change: drawing the list again under the mouse would lose a click on Cancel */
+  if(same){const pc=d.total?Math.floor(100*d.got/d.total):0;$("dl-bar").style.width=pc+"%";setText("dl-pc",pc+"%")}else renderCatalog();
   if(d.state==="running"){clearTimeout(S.dlT);S.dlT=setTimeout(pollDownload,400);return}
   if(d.state==="done"){toast(d.label+" installed");const m=await call("models");if(Array.isArray(m))S.models=m;await loop();renderModels()}
   else if(d.state==="error")toast(d.label+" could not be installed");
@@ -728,11 +734,11 @@ async function pollDownload(){const d=await call("download_status");if(!d)return
 
 /* ---------- models page ---------- */
 function renderModels(){const sel=S.selected,w=W[S.world];renderCatalog();if(!S.catalog)loadCatalog();
-  $("mtable").innerHTML=S.models.length?S.models.map(m=>{const on=m.name===sel;return `<tr class="${on?"on":""}"><td class="mono">${esc(m.name)}</td><td>${esc(m.tag)}</td><td>${esc(m.deck)}</td><td class="r mono">${m.mb} MB</td><td>${esc(m.record)}</td><td class="r">${on?`<span class="res use">In use · ${w.name}</span>`:`<button class="btn" data-use="${esc(m.name)}">Use model</button>`}</td></tr>`}).join(""):`<tr><td colspan="6"><div class="empty"><b>No model yet</b>Import a .pt or .onnx file to get started. The README lists where to find models.</div></td></tr>`}
+  $("mtable").innerHTML=S.models.length?S.models.map(m=>{const on=m.name===sel;return `<tr class="${on?"on":""}"><td class="mono">${esc(m.name)}</td><td>${esc(m.tag)}</td><td>${esc(m.deck)}</td><td class="r mono">${m.mb} MB</td><td>${esc(m.record)}</td><td class="r">${on?`<span class="res use">In use · ${w.name}</span>`:`<button class="btn" data-use="${esc(m.name)}" ${S.running?`disabled title="Stop the AI first"`:""}>Use model</button>`}</td></tr>`}).join(""):`<tr><td colspan="6"><div class="empty"><b>No model yet</b>Import a .pt or .onnx file to get started. The README lists where to find models.</div></td></tr>`}
 
 /* ---------- history page ---------- */
-async function loadHistory(){if(!api)return;$("h-table").innerHTML=`<div class="empty">Loading…</div>`;const h=await call("history");
-  if(!h){$("h-table").innerHTML=`<div class="empty"><b>History unavailable</b>Could not read the runs folder.</div>`;return}S.hist=h;try{renderHistory()}catch(e){console.error(e)}}
+async function loadHistory(quiet){if(!api)return;const at=quiet===true?$("h-table").scrollTop:0;if(quiet!==true)$("h-table").innerHTML=`<div class="empty">Loading…</div>`;const h=await call("history");
+  if(!h){$("h-table").innerHTML=`<div class="empty"><b>History unavailable</b>Could not read the runs folder.</div>`;return}S.hist=h;try{renderHistory();$("h-table").scrollTop=at}catch(e){console.error(e)}}
 const FORMC=c=>c.form===1?"e":c.form===2?"h":"";
 const hCards=cards=>`<div class="hcards">${(cards||[]).map(c=>`<span class="hcard ${FORMC(c)}">${esc(c.name)}</span>`).join("")}</div>`;
 const pctOf=(a,b)=>Math.round(a*100/Math.max(1,a+b));
@@ -742,33 +748,33 @@ const WINCON=/Hog|Giant|Golem|Ram|Balloon|Miner|Graveyard|Lava|P\.E\.K\.K\.A|X-B
 const isWin=x=>WINCON.test(x)&&!NOTWIN.test(x);
 function deckName(cards){if(!cards||!cards.length)return "";const n=cards.map(c=>c.name.replace(/^(Evo|Hero) /,""));
   const main=n.filter(isWin),rest=n.filter(x=>!isWin(x));return [...main,...rest].slice(0,2).join(" · ")}
-function hItem(title,sub,a,b,attr){const p=pctOf(a,b);return `<div class="hitem ${attr?"":"nolink"}" ${attr||""}><div class="t">${title}${sub?`<small>${sub}</small>`:""}</div>
-  <div><div class="bar"><i style="width:${p}%"></i></div><div class="wl">${a}W ${b}L · ${a+b} games</div></div><div class="p" style="color:${pctCol(p)}">${p}%</div></div>`}
+function hItem(title,sub,a,b,d,attr){const p=a+b?pctOf(a,b):null;return `<div class="hitem ${attr?"":"nolink"}" ${attr||""}><div class="t">${title}${sub?`<small>${sub}</small>`:""}</div>
+  <div><div class="bar"><i style="width:${p||0}%"></i></div><div class="wl">${a}W ${b}L${d?` ${d}D`:""} · ${a+b+(d||0)} games</div></div><div class="p" style="color:${p===null?"var(--mut)":pctCol(p)}">${p===null?"—":p+"%"}</div></div>`}
 function renderHistory(){const h=S.hist;if(!h)return;const w=W[S.world];h.modes=h.modes||[];h.decks=h.decks||[];S.hview=S.hview||"matches";
   if(S.hmode!=="all"&&!h.modes.some(m=>m[0]===S.hmode))S.hmode="all";
   if(S.hdeck!=="all"&&!h.decks.some(d=>d.key===S.hdeck))S.hdeck="all";
   const ms=$("h-mode"),mk=h.modes.map(m=>m.join(",")).join("|");
-  if(ms.dataset.k!==mk){ms.dataset.k=mk;const n=h.modes.reduce((t,m)=>t+m[1]+m[2],0);
-    ms.innerHTML=`<option value="all">All modes (${n})</option>`+h.modes.map(([m,a,b])=>`<option value="${esc(m)}">${esc(m)} · ${pctOf(a,b)}% (${a+b})</option>`).join("")}
+  if(ms.dataset.k!==mk){ms.dataset.k=mk;const n=h.modes.reduce((t,m)=>t+m[1]+m[2]+(m[3]||0),0);
+    ms.innerHTML=`<option value="all">All modes (${n})</option>`+h.modes.map(([m,a,b,d])=>`<option value="${esc(m)}">${esc(m)} · ${pctOf(a,b)}% (${a+b+(d||0)})</option>`).join("")}
   ms.value=S.hmode;
   $("h-tabs").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.hview===S.hview));
   const sel=h.rows.filter(r=>(S.hmode==="all"||r.mode===S.hmode)&&(S.hdeck==="all"||r.deck_key===S.hdeck));
-  let sw=sel.filter(r=>r.won===true).length,sl=sel.filter(r=>r.won===false).length,best=0,cur=0;
+  let sw=sel.filter(r=>r.won===true).length,sl=sel.filter(r=>r.won===false).length,sd=sel.filter(r=>r.draw).length,best=0,cur=0;
   for(const r of [...sel].reverse()){if(r.won===true){cur++;best=Math.max(best,cur)}else if(r.won===false)cur=0}
-  if(S.hmode==="all"&&S.hdeck==="all"){sw=h.wins;sl=h.losses;best=h.best}  // toutes les parties
+  if(S.hmode==="all"&&S.hdeck==="all"){sw=h.wins;sl=h.losses;sd=h.draws||0;best=h.best}  // toutes les parties
   const tot=sw+sl,wr=tot?Math.round(sw*100/tot):null;
-  setText("h-rec",`${sw}W ${sl}L`);setText("h-wr",wr===null?"—":wr+"%");$("h-wrbar").style.width=(wr||0)+"%";setText("h-tot",String(tot));setText("h-best",best?best+"W":"—");
+  setText("h-rec",`${sw}W ${sl}L${sd?` ${sd}D`:""}`);setText("h-wr",wr===null?"—":wr+"%");$("h-wrbar").style.width=(wr||0)+"%";setText("h-tot",String(tot+sd));setText("h-best",best?best+"W":"—");
   const dk=h.decks.find(d=>d.key===S.hdeck);$("h-active").classList.toggle("on",!!dk);if(dk)setText("h-active-t",deckName(dk.cards));
   $("hfilter").style.display=S.hview==="matches"?"":"none";
   const box=$("h-table");
-  if(S.hview==="decks"){box.innerHTML=h.decks.length?`<div class="hlist">${h.decks.map(d=>hItem(esc(deckName(d.cards)),"",d.w,d.l,`data-hdeck="${esc(d.key)}" data-go="matches"`).replace("</div>\n",hCards(d.cards)+"</div>\n")).join("")}</div>`
+  if(S.hview==="decks"){box.innerHTML=h.decks.length?`<div class="hlist">${h.decks.map(d=>hItem(esc(deckName(d.cards)),"",d.w,d.l,d.d,`data-hdeck="${esc(d.key)}" data-go="matches"`).replace("</div>\n",hCards(d.cards)+"</div>\n")).join("")}</div>`
       :`<div class="empty"><b>No deck yet</b>Decks are saved with each new result.</div>`;return}
-  if(S.hview==="models"){box.innerHTML=h.cmp.length?`<div class="hlist">${h.cmp.map(([n,a,b])=>hItem(`<span class="mono">${esc(n)}</span>`,"",a,b,"")).join("")}</div>`:`<div class="empty"><b>No model results yet</b></div>`;return}
+  if(S.hview==="models"){box.innerHTML=h.cmp.length?`<div class="hlist">${h.cmp.map(([n,a,b,d])=>hItem(`<span class="mono">${esc(n)}</span>`,"",a,b,d,"")).join("")}</div>`:`<div class="empty"><b>No model results yet</b></div>`;return}
   const rows=sel.filter(r=>S.hfilter==="all"||(S.hfilter==="w"?r.won===true:r.won===false));
   box.innerHTML=rows.length?`<table><thead><tr><th>Result</th><th>Score</th><th>Mode</th><th>Deck</th><th>Model</th><th class="r">Elixir</th><th>Played</th></tr></thead><tbody>${rows.map(r=>{
     const sc=Array.isArray(r.crowns)?`${r.crowns[0]} – ${r.crowns[1]}`:"—";
     const dn=r.cards&&r.cards.length?`<span class="hdeckname" data-hdeck="${esc(r.deck_key)}" title="${esc(r.cards.map(c=>c.name).join(" · "))}">${esc(deckName(r.cards))}</span>`:`<span class="note">${esc(r.deck)}</span>`;
-    return `<tr><td><span class="hres ${r.won===true?"v":r.won===false?"d":"n"}">${r.won===true?"Victory":r.won===false?"Defeat":"Ended"}</span></td><td class="mono">${sc}</td><td class="note">${esc(r.mode&&r.mode!=="Unknown"?r.mode:"—")}</td><td>${dn}</td><td class="mono hmod" title="${esc(r.model)}">${esc(r.model.replace(/\.(pt|onnx)$/,""))}</td><td class="r mono">${r.elixir??"—"}</td><td class="note">${esc(r.played)}</td></tr>`}).join("")}</tbody></table>`
+    return `<tr><td><span class="hres ${r.won===true?"v":r.won===false?"d":"n"}">${r.won===true?"Victory":r.won===false?"Defeat":r.draw?"Draw":"Ended"}</span></td><td class="mono">${sc}</td><td class="note">${esc(r.mode&&r.mode!=="Unknown"?r.mode:"—")}</td><td>${dn}</td><td class="mono hmod" title="${esc(r.model)}">${esc(r.model.replace(/\.(pt|onnx)$/,""))}</td><td class="r mono">${r.elixir??"—"}</td><td class="note">${esc(r.played)}</td></tr>`}).join("")}</tbody></table>`
     :`<div class="empty"><b>${h.rows.length?"No match with these filters":"No matches on "+w.name+" yet"}</b>${h.rows.length?"Try another mode, deck or result filter.":"Start a session from Play: results show up here, split by world."}</div>`}
 
 /* ---------- deck copy ---------- */
@@ -802,7 +808,7 @@ const BG={cr:"assets/bg_cr.jpg",nr:"assets/bg_nulls.jpg"},CROWN='<svg><use href=
 function applyCompact(on){document.body.classList.toggle("compact",!!on);const h=$(on?"c-log-home":"log-home");if($("log").parentElement!==h)h.append($("log"));logEnd()}
 async function setCompact(on){once(async()=>{const r=await call("set_compact",on);if(r&&r.ok){S.cfg.compact=r.value;applyCompact(r.value)}loop()})}
 function compactModels(){const sel=$("c-model"),key=S.filtered.join("|")+"#"+S.models.length;
-  if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model for this bridge</option>`}return}
+  if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model yet</option>`}return}
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,n=>{const m=S.models.find(x=>x.name===n);return m?`${m.tag} · ${m.name}`:n})}
   if(S.selected&&sel.value!==S.selected&&document.activeElement!==sel)sel.value=S.selected}
 function compactMatches(){const sel=$("c-matches"),cur=+S.cfg.matches||10,vals=[...new Set([1,3,5,10,20,50,cur])].sort((a,b)=>a-b),key=vals.join(",");
@@ -811,16 +817,18 @@ function compactMatches(){const sel=$("c-matches"),cur=+S.cfg.matches||10,vals=[
 function renderCompact(r){try{renderCompactIn(r)}catch(e){uiError("compact: "+(e&&e.stack||e))}}
 function uiError(t){console.error(t);call("ui_error",String(t).slice(0,300))}
 const NOLIVE={left:0,overtime:false,crowns:[0,0],ms:0,evo:[],enemy:{elixir:0,seen:0,hand:[],next:[]},towers:{me:[1,1,1],foe:[1,1,1]}};
+const winRate=ss=>ss.wins+ss.losses?Math.round(ss.wins*100/(ss.wins+ss.losses)):null;       // draws count as played, not in the rate
+const drawTx=ss=>ss.draws?` · ${ss.draws}D`:"";
 function renderCompactIn(r){const w=W[S.world],ss=r.session,n=r.neural,v=r.live||(r.running&&(n.active||r.in_match)?NOLIVE:null),on=r.running&&!!v;
   if($("c-bg").getAttribute("src")!==BG[S.world])$("c-bg").src=BG[S.world];
   ["cr","nr"].forEach(k=>{const b=$("c-g-"+k);b.setAttribute("aria-pressed",k===S.world);b.disabled=r.running&&k!==S.world});
-  $("c-model").disabled=r.running;$("c-matches").disabled=r.running;compactModels();compactMatches();
+  $("c-model").disabled=r.running;compactModels();compactMatches();
   setText("c-probe-n",probeName());$("c-adb").className=r.status.adb?"":"off";$("c-probe").className=r.status.probe?"":"wait";
   const dk=$("c-deck");dk.className="xdeck"+(r.deck.kind==="bad"?" bad":"");setHtml("c-deck",`<i>${r.deck.kind==="bad"?"⚠":"✓"}</i>${esc(r.deck.text.replace(/^[✓⚠]\s*/,""))}`);
   const model=r.hero?r.hero.model.replace(/\.(pt|onnx|pth)$/,""):"no model";
   setHtml("c-head",r.running?esc(w.name+" · "+model):`<span class="xgood" style="display:inline-flex;align-items:center;gap:6px">${XDOT} Ready</span>`);
   $("c-ready").hidden=on;$("c-match").hidden=!on;
-  const total=ss.games,wr=total?Math.round(ss.wins*100/total):null,lim=Math.max(1,+S.cfg.matches||10),stk=ss.streak>0?ss.streak+"W":ss.streak<0?-ss.streak+"L":"—";
+  const total=ss.games,wr=winRate(ss),lim=Math.max(1,+S.cfg.matches||10),stk=ss.streak>0?ss.streak+"W":ss.streak<0?-ss.streak+"L":"—";
   const st=$("c-state");st.classList.toggle("live",on);
   if(on){const cr=v.crowns||[0,0],tw=v.towers||{me:[1,1,1],foe:[1,1,1]},up=a=>a.filter(x=>x>0).length;
     setHtml("c-state",`${XDOT} LIVE · MATCH ${Math.min((ss.run??total)+1,lim)} / ${lim}`);$("c-title").className="xtitle score";
@@ -845,7 +853,7 @@ function renderCompactIn(r){const w=W[S.world],ss=r.session,n=r.neural,v=r.live|
   else{st.className="xpill";setText("c-state",(r.running?(r.starting?"STARTING · ":"WAITING · "):"IDLE · ")+w.name.toUpperCase());$("c-title").className="xtitle";
     setText("c-title",r.running?(r.starting?"Preparing…":"Waiting for match"):"Ready to play");
     setHtml("c-badges",r.running?`<span>${esc(model)}</span><span>${fmtT(r.elapsed)}</span>`:`<span>${esc(w.name==="Clash Royale"?"Screen taps":"Private test server")}</span><span>Read-only</span>`)}
-  setText("c-wl",`${ss.wins}W · ${ss.losses}L`);setText("c-games",`${total} played`);$("c-progress").style.width=Math.min(100,total*100/lim)+"%";
+  setText("c-wl",`${ss.wins}W · ${ss.losses}L${drawTx(ss)}`);setText("c-games",`${total} played`);$("c-progress").style.width=Math.min(100,total*100/lim)+"%";
   setText("c-rate",wr===null?"—":wr+"%");$("c-winbar").style.width=(wr||0)+"%";
   setText("c-streak",stk);$("c-streak").className=ss.streak>0?"xgood":ss.streak<0?"xen":"";setText("c-best",`Best ${ss.best}W`);
   $("c-stbar").style.width=(ss.streak>0&&ss.best?Math.min(100,ss.streak*100/ss.best):0)+"%";
@@ -855,11 +863,13 @@ function renderCompactIn(r){const w=W[S.world],ss=r.session,n=r.neural,v=r.live|
 function applyPoll(r){
   if(r.world!==S.world){S.world=r.world;applyWorld(true)}
   try{applyFull(r)}catch(e){uiError("full: "+(e&&e.stack||e))}
-  renderCompact(r);applyUpdate(r.update)}
+  renderCompact(r);applyUpdate(r.update);
+  if(r.notice&&r.notice.id!==S.notice){S.notice=r.notice.id;toast(r.notice.text,7000)}}
 function applyFull(r){
   const wasRun=S.running;S.running=r.running;S.starting=r.starting;
   document.body.classList.toggle("running",r.running);document.body.classList.toggle("starting",r.starting);
   ["cr","nr"].forEach(k=>$("w-"+k).disabled=r.running&&k!==S.world);
+  $("sel-model").disabled=r.running;if(wasRun!==r.running&&S.page==="models")renderModels();
   const w=W[S.world],ss=r.session;
   setText("pill",(r.running?(r.starting?"STARTING":"LIVE"):"IDLE")+" · "+w.name.toUpperCase());
   setText("htitle",r.running?(r.starting?"Preparing probe…":"Playing · Match "+((ss.run??ss.games)+1)):"Ready to play");
@@ -868,7 +878,7 @@ function applyFull(r){
   const tp=$("topst");tp.className="chip "+(r.running?"live":"ok");setText("topst",r.running?"● Live · "+fmtT(r.elapsed):"● Ready");
   setText("elapsed",fmtT(r.elapsed));
   setText("mini-t",r.running?"Running — Match "+((ss.run??ss.games)+1):"Idle — Ready");
-  setText("mini-s",`${ss.games} games · ${ss.wins}W ${ss.losses}L`);
+  setText("mini-s",`${ss.games} games · ${ss.wins}W ${ss.losses}L${ss.draws?` ${ss.draws}D`:""}`);
   // status
   $("onl").hidden=!(r.online>0);if(r.online>0)setText("onl-n",r.online.toLocaleString("en-US",{notation:"compact"}));
   const st=r.status,pairs=[["s-ai",st.ai,"Ready","No model","r"],["s-adb",st.adb,"Ready","Offline","r"],["s-probe",st.probe,"Ready","Standby","y"]];
@@ -879,8 +889,8 @@ function applyFull(r){
   setText("clntx",`${probeName()} ${st.probe?(rootless()?"ready":"attested"):"standby"} · MuMu ${st.adb?"open":"offline"}`);
   $("prep").disabled=$("prep2").disabled=r.busy_probe||r.running;setText("prep",r.busy_probe?"⏳ Checking MuMu…":($("prep").dataset.n||"⚡ Prepare probe (MuMu)"));
   // KPIs
-  setText("k-plays",String(ss.plays));setText("k-games",String(ss.games));setText("k-games-s",`${ss.wins}W · ${ss.losses}L`);
-  const wr=ss.games?Math.round(ss.wins*100/ss.games):null;setText("k-wr",wr===null?"—":wr+"%");$("k-wr-bar").style.width=(wr||0)+"%";
+  setText("k-plays",String(ss.plays));setText("k-games",String(ss.games));setText("k-games-s",`${ss.wins}W · ${ss.losses}L${drawTx(ss)}`);
+  const wr=winRate(ss);setText("k-wr",wr===null?"—":wr+"%");$("k-wr-bar").style.width=(wr||0)+"%";
   const sk=$("k-streak");sk.textContent=ss.streak>0?ss.streak+"W":ss.streak<0?(-ss.streak)+"L":"None";sk.style.color=ss.streak>0?"var(--ok)":ss.streak<0?"var(--bad)":"";
   setText("k-best","Best: "+ss.best+"W");
   // hero model
@@ -889,7 +899,7 @@ function applyFull(r){
   const rt=r.rating;setText("r-now",rt?`This session: ${rt.net>=0?"+":""}${rt.net} ${rt.unit} · best ${rt.peak>=0?"+":""}${rt.peak} · ${rt.matches} read${rt.unread?` · ${rt.unread} unread`:""}`:"");
   if(rt&&rt.track_current&&S.cfg.ladder===rt.ladder&&S.cfg[rulePrefix()+"_cur"]!==rt.current){S.cfg[rulePrefix()+"_cur"]=rt.current;applyCfg()}
   // models select
-  if(!!r.gs_root!==!!S.gsRoot||!!r.gs_taps!==!!S.gsTaps){S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;applyCfg()}
+  if(!!r.gs_root!==!!S.gsRoot||!!r.gs_taps!==!!S.gsTaps||!!r.mode_off!==!!S.modeOff){S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.modeOff=!!r.mode_off;applyCfg()}
   const fk=r.filtered.join("|");if(fk!==S.filtered.join("|")||r.selected!==S.selected){S.filtered=r.filtered;S.selected=r.selected;if(S.page==="models")renderModels()}
   renderModelSelect();
   // neural
@@ -904,7 +914,9 @@ function applyFull(r){
     S.lastLog=r.logs[r.logs.length-1].id;S.logCount+=r.logs.length;
     while(ol.childElementCount>1500)ol.firstElementChild.remove();
     setText("logn",String(S.logCount));logEnd()}
-  if(wasRun&&!r.running&&S.page==="history")loadHistory();
+  const done=(ss.run??0)+"|"+ss.games+"|"+r.running;
+  if(S.done!==undefined&&S.done!==done&&S.page==="history")loadHistory(true);
+  S.done=done;
 }
 async function loop(){clearTimeout(S.timer);
   if(S.polling){S.again=true;return}S.polling=true;
@@ -917,10 +929,10 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)loop()});
 /* ---------- actions ---------- */
 let busy=false;
 async function once(fn){if(busy)return;busy=true;try{await fn()}finally{setTimeout(()=>busy=false,400)}}
-async function setWorld(k){if(!api||k===S.world||S.running)return;once(async()=>{const r=await call("set_world",k);if(r&&r.ok){S.world=k;applyWorld(true)}loop()})}
-async function toggle(){once(async()=>{await call("toggle_ai");loop()})}
+async function setWorld(k){if(!api||k===S.world||S.running)return;once(async()=>{const r=await call("set_world",k);if(r&&r.ok){S.world=k;applyWorld(true);const m=await call("models");if(Array.isArray(m))S.models=m;if(S.page==="models")renderModels()}loop()})}
+async function toggle(){once(async()=>{const r=await call("toggle_ai");if(r&&!r.ok)toast(r.error||"The AI did not start: see Session activity",5000);loop()})}
 async function setCfg(k,v){const r=await call("set_cfg",k,v);
-  if(r&&r.ok)S.cfg[k]=r.value;else if(r&&"value" in r){S.cfg[k]=r.value;toast("Invalid value — kept "+r.value)}
+  if(r&&r.ok){S.cfg[k]=r.value;if(r.next_play)toast("Applies at the next PLAY",2500)}else if(r&&"value" in r){S.cfg[k]=r.value;toast("Invalid value — kept "+r.value)}
   applyCfg();loop()}
 document.addEventListener("click",e=>{onClick(e).catch(err=>console.error(err))});
 async function onClick(e){const hx=e.target.closest("[data-hdeck]");
@@ -954,7 +966,7 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.dataset.sw)return setCfg(t.dataset.sw,!S.cfg[t.dataset.sw]);
   const sg=t.closest("[data-segk]");if(sg&&t.dataset.v)return setCfg(sg.dataset.segk,t.dataset.v);
   if(t.dataset.f){S.hfilter=t.dataset.f;$("hfilter").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b===t));return renderHistory()}
-  if(t.dataset.use){await call("select_model",t.dataset.use);await loop();return renderModels()}
+  if(t.dataset.use){const r=await call("select_model",t.dataset.use);if(r&&!r.ok&&r.error)toast(r.error);await loop();return renderModels()}
   if(t.id==="m-refresh"){t.disabled=true;const m=await call("models");t.disabled=false;if(Array.isArray(m)){S.models=m;await loadCatalog();renderModels();toast("Models refreshed")}return loop()}
   if(t.id==="m-open")return call("open_folder","models");
   if(t.dataset.dl){const ce=(S.catalog||[]).find(x=>x.id===t.dataset.dl);if(ce&&!(await confirmInstall(ce)))return;
@@ -979,7 +991,7 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.id==="m-import"){t.disabled=true;const r=await call("import_model");t.disabled=false;if(r&&r.ok){const m=await call("models");if(Array.isArray(m))S.models=m;await loadCatalog();renderModels();await loop()}return}}
 document.addEventListener("change",async e=>{const t=e.target;
   if(t.id==="h-mode"){S.hmode=t.value;return renderHistory()}
-  if(t.id==="sel-model"||t.id==="c-model"){if(S.filtered.includes(t.value))await call("select_model",t.value);return loop()}
+  if(t.id==="sel-model"||t.id==="c-model"){if(S.filtered.includes(t.value)){const r=await call("select_model",t.value);if(r&&!r.ok&&r.error)toast(r.error)}return loop()}
   if(t.id==="c-matches")return setCfg("matches",parseInt(t.value,10));
   if(t.id==="c-after"){await call("stop_after_match",t.checked);return loop()}
   if(t.id==="sel-bridge")return setCfg("bridge",t.value);
@@ -1000,7 +1012,7 @@ document.addEventListener("contextmenu",e=>{if(!e.target.closest("input,ol"))e.p
 async function boot(){if(api)return;api=window.pywebview.api;let r=null;
   for(let i=0;i<5&&!(r&&r.cfg);i++){r=await call("init");if(!(r&&r.cfg))await new Promise(z=>setTimeout(z,600))}
   if(!(r&&r.cfg)){toast("Backend not responding — restart Light AI");return}
-  S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; S.asking=!r.cfg.telemetry_prompted;S.version=r.version||"";setText("ver","v"+S.version);
+  S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.modeOff=!!r.mode_off;S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; S.asking=!r.cfg.telemetry_prompted;S.version=r.version||"";setText("ver","v"+S.version);
   fillSelect($("sel-bridge"),r.bridges,r.cfg.bridge);fillSelect($("sel-deck"),r.decks,r.cfg.deck);
   applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop();pollDownload();
   if(S.asking){setTimeout(async()=>{

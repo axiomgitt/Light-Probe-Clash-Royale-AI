@@ -63,7 +63,7 @@ class RulesTest(unittest.TestCase):
         s = SR.SessionRating(rc)
         self.assertIsNone(s.apply(30))                                   # it used to stop after the first win
         self.assertEqual((s.rc.current, s.status(30)["track_current"]), (0, False))
-        self.assertFalse(SR.RuleConfig(floor_on=True, floor=5000).active)
+        self.assertFalse(SR.RuleConfig(ladder="medals", floor_on=True, floor=5000).active)      # trophies are given by the game
         self.assertIn("floor", SR.SessionRating(SR.RuleConfig(floor_on=True, floor=5000, current=5010)).start_reason())
         self.assertIsNone(SR.SessionRating(SR.RuleConfig(floor_on=True, floor=5000, current=5100)).start_reason())
         steps = SR.SessionRating(SR.RuleConfig(ladder="steps", floor_on=True, target=2))    # steps start at 0
@@ -324,8 +324,8 @@ class RatingTest(unittest.TestCase):
             self.assertIsNone(B._rating_after_match(s, self.automator(friendly=True), True))
             read.assert_not_called()
             read.return_value = (None, "???")
-            self.assertIn("unreadable", B._rating_after_match(s, self.automator(), True))
-        self.assertEqual(s.tracker.unread, 1)
+            self.assertIsNone(B._rating_after_match(s, self.automator(), True))
+        self.assertEqual((s.tracker.unread, s.tracker.net, s.rc.current), (1, 30, 5030))      # counted as a usual win
 
     def test_steps_need_no_reading(self):
         s = SR.SessionRating(SR.RuleConfig(ladder="steps", down=2))

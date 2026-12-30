@@ -1,6 +1,7 @@
 """Tests: gems spent on challenge entries. Drawn screens only: no MuMu, no tap, no game."""
 from __future__ import annotations
 
+import contextlib
 import io
 import sys
 import unittest
@@ -532,6 +533,23 @@ class GemLimitTest(Screens):
             self.assertEqual(self.taps, [(450, 1600)])
             self.assertIn("could not be read as a free Battle", auto.stop_reason)
 
+    def test_play_on_a_challenge_that_is_over(self):
+        """PLAY with a budget and "Start the first battle too" off: the entry is paid, nothing else is tapped."""
+        auto = self.make(2000)
+        self.screen(entry())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertTrue(auto.start_first_match(paid_only=True), out.getvalue())
+        self.assertEqual((len(self.paid), self.buttons()), (1, []))
+        auto = self.make(5)                                # too expensive
+        self.screen(entry())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(auto.start_first_match(paid_only=True))
+        self.assertEqual((self.paid, self.buttons(), auto.stop_reason), ([], [], ""))
+        auto = self.make(2000)                             # no price: the first battle stays with the player
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(auto.start_first_match(paid_only=True))
+        self.assertEqual((self.paid, self.taps), ([], []))
+
     def test_first_battle_from_a_challenge_page(self):
         self.make(0, price="", label="Combat")
         self.screen(BATTLE_PAGE)
@@ -691,6 +709,23 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual((match.call_count, auto.start_next_match.call_count), (1, 1))      # no retries
         self.assertEqual(made.call_args.kwargs["gem_limit"], 40)
         touch.return_value.close.assert_called_once()
+
+
+    def test_play_looks_at_the_price_only_with_a_budget(self):
+        for extra, asks, calls in ((["--gem-limit", "2000"], True, [mock.call(paid_only=True)]),
+                                   (["--gem-limit", "2000"], False, []), ([], True, []),
+                                   (["--gem-limit", "2000", "--start-battle"], True, [mock.call()])):
+            auto = mock.Mock(stop_reason="end", gem_limit=2000 if "--gem-limit" in extra else 0)
+            auto._in_battle.return_value, auto._asks_gems.return_value, auto._screen_kind.return_value = False, asks, "?"
+            with mock.patch.object(B, "Probe"), mock.patch.object(B, "Gate") as gate, mock.patch.object(B, "_load_model"), \
+                    mock.patch.object(B, "Touch"), mock.patch.object(B, "detect_resolution", return_value=None), \
+                    mock.patch.object(B, "MatchAutomator", return_value=auto), mock.patch.object(B, "_tee_stdout"), \
+                    mock.patch.dict("os.environ", {"LIGHT_ROOTLESS": "0"}), contextlib.redirect_stdout(io.StringIO()):
+                gate.return_value.verify_start.return_value = {"attestation": {}}
+                args = B.parse_args(["--loop-matches", "9", "--auto-ui", *extra])
+                args.artifact_dir = Path("unused")
+                B.run(args)
+            self.assertEqual(auto.start_first_match.call_args_list, calls, extra)
 
 
 class SettingsTest(unittest.TestCase):

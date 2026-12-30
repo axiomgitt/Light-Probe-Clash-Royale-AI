@@ -61,6 +61,7 @@ const DEFAULT_PUBLIC_MODELS = new Map([
   ["59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770", "buttercup-e8.pt"],               // Buttercup
   ["b6cdfdbeb722ad5202749f63187d874ef12c1113d7c7d38af689fc4946186514", "mastermind_v1.pt"],              // Mastermind v1
   ["8d2cb3658615f3edbee77e044957ae5ea7029a9363f58a1c6c3f6623f2b5f44a", "CRYPtonite-v0.5.onnx"],          // CRYPtonite v0.5
+  ["7e237ef08dac2227ea7584c965257794314b90d7a912cd54c4a360ad7abfad08", "CRYPtonite-v0.6.onnx"],          // CRYPtonite v0.6
 ]);
 
 // Never accepted, whatever a list says: SF-Net stays private (its author's condition), and TowerBench lists it.

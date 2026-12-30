@@ -44,6 +44,7 @@ if str(SONDE) not in sys.path:
     sys.path.insert(0, str(SONDE))
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import cpu_threads  # noqa: E402  (before PyTorch: it sets how its threads wait)
 import gem_guard  # noqa: E402
 
 # ---------------------------------------------------------------- attestation epinglee
@@ -748,6 +749,7 @@ class _LineReader:
 class Touch:
     ADB_TIMEOUT_S = 6.0
     ADB_MAX_FAILURES = 4                      # gestures lost in a row before the match is given up
+    ALL_LOST = 3                              # cards lost, none landed: this way of touching does not work
 
     def __init__(self, adb: str, serial: str, geometry: Geometry, *, dry_run: bool, pause_ms: int = 120) -> None:
         self.adb, self.serial, self.geometry, self.dry_run, self.pause_ms = adb, serial, geometry, dry_run, pause_ms
@@ -823,6 +825,18 @@ class Touch:
         else:
             print(f"[TOUCH] fast_tap v{fast.version} ready", flush=True)
         return fast
+
+    def note_results(self, confirmed: int, lost: int) -> None:
+        """Cards landed and lost in this battle. Null's Royale sometimes ignores the virtual touch screen of the
+        humanized touches for a whole battle: when the first cards are all lost, play on the emulator's own screen."""
+        if self.dry_run or self._human is None or confirmed or lost < self.ALL_LOST:
+            return
+        if self._fast is None or not getattr(self._fast, "human_ready", False):
+            return
+        print(f"[TOUCH] {lost} cards sent and none landed: humanized touches are off until the next PLAY", flush=True)
+        self._human = None
+        self._fast.close()                    # its virtual touch screen goes away with it
+        self._fast = self._start_fast_tap()
 
     def _device_point(self, x: int, y: int) -> tuple[int, int]:
         _, max_x, max_y = self._touch_dev
@@ -1153,6 +1167,31 @@ def _same_card(object_card: int, card: int) -> bool:
     return object_card % 1_000_000 == card % 1_000_000
 
 
+class GamePace:
+    """Does MuMu keep up? Measured on 672 cards without root: 0 or 1 lost per battle when the game runs at its speed,
+    2 to 6 when it is slow in 3 % of the decisions or more (the PC is busy). The touches then arrive too late."""
+    SLOW, SHARE, ENOUGH = 0.8, 0.03, 200
+
+    def __init__(self) -> None:
+        self._last: deque = deque()
+        self.seen = self.slow = 0
+        self._told = False
+
+    def add(self, tick: int, now: float) -> bool:
+        """One look at the game. True once per battle: the player should know."""
+        self._last.append((tick, now))
+        while now - self._last[0][1] > 1.2:
+            self._last.popleft()
+        spent = now - self._last[0][1]
+        if spent > 0.6:
+            self.seen += 1
+            self.slow += (tick - self._last[0][0]) * TICK_MS / 1000.0 / spent < self.SLOW
+        if self._told or self.seen < self.ENOUGH or self.slow < self.SHARE * self.seen:
+            return False
+        self._told = True
+        return True
+
+
 class PendingActionTracker:
     """Suit les poses en attente de confirmation, calcule effective_elixir et bloque
     temporairement (1 s) les emplacements dont le geste a echoue."""
@@ -1165,6 +1204,7 @@ class PendingActionTracker:
         self.blocked_cells: dict[tuple[int, int], float] = {}
         self.confirmed_count: int = 0
         self.expired_count: int = 0
+        self.lost: list[TrackedPendingAction] = []      # cards that never landed
         self.landed: list[dict] = []      # where our troops and buildings appeared, against the tile asked
         self.ability_blocked: dict[int, float] = {}
         self.ability_spend: list[tuple[float, float, float]] = []   # (until, cost, elixir before the tap)
@@ -1336,15 +1376,20 @@ class PendingActionTracker:
                 self.pending = [p for p in self.pending if p is not entry]
                 for other in self.pending:
                     other.shared += entry.cost
+                # the price of this card is not the price of the ability tapped at the same time
+                self.ability_spend = [(until, cost, before - entry.cost) for until, cost, before in self.ability_spend]
                 self.confirmed_count += 1
                 self.cell_failures.pop((entry.col, entry.row), None)
         still_pending: list[TrackedPendingAction] = []
         for entry in self.pending:
             age = t - entry.created_monotonic
-            if age < entry.timeout_s or (age < entry.timeout_s + 2.0 and self._on_its_way(entry, raw)):
+            tick = raw.get("tick")                 # MuMu can lag: the game needs its own time to take the card
+            played = (int(tick) - entry.requested_tick) / 20 if tick is not None else age
+            if age < entry.timeout_s or (played < entry.timeout_s and age < entry.timeout_s + 3.0) or (age < entry.timeout_s + 2.0 and self._on_its_way(entry, raw)):
                 still_pending.append(entry)
             else:
                 self.expired_count += 1
+                self.lost.append(entry)
                 # Bloque temporairement la case en echec pour eviter de boucler sur une case non cliquable.
                 self._block_failed_cell(entry.col, entry.row, t)
         self.pending = still_pending
@@ -2548,6 +2593,7 @@ def execute_async_play(
     pending_timeout_s: float = 2.2,
     offset: tuple[float, float] | None = None,
     execute_tick: int | None = None,
+    is_legal=None,
 ) -> dict:
     """Envoie un glisser-deposer (`input swipe`) et enregistre la pose en attente
     dans `pending_tracker` SANS bloquer la boucle de decision (0 ms d'attente).
@@ -2571,7 +2617,7 @@ def execute_async_play(
     guard_note = None
     try:
         import placement_guard
-        col, row, guard_note = placement_guard.guard_placement(card_id, col, row, owner, raw_before)
+        col, row, guard_note = placement_guard.guard_placement(card_id, col, row, owner, raw_before, is_legal=is_legal)
     except Exception:
         pass
     if guard_note:
@@ -3164,9 +3210,10 @@ class MatchAutomator:
             print(f"[GEMS] tap lost: {error}. The gems stay counted", flush=True)
         self._save_unknown(shot)
 
-    def start_first_match(self, wait_s: float = 12.0) -> bool:
+    def start_first_match(self, wait_s: float = 12.0, *, paid_only: bool = False) -> bool:
         """PLAY was pressed with no battle on: start one from the home page, a challenge page or an end screen.
-        The page can be any page here, the shop too: only these two are touched, once recognised."""
+        The page can be any page here, the shop too: only these two are touched, once recognised. `paid_only`: the
+        first battle is left to the player, only a challenge entry that the gem limit allows is taken."""
         if self._in_battle():
             return True
         deadline = time.monotonic() + wait_s
@@ -3177,9 +3224,12 @@ class MatchAutomator:
                 return True
             if self.gem_limit and self._asks_gems(kind):
                 if not self._pay_entry(kind, stop=False):
-                    break
+                    print("[AUTO-UI] The entry was not paid: open the battle yourself, the AI then plays", flush=True)
+                    return False
                 if self._entry_paid_at is not None:
                     return self.quick_rematch()
+            elif paid_only:
+                return False
             elif kind == "popup":
                 self._close_popup()
             elif kind == "trophy_ok":
@@ -3554,7 +3604,6 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="How many times --stop-after-losses is ignored. Spends no gem, despite its name.")
     parser.add_argument("--stop-after-losses", type=int, default=3,
                         help="Arret apres N defaites consecutives (0 = jamais, joue toutes les parties demandees).")
-    parser.add_argument("--allow-unknown-semantics", action="store_true")
     parser.add_argument("--emotes", default="off", help="Emote mode: off, nice_low, nice_medium, random.")
     parser.add_argument("--emote-button", default="",
                         help="X,Y of the button that opens the emote menu, in pixels of a 900x2000 screen.")
@@ -4173,6 +4222,13 @@ def game_mode_of_refs(refs) -> dict:
     return out
 
 
+def battle_mode(arena: str | None, refs) -> str | None:
+    """"Trophy Road", "Challenge", "Friendly Battle"... None when the reader does not say (Null's)."""
+    from tick_recorder import mode_of
+    gm = game_mode_of_refs(refs)
+    return mode_of(arena, gm.get("game_mode"), gm.get("mode_template"))
+
+
 def installed_version(adb, serial: str, package: str) -> str | None:
     """Version code of the game on the emulator: the readers with root do not know it."""
     try:
@@ -4272,7 +4328,7 @@ def run_single_match(
 
     opponent_tracker = OpponentDeckTracker(1 - owner)
     opponent_tracker.update(raw)
-    trophies_start = _player(raw, owner).get("trophies")      # only the ADB reader of Clash Royale gives it
+    trophies_start, trophies_enemy = (_player(raw, side).get("trophies") for side in (owner, 1 - owner))   # Clash Royale only
 
     placeholder = tuple(range(26000000, 26000008))
     decks = [placeholder, placeholder]
@@ -4502,7 +4558,6 @@ def run_single_match(
         "mode": "observe-only" if args.observe_only else "touch", "owner": owner,
         "checkpoint_sha256": loaded.checkpoint_sha256, "geometry": geometry.to_dict(),
         "decks": decks, "start_tick": first.tick, "gate": identity,
-        "strict_semantics": not args.allow_unknown_semantics,
         "rich_telemetry": use_rich,
         "async_play": not bool(getattr(args, "sync_confirm", False)),
         "deterministic": not bool(getattr(session, "sample", use_sample)),
@@ -4514,6 +4569,16 @@ def run_single_match(
         deck_note = _gs_deck_note(session, loaded, first_raw, owner)
         if deck_note:
             _diag(out, deck_note)
+    elif hasattr(session, "knows_card"):
+        import name_maps
+        real = {v: k for k, v in unknown_card_map.items()}       # a card newer than the tables is shown as another one
+        new = []
+        for c in decks[owner]:
+            n, shown = name_maps.card_name(real.get(c, c)), name_maps.card_name(c)
+            if n and not session.knows_card(n):
+                new.append(f"{n} (it takes it for {shown})" if shown and shown != n and session.knows_card(shown) else n)
+        if new:
+            _diag(out, f"[DECK] WARNING: this model does not know {', '.join(new)}: it plays it badly or never")
     live = None                               # affichage seulement (fenetre compacte), jamais donne au modele
     try:
         from live_view import LiveView, pretty
@@ -4525,11 +4590,12 @@ def run_single_match(
     # The same battle goes on after an interruption: keep its log and its counts.
     kept = dict(tally) if tally and "tick" in tally and first.tick >= tally["tick"] else {}
     if hasattr(session, "resume"):
-        session.resume(kept.get("session"))         # CRYPtonite: its memory of the battle
+        session.resume(kept.get("session"))         # CRYPtonite, Mastermind: their memory of the battle
     decisions, plays = kept.get("decisions", 0), kept.get("plays", 0)
     confirmed_plays, failed_plays = kept.get("confirmed", 0), kept.get("failed", 0)
     elixir_sum = kept.get("elixir_sum", 0.0)
     full_elixir_since: float | None = None
+    pace = GamePace()
     last_decided_tick = -1
     first_decision_tick = 90
     ended = False
@@ -4657,6 +4723,8 @@ def run_single_match(
                         continue             # the battle ended during the wait: no tap on the end screen
                     if v4_view is not None:
                         v4_view.update(first_raw)
+            if pace.add(int(first.tick), frame_t):
+                print("[SLOW] MuMu runs slowly on this PC: some cards may be lost. Close the other heavy programs.", flush=True)
             me_now = next(p for p in first.players if p.owner == owner)
             if not gs_model:
                 update_view(first_raw)
@@ -4675,11 +4743,13 @@ def run_single_match(
             )
             try:
                 if hasattr(session, "raw"):
-                    session.raw = first_raw   # GolemSmash : trame brute (main, deck, parametres de carte)
+                    session.raw = first_raw   # GolemSmash, Plan C, cr-rl, Buttercup : trame brute (main, deck, parametres de carte)
                 if hasattr(session, "rich"):
                     session.rich = getattr(probe, "last_rich", None)
                 if hasattr(session, "blocked_cells"):   # GolemSmash builds its own placement mask: give it the cells closed after a failed play
                     session.blocked_cells = tuple(c for c in list(pending_tracker.blocked_cells) if pending_tracker.is_cell_blocked(*c))
+                if hasattr(session, "note_lost"):       # Mastermind remembers its last move: not one that never landed
+                    session.note_lost(pending_tracker.lost)
                 decision = session.decide(v4_view.apply(first) if v4_view else first, force_act=force_act)
             except Exception as decide_err:
                 msg = f"{type(decide_err).__name__}: {decide_err}"
@@ -4774,6 +4844,8 @@ def run_single_match(
                             guard["illegal"] += 1
                             guard["in_a_row"] += 1
                             entry["blocked"] = "illegal_tile"
+                            if hasattr(session, "note_given"):
+                                session.note_given(action, {"failed": True})
                             record["actions"].append(entry)
                             _diag(out, f"[GUARD] not played: slot {int(action.hand_slot) + 1} -> tile "
                                        f"({int(col)}, {int(row)}) is far from any legal tile for this card now")
@@ -4801,6 +4873,7 @@ def run_single_match(
                             hand_slot=int(action.hand_slot), col=int(col), row=int(row),
                             offset=(getattr(action, "subcell_offset", None) if v4_view else None),
                             execute_tick=int(first.tick) + offs,
+                            is_legal=lambda c, r: _tile_is_legal(first, int(action.hand_slot), c, r),
                         )
                     entry["touches"] = t_rec
                     plays += 1
@@ -4829,7 +4902,7 @@ def run_single_match(
                     entry["touches"] = t_rec
                     plays += 1
                     played_in_step += 1
-                if "touches" in entry and hasattr(session, "note_given"):      # CRYPtonite: the move really given, for its memory
+                if "touches" in entry and hasattr(session, "note_given"):      # CRYPtonite, Mastermind: the move really given, for their memory
                     session.note_given(action, entry["touches"])
                 record["actions"].append(entry)
             emote_now = False
@@ -4877,8 +4950,11 @@ def run_single_match(
                       f"live-status {live_ms:.0f} ms | decision {decision.inference_ms:.0f} ms | "
                       f"touches {record.get('touch_ms', 0):.0f} ms")
             log.write_record(record)
-            if not sync_confirm and hasattr(touch, "note_results"):      # Rootless: lost cards slow the touches down
-                touch.note_results(pending_tracker.confirmed_count, pending_tracker.expired_count)
+            if hasattr(touch, "note_results"):      # lost cards: slower touches (Rootless), or another way to touch
+                if sync_confirm:
+                    touch.note_results(confirmed_plays, failed_plays)
+                else:
+                    touch.note_results(pending_tracker.confirmed_count, pending_tracker.expired_count)
             if tally is not None:
                 tally.update(
                     tick=first.tick, decisions=decisions, plays=plays, elixir_sum=elixir_sum,
@@ -5056,7 +5132,8 @@ def run_single_match(
         # The whole deck on Null's (both decks are visible), the cards seen so far on Clash Royale.
         "opponent_deck": [int(c["cardId"]) for c in opponent_cards],
         "opponent_deck_forms": [_deck_slot_form(c) for c in opponent_cards],
-        "trophies_start": trophies_start,
+        "trophies_start": trophies_start, "trophies_enemy": trophies_enemy,
+        "battle_mode": battle_mode(battle_info.get("mode_name"), battle_info.get("refs")),
         "placement": _placement_summary(pending_tracker, out),
         "emote_mode": str(getattr(args, "emotes", "off") or "off"),
         "emotes_sent": emote_engine.count if emote_engine is not None else 0,
@@ -5210,22 +5287,29 @@ def _load_model_raw(checkpoint, device: str):
         except FileNotFoundError as error:       # third_party/mastermind is missing
             raise BridgeError(str(error)) from error
     elif is_buttercup_checkpoint(checkpoint):
+        cpu_threads.pytorch()
         loaded = load_buttercup_checkpoint(checkpoint, device=device)
     elif is_planc_checkpoint(checkpoint):
+        cpu_threads.pytorch()
         loaded = load_planc(checkpoint, device=device)
     elif is_cr_rl_checkpoint(checkpoint):
+        cpu_threads.pytorch()
         loaded = load_cr_rl_checkpoint(checkpoint, device=device)
     else:
         from native_runner.training.v4.policy_session import load_policy_v4
+        cpu_threads.pytorch()
         loaded = load_policy_v4(checkpoint, device=device)
     return loaded
 
 
-def _rating_after_match(rating: Any, automator: "MatchAutomator", won: bool | None) -> str | None:
-    """Session stop rules: reads the +/- trophies (or medals) on the end screen before Play Again is tapped,
+def _rating_after_match(rating: Any, automator: "MatchAutomator", won: bool | None, res: dict | None = None) -> str | None:
+    """Session stop rules: finds the +/- trophies (or medals) of the battle before Play Again is tapped,
     adds it to the session and returns the reason to stop now, if any. Prints RATING = {...} for the app."""
     import session_rules as _sr
-    rc = rating.rc
+    rc, res = rating.rc, res or {}
+    if rc.ladder in _sr.MODES and res.get("battle_mode") not in (None, *_sr.MODES[rc.ladder]):
+        print(f"[SESSION] {res['battle_mode']}: no {_sr.LADDERS[rc.ladder][1]} change", flush=True)
+        return _sr.rating_stop_reason(rc, rating.tracker)      # the game's own count may already meet a rule
     unit = _sr.LADDERS[rc.ladder][1]
     if won is None:
         print(f"[SESSION] no winner reported: {unit} change not counted", flush=True)
@@ -5245,8 +5329,10 @@ def _rating_after_match(rating: Any, automator: "MatchAutomator", won: bool | No
         if automator._friendly_result():
             print(f"[SESSION] friendly battle: no {unit} change", flush=True)
             return None
-        delta = None
-        for wait in (1.2, 1.5):               # the +/- number animates in: two tries
+        known = _sr.trophy_change(res.get("trophies_start"), res.get("trophies_enemy"), won) \
+            if rc.ladder == "trophies" and res.get("battle_mode") else None
+        delta = known if won else None        # a loss is read all the same: the game takes less at a trophy gate
+        for wait in () if delta is not None else (1.2, 1.5):      # the +/- number animates in: two tries
             time.sleep(wait)
             shot = automator._screen()
             if shot is None:
@@ -5258,13 +5344,12 @@ def _rating_after_match(rating: Any, automator: "MatchAutomator", won: bool | No
                 seen = f"error: {ocr_err}"
             if delta is not None:
                 break
+        if known is not None and (delta is None or delta < known):
+            delta = known
         if delta is None:
             rating.tracker.unread += 1
-            print("RATING = " + json.dumps(rating.status(None, seen)), flush=True)
-            print(f"[SESSION] could not read the {unit} change on the end screen ({seen[:80]})", flush=True)
-            if rc.floor_on and rc.floor:
-                return f"{unit} change unreadable while floor protection is on"
-            return _sr.rating_stop_reason(rc, rating.tracker)      # the game's own count may already meet a rule
+            delta = _sr.usual_change(rc, rating.tracker, won)
+            print(f"[SESSION] could not read the {unit} change on the end screen, counted as {delta:+d} ({seen[:80]})", flush=True)
     reason = rating.apply(delta)
     print("RATING = " + json.dumps(rating.status(delta, seen)), flush=True)
     return reason
@@ -5328,10 +5413,9 @@ def run(args: argparse.Namespace) -> dict:
         gate = Gate(probe, Path(args.probe), args.libg_build_id, strict=not args.no_strict_gate)
         identity = gate.verify_start()
         print(f"probe attested: {identity['attestation'].get('libg_build_id')} (device={args.device})", flush=True)
-        if not getattr(args, "no_record", False):          # kept with the recorded battles
-            nulls = _is_nulls_probe(args)
-            probe._build = {"version": installed_version(args.adb, args.serial, "nullsroyale.rel.free" if nulls else "com.supercell.clashroyale"),
-                            "abi": None if nulls else "x86_64"}
+        nulls = _is_nulls_probe(args)                      # kept with the recorded battles
+        probe._build = {"version": installed_version(args.adb, args.serial, "nullsroyale.rel.free" if nulls else "com.supercell.clashroyale"),
+                        "abi": None if nulls else "x86_64"}
 
     loaded = _load_model(args.checkpoint, args.device)
     if getattr(loaded, "is_golemsmash", False) and not (getattr(loaded, "is_mastermind", False) or getattr(loaded, "is_cryptonite", False)):
@@ -5368,20 +5452,31 @@ def run(args: argparse.Namespace) -> dict:
     automator = MatchAutomator(touch, geometry, max_gem_restarts=args.max_gem_restarts,
                                gem_limit=getattr(args, "gem_limit", 0), probe=probe,
                                loss_limit=getattr(args, "stop_after_losses", 3))
-
-    rating = None
-    if getattr(args, "rating_rules", ""):
+    import session_rules as _sr
+    with _LIVE_LOCK:
+        _LIVE.update(args=args, automator=automator, rating=None)
+        if getattr(args, "rating_rules", ""):
+            try:
+                rc = _sr.RuleConfig.from_dict(json.loads(args.rating_rules))
+                if rc.active:
+                    _LIVE["rating"] = _sr.SessionRating(rc)
+            except Exception as rules_err:
+                print(f"[SESSION] stop rules off: {rules_err}", flush=True)
+        waiting = _LIVE.pop("waiting", None)        # what the player changed while the model was loading
+        if waiting:
+            try:
+                print(f"[SETTINGS] now: {', '.join(_apply_live_settings(waiting))}", flush=True)
+            except Exception as error:
+                print(f"[SETTINGS] not applied: {error}", flush=True)
+        rating = _LIVE["rating"]
+    if rating is not None and rating.rc.active:
         try:
-            import session_rules as _sr
-            rc = _sr.RuleConfig.from_dict(json.loads(args.rating_rules))
-            if rc.active:
-                rating = _sr.SessionRating(rc)
-                print(f"[SESSION] stop rules on {_sr.LADDERS[rc.ladder][1]}: {json.dumps(rc.to_dict())}", flush=True)
-                already = rating.start_reason()
-                if already and not args.observe_only and not automator._in_battle():    # never drop a battle under way
-                    print(f"AUTO STOP: {already}", flush=True)
-                    touch.close()
-                    return {"matches": []}
+            print(f"[SESSION] stop rules on {_sr.LADDERS[rating.rc.ladder][1]}: {json.dumps(rating.rc.to_dict())}", flush=True)
+            already = rating.start_reason()
+            if already and not args.observe_only and not automator._in_battle():    # never drop a battle under way
+                print(f"AUTO STOP: {already}", flush=True)
+                touch.close()
+                return {"matches": []}
         except Exception as rules_err:
             print(f"[SESSION] stop rules off: {rules_err}", flush=True)
 
@@ -5396,12 +5491,18 @@ def run(args: argparse.Namespace) -> dict:
         # Light lance pendant que l'ecran de fin (Rejouer / OK) est affiche : rien ne demarrerait sinon.
         print("[AUTO-UI] End screen at start: tapping Play Again", flush=True)
         automator.start_next_match(last_won=None)
+    elif args.auto_ui and not args.observe_only and automator.gem_limit and not automator._in_battle() \
+            and automator._asks_gems(automator._screen_kind()):
+        # PLAY on a challenge that is over ("Restart 100 gems"): the budget given is for this, the AI used to wait for ever.
+        print("[GEMS] A challenge entry is on the screen: reading its price", flush=True)
+        automator.start_first_match(paid_only=True)
     if automator.stop_reason:
         touch.close()
         return {"matches": []}
     try:
-        for match_idx in range(total_matches):
-            match_dir = base_dir if total_matches == 1 else (base_dir / f"match_{match_idx + 1:02d}")
+        match_idx = -1
+        while (match_idx := match_idx + 1) < total_matches:
+            match_dir = base_dir if total_matches == 1 and match_idx == 0 else (base_dir / f"match_{match_idx + 1:02d}")
             print(f"MATCH {match_idx + 1}/{total_matches}", flush=True)
             res, force_owner, force_tick, tally, rounds, switches = None, None, 0, {}, 1, 0
             while res is None:
@@ -5451,10 +5552,11 @@ def run(args: argparse.Namespace) -> dict:
                         raise
                     res = res or {"terminated": False, "won": None, "error": str(error)}
             results.append(res)
-            if rating is not None and res.get("terminated") and not args.observe_only:
+            total_matches, rating = max(1, int(args.loop_matches)), _LIVE["rating"]      # the player may have changed them
+            if rating is not None and rating.rc.active and res.get("terminated") and not args.observe_only:
                 try:
                     rating.sync(res.get("trophies_start"))
-                    reason = _rating_after_match(rating, automator, res.get("won"))
+                    reason = _rating_after_match(rating, automator, res.get("won"), res)
                 except Exception as rating_err:
                     reason = None
                     print(f"[SESSION] rating not read: {rating_err}", flush=True)
@@ -5479,8 +5581,11 @@ def run(args: argparse.Namespace) -> dict:
                 # About 15 minutes for a game or a server that hangs: a battle that starts after the bot has given up
                 # is played by nobody, and lost. A friend is not asked more than before.
                 tries = 3 if automator.friendly is True else 12
+
+                def unwanted() -> bool:        # auto-play switched off, or fewer battles asked, since the last one
+                    return not args.auto_ui or match_idx + 1 >= max(1, int(args.loop_matches))
                 for attempt in range(tries):
-                    if started or _FINISH["asked"] or automator.stop_reason:
+                    if started or _FINISH["asked"] or automator.stop_reason or unwanted():
                         break
                     print(f"[AUTO-UI] No new battle, retry {attempt + 1}/{tries}...", flush=True)
                     automator.start_next_match(last_won=None)
@@ -5494,10 +5599,16 @@ def run(args: argparse.Namespace) -> dict:
                 if not started and _FINISH["asked"]:
                     print("[AUTO-UI] Stop after this match: no new battle", flush=True)
                     break
+                if not started and unwanted():
+                    print("[AUTO-UI] Your settings ask for no other battle: the AI stops here", flush=True)
+                    break
                 if not started:
                     print(f"AUTO STOP: could not start a new battle after {tries + 1} tries "
                           f"({match_idx + 1}/{total_matches} matches played)", flush=True)
                     break
+        else:
+            if args.auto_ui and not args.observe_only and total_matches > 1:
+                print(f"[AUTO-UI] {total_matches} matches played, the number asked in the settings: the AI stops here", flush=True)
     finally:
         touch.close()
 
@@ -5506,6 +5617,42 @@ def run(args: argparse.Namespace) -> dict:
 
 _STOP_LOCKS: list = []          # verrous des gestes en cours (IpcTouch.gesture_lock)
 _FINISH = {"asked": False}      # "Stop after this match" coche dans l'appli
+_LIVE: dict = {"args": None, "automator": None, "rating": None}      # what the settings changed during a session act on
+_LIVE_LOCK = threading.RLock()
+
+
+def _apply_live_settings(values: dict) -> list[str]:
+    """Settings the player changed while the AI plays. The gem limit counts at once, the others from the next choice."""
+    import session_rules as _sr
+
+    args, automator, done = _LIVE["args"], _LIVE["automator"], []
+    if args is None or automator is None:      # still starting (the model loads): run() applies them when it is ready
+        _LIVE.setdefault("waiting", {}).update(values)
+        return done
+    if type(values.get("gem_limit")) is int:
+        automator.gem_limit = max(0, values["gem_limit"])
+        done.append(f"gem limit {automator.gem_limit}")
+    if isinstance(values.get("autoplay"), bool):
+        args.auto_ui = values["autoplay"]
+        done.append(f"auto-play {'on' if args.auto_ui else 'off'}")
+    if type(values.get("matches")) is int:
+        args.loop_matches = max(1, values["matches"])
+        done.append(f"{args.loop_matches} matches")
+    if isinstance(values.get("stop3"), bool):
+        automator.loss_limit = 3 if values["stop3"] else 0
+        done.append(f"stop after 3 losses {'on' if automator.loss_limit else 'off'}")
+    if isinstance(values.get("record_replays"), bool):
+        args.no_record = not values["record_replays"]
+        done.append(f"recording {'off' if args.no_record else 'on'} from the next battle")
+    if set(values) & set(_sr.CFG_KEYS):
+        rc = _sr.RuleConfig.from_cfg(values)
+        rating = _LIVE["rating"]
+        if rating is not None:
+            rating.change_rules(rc)             # even with every rule off: the total stays for when one comes back
+        elif rc.active:
+            _LIVE["rating"] = _sr.SessionRating(rc)
+        done.append("stop rules")
+    return done
 
 
 def _watch_stop_requests() -> None:
@@ -5525,6 +5672,14 @@ def _watch_stop_requests() -> None:
                     break
                 if word in ("finish on", "finish off"):
                     _FINISH["asked"] = word == "finish on"
+                if word.startswith("set "):
+                    try:
+                        with _LIVE_LOCK:
+                            done = _apply_live_settings(json.loads(word[4:]))
+                        if done:
+                            print(f"[SETTINGS] now: {', '.join(done)}", flush=True)
+                    except Exception as error:             # a setting that is not understood never stops the AI
+                        print(f"[SETTINGS] not applied: {error}", flush=True)
             # no more input: the application was closed or crashed, the AI must not go on without a STOP button
         except Exception:
             pass
