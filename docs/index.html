@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Light AI — Free Clash Royale AI for Windows</title>
+  <meta name="description" content="Free and open-source Clash Royale AI desktop client for Windows. Run community models locally on MuMu Player 12 and review every battle.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="bolt" viewBox="0 0 30 36">
+      <path fill="#211844" d="M14 0h16v5h-3v5h-3v3h5v6h-4v4h-4v4h-5v4h-5v5H4v-7h3v-6H0v-6h3v-4h3V8h4V4h4z"/>
+      <path fill="#ffbe2d" d="M16 3h10v1h-3v5h-3v5h-2v2h8v2h-4v4h-4v4h-4v3h-4v-2h2v-7H3v-2h3v-4h3V9h4V6h3z"/>
+      <path fill="#fff38a" d="M16 3h9v2h-7v4h-4v4h-3v4H7v-3h2V9h4V6h3z"/>
+    </symbol>
+    <symbol id="win" viewBox="0 0 22 22">
+      <path fill="currentColor" d="M1 1h9v9H1zm11 0h9v9h-9zM1 12h9v9H1zm11 0h9v9h-9z"/>
+    </symbol>
+  </svg>
+
+  <main>
+    <section class="hero-wrap">
+      <header>
+        <a class="brand" href="#"><svg aria-hidden="true"><use href="#bolt"/></svg>Light AI</a>
+        <nav>
+          <a href="#setup">Quick start</a>
+          <a href="https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI">GitHub ↗</a>
+        </nav>
+        <a class="discord" href="https://discord.gg/cQN77Ngv7"><img src="assets/discord.svg" alt="">Join Discord</a>
+      </header>
+
+      <div class="hero">
+        <div class="intro">
+          <a class="release" href="https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest">
+            <i></i> Light AI v1.6.3 <span>·</span> Free &amp; open source
+          </a>
+          <h1>Clash Royale<br><em>on autopilot.</em></h1>
+          <p>Watch AI play your deck in real time. Try community models, see every move, and review your battles right on your PC.</p>
+          <div class="actions">
+            <a class="download" href="https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/download/v1.6.3/LightAI-Setup-1.6.3.exe">
+              <svg aria-hidden="true"><use href="#win"/></svg>Download for Windows
+            </a>
+            <a class="jump" href="#setup">Quick start <b>↓</b></a>
+          </div>
+          <small>Requires MuMu Player 12 &nbsp;·&nbsp; Practice only</small>
+        </div>
+
+        <div class="art">
+          <button type="button" class="preview" aria-label="View the full Light AI desktop screenshot">
+            <img src="assets/client.webp" alt="Light AI play screen">
+          </button>
+          <button type="button" class="caption">View client <span>⤢</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup">
+      <div class="guide">
+        <div>
+          <h2>Quick start</h2>
+          <p>From download to your first practice battle.</p>
+        </div>
+        <aside>For research and practice only. Bots violate game rules and can get your account banned. Avoid Ladder and online matchmaking.</aside>
+      </div>
+
+      <details open>
+        <summary>Install Light AI</summary>
+        <div class="step-body">
+          <ol>
+            <li>On your Windows PC, <a class="installer" href="https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/download/v1.6.3/LightAI-Setup-1.6.3.exe">download Light AI</a>. Press <strong>Ctrl + J</strong> in your browser to find the download.</li>
+            <li>Open <strong>LightAI-Setup-1.6.3.exe</strong> and follow the installer. Python is included. The installer is unsigned — if Windows SmartScreen warns you, verify the file came from the <a href="https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest">official release</a>, then click <strong>More info</strong> → <strong>Run anyway</strong>.</li>
+          </ol>
+          <figure class="step-shot">
+            <button type="button" class="shot-btn" data-src="assets/step1-install.svg" data-alt="Windows SmartScreen prompt showing More info and Run anyway">
+              <img src="assets/step1-install.svg" alt="Windows SmartScreen prompt showing More info and Run anyway" loading="lazy">
+              <span class="zoom-badge">Zoom ⤢</span>
+            </button>
+            <figcaption>If Windows warns about an unsigned installer, click More info → Run anyway.</figcaption>
+          </figure>
+        </div>
+      </details>
+
+      <details>
+        <summary>Set up MuMu Player 12</summary>
+        <div class="step-body">
+          <ol>
+            <li>Download and install <a href="https://www.mumuplayer.com/">MuMu Player 12</a>. It runs Android games on Windows.</li>
+            <li>Open MuMu’s settings. Under <strong>Display</strong>, choose <strong>Custom</strong> resolution and enter <strong>900</strong> for width and <strong>2000</strong> for height. Click <strong>Save &amp; Restart</strong>.</li>
+            <li>Inside MuMu, open Google Play, sign in and install Clash Royale. Open the game and leave it on the main screen.</li>
+          </ol>
+          <figure class="step-shot">
+            <button type="button" class="shot-btn" data-src="assets/step2-mumu.svg" data-alt="MuMu Player 12 Display settings set to Custom 900 by 2000">
+              <img src="assets/step2-mumu.svg" alt="MuMu Player 12 Display settings set to Custom 900 by 2000" loading="lazy">
+              <span class="zoom-badge">Zoom ⤢</span>
+            </button>
+            <figcaption>MuMu Device Settings → Display → Custom → 900 × 2000.</figcaption>
+          </figure>
+        </div>
+      </details>
+
+      <details>
+        <summary>Choose the AI that plays your deck</summary>
+        <div class="step-body">
+          <ol>
+            <li>Open Light AI from the Windows Start menu. Select <strong>Clash Royale</strong> on the left, then open <strong>Models &amp; Bridges</strong>.</li>
+            <li>A model decides which cards to play. For your first test, click <strong>Install</strong> beside an any-deck model such as Mastermind v1 and wait for it to finish.</li>
+            <li>Go back to <strong>Play</strong> and select the model you installed under <strong>Configuration → Model</strong>.</li>
+          </ol>
+          <figure class="step-shot">
+            <button type="button" class="shot-btn" data-src="assets/step3-model.webp" data-alt="Light AI client highlighting Clash Royale, Models and Bridges, and the Model dropdown">
+              <img src="assets/step3-model.webp" alt="Light AI client highlighting Clash Royale, Models and Bridges, and the Model dropdown" loading="lazy">
+              <span class="zoom-badge">Zoom ⤢</span>
+            </button>
+            <figcaption>Install a model in Models &amp; Bridges, then pick it in Play.</figcaption>
+          </figure>
+        </div>
+      </details>
+
+      <details>
+        <summary>Run a practice battle</summary>
+        <div class="step-body">
+          <ol>
+            <li>Click <strong>Check MuMu</strong> in Light AI and confirm <strong>MuMu · Ready</strong> under System Status. If the game isn’t found, check that only one MuMu window is running and the game has finished loading.</li>
+            <li>Turn off <strong>Auto-play (next match)</strong>. Start a Training Camp battle in Clash Royale, then click <strong>PLAY</strong> in Light AI. It doesn’t check the battle type for you.</li>
+            <li>Click <strong>Stop AI</strong> (or press <strong>F5</strong>) to finish. Open <strong>Match history</strong> to review your session.</li>
+          </ol>
+          <figure class="step-shot">
+            <button type="button" class="shot-btn" data-src="assets/step4-play.webp" data-alt="Light AI Play screen highlighting System Status, Auto-play toggle, and Play/Stop button">
+              <img src="assets/step4-play.webp" alt="Light AI Play screen highlighting System Status, Auto-play toggle, and Play/Stop button" loading="lazy">
+              <span class="zoom-badge">Zoom ⤢</span>
+            </button>
+            <figcaption>Verify MuMu is Ready, keep Auto-play off for practice, and press PLAY.</figcaption>
+          </figure>
+        </div>
+      </details>
+
+      <footer>Need help with a step? <a href="https://discord.gg/cQN77Ngv7">Ask in Discord ↗</a></footer>
+    </section>
+  </main>
+
+  <dialog>
+    <button type="button" aria-label="Close screenshot">×</button>
+    <img src="assets/source.jpg" alt="Light AI desktop client beside MuMu">
+  </dialog>
+
+  <script>
+    const modal = document.querySelector('dialog');
+    const modalImg = modal.querySelector('img');
+    function openLightbox(src, alt) {
+      modalImg.src = src;
+      modalImg.alt = alt;
+      modal.showModal();
+    }
+    document.querySelectorAll('.art button').forEach(b => {
+      b.onclick = () => openLightbox('assets/source.jpg', 'Light AI desktop client beside MuMu');
+    });
+    document.querySelectorAll('.shot-btn').forEach(b => {
+      b.onclick = () => openLightbox(b.dataset.src, b.dataset.alt);
+    });
+    modal.onclick = () => modal.close();
+  </script>
+</body>
+</html>
