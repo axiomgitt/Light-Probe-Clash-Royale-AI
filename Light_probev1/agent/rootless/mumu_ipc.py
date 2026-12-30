@@ -261,6 +261,18 @@ class MuMuIpcClient:
                     return np.ascontiguousarray(rgba[::-1, :, :3])
                 raise RuntimeError('MuMu IPC display dimensions changed during capture.')
 
+    def capture_into(self, rgba: np.ndarray) -> bool:
+        """The screen into the caller's (height, width, 4) uint8 array: RGBA, bottom row first. For continuous capture: no copy,
+        no size probe. False when the display does not have that size (any more)."""
+        h, w = rgba.shape[:2]
+        with self._lock:
+            dll, handle, shared = self._require_handle_locked()
+            with shared.lock:
+                out_w, out_h = ctypes.c_int(w), ctypes.c_int(h)
+                buf = rgba.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte))
+                rc = int(dll.nemu_capture_display(handle, self.display_id, rgba.nbytes, ctypes.byref(out_w), ctypes.byref(out_h), buf))
+                return rc == 0 and (out_w.value, out_h.value) == (w, h)
+
     def touch_down(self, x: int, y: int) -> None:
         with self._lock:
             dll, handle, shared = self._require_handle_locked()

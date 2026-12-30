@@ -327,6 +327,7 @@ tr.on td{background:var(--srf2)}
 #mode-off[hidden]{display:none}
 .upn{white-space:pre-line;max-height:min(300px,40vh);overflow:auto;padding:8px 10px;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);user-select:text}
 input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allowed}
+.phqr{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0}.phqr>div{flex:1 1 200px;background:#0f1319;border:1px solid var(--line2);border-radius:10px;padding:12px;text-align:center;font-size:12px}.phqr svg{display:block;width:100%;max-width:180px;margin:8px auto;border-radius:6px}.phqr .mono{user-select:text;overflow-wrap:anywhere}.phfw{margin-left:8px;font-size:12px}.phfw.open{color:var(--ok)}.phfw.closed,.phfw.blocked{color:var(--bad)}.phkey{font-size:17px;letter-spacing:.06em;user-select:text}
 .dlgt details{margin-top:8px}.dlgt summary{cursor:pointer;text-decoration:underline;width:max-content}
 </style>
 </head>
@@ -341,7 +342,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
     <div class="lock" title="World locked while a session is running"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Locked</div>
   </nav>
   <aside class="side">
-    <div class="brand"><div class="logo"><img src="assets/light_logo.jpg" alt=""></div><div><b>Light <i>AI</i></b><small id="sideworld">World · Clash Royale</small></div></div>
+    <div class="brand"><div class="logo"><img src="assets/light_logo.jpg" alt=""></div><div><b translate="no">Light <i>AI</i></b><small id="sideworld">World · Clash Royale</small></div></div>
     <button class="nav" data-p="play"><svg viewBox="0 0 24 24"><path d="M7 4l12 8-12 8V4z"/></svg>Play</button>
     <button class="nav" data-p="models"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg>Models &amp; Bridges</button>
     <button class="nav" data-p="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Match history</button>
@@ -445,6 +446,8 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
             <button class="scat" role="tab" id="st-ai" data-cat="ai" aria-controls="sp-ai" aria-selected="false" tabindex="-1">AI<small>How it plays, processor</small></button>
             <button class="scat" role="tab" id="st-touch" data-cat="touch" aria-controls="sp-touch" aria-selected="false" tabindex="-1">Touches &amp; emotes<small>Finger style, emotes</small></button>
             <button class="scat" role="tab" id="st-replays" data-cat="replays" aria-controls="sp-replays" aria-selected="false" tabindex="-1">Battle replays<small>Record, share</small></button>
+            <button class="scat" role="tab" id="st-phone" data-cat="phone" aria-controls="sp-phone" aria-selected="false" tabindex="-1">Phone<small>Watch and control</small></button>
+            <button class="scat" role="tab" id="st-lang" data-cat="lang" aria-controls="sp-lang" aria-selected="false" tabindex="-1">Language<small>English, Español</small></button>
             <button class="scat" role="tab" id="st-app" data-cat="app" aria-controls="sp-app" aria-selected="false" tabindex="-1">App &amp; updates<small>Updates, window, sound</small></button>
             <button class="scat" role="tab" id="st-check" data-cat="check" aria-controls="sp-check" aria-selected="false" tabindex="-1">Check setup<small>Find what is wrong</small></button>
           </div>
@@ -515,6 +518,25 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
               <div class="tg"><span>Share my battles<small>Optional. Sends all recorded battles, old ones too, to help train better AI. <button type="button" id="tel-what" class="lnk">What is sent?</button></small></span><button class="sw" role="switch" data-sw="telemetry" aria-checked="false" aria-label="Share my battles"></button></div>
             </div>
             </div>
+            <div class="spanel" role="tabpanel" id="sp-phone" aria-labelledby="st-phone" hidden>
+            <div class="box"><h3>Phone <span class="note" id="ph-note">off</span></h3>
+              <div class="tg"><span>Use Light AI from the phone<small>Watch the game and control Light AI in the phone's browser. The PC and MuMu stay on: Windows does not go to sleep meanwhile</small></span><button class="sw" role="switch" data-sw="phone_on" aria-checked="false" aria-label="Use Light AI from the phone"></button></div>
+              <div class="tg"><span>Allow touching the game<small>Off = the phone can still press PLAY and STOP, but not touch the game screen</small></span><button class="sw" role="switch" data-sw="phone_touch" aria-checked="true" aria-label="Allow touching the game"></button></div>
+            </div>
+            <div class="box" id="ph-box" hidden><h3>Connect a phone</h3>
+              <div class="note">Scan the code with the phone's camera. Or type the address in its browser, then the key.</div>
+              <div class="phqr" id="ph-qr"></div>
+              <div class="tg"><span>Key<small>Do not show it to anyone: with it, a device on your network can control Light AI</small></span><b class="mono phkey" id="ph-key"></b></div>
+              <div class="tg"><span>New key<small>Disconnects every phone: they have to enter again</small></span><button class="btn" id="ph-new">Change the key</button></div>
+              <div class="tg"><span>Windows firewall<b class="phfw" id="ph-fw"></b><small>One click lets the phone in, at home and with Tailscale. Windows asks once: answer Yes on the PC. Only Light AI is allowed, and only for your own network</small></span><button class="btn" id="ph-open">Open the firewall</button></div>
+              <div class="note">If the phone still cannot open the page: check that it is on the same Wi-Fi as the PC, or that Tailscale is on in both.</div>
+            </div>
+            </div>
+            <div class="spanel" role="tabpanel" id="sp-lang" aria-labelledby="st-lang" hidden>
+            <div class="box"><h3>Language</h3>
+              <div class="tg"><span>Language of the window<small>The session activity is copied in English, so that anyone can help you</small></span><div class="seg" role="group" aria-label="Language of the window" data-segk="lang"><button data-v="en">English</button><button data-v="es">Español</button></div></div>
+            </div>
+            </div>
             <div class="spanel" role="tabpanel" id="sp-app" aria-labelledby="st-app" hidden>
             <div class="box"><h3>Updates <span class="note" id="up-note"></span></h3>
               <div class="tg"><span>New version<small id="up-desc">Light AI looks for a new version when it starts</small></span><button class="btn" id="up-btn">Check now</button></div>
@@ -546,7 +568,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
 </div>
 <div class="cw" id="cw-root">
   <svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs><symbol id="x-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="x-crown" viewBox="0 0 24 24"><path d="M2 5l5 4 5-7 5 7 5-4-2 12H4Zm2 14h16v3H4Z"/></symbol></defs></svg>
-  <header class="xh"><div class="xlogo"><img src="assets/light_logo.jpg" alt="">Light <b>AI</b></div><span class="xhead" id="c-head"></span>
+  <header class="xh"><div class="xlogo"><img src="assets/light_logo.jpg" alt="">Light <b translate="no">AI</b></div><span class="xhead" id="c-head"></span>
     <button class="ico" id="c-con" data-sw="c_log" aria-pressed="true" title="Show or hide the log" aria-label="Show or hide the log"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg></button>
     <button class="ico" id="c-pin" data-sw="top" aria-pressed="false" title="Keep on top of MuMu" aria-label="Keep on top"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 4H6l4-4-1-7zM12 14v7"/></svg></button>
     <button class="ico" id="c-full" title="Full window (Ctrl+M)" aria-label="Full window"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></header>
@@ -581,6 +603,8 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
   <h3 id="dlg-t"></h3><div id="dlg-b" class="dlgt"></div>
   <div class="dlga"><button class="btn" id="dlg-no">Cancel</button><button class="btn acc" id="dlg-ok"></button></div></div></div>
 
+<script src="i18n.js"></script>
+<script src="lang/es.js"></script>
 <script>
 (()=>{
 const W={cr:{name:"Clash Royale",probe:"Probe CR",sub:"Reads the game, plays with screen taps",logo:"assets/world_cr.png"},
@@ -597,7 +621,7 @@ async function call(name,...args){if(!api||typeof api[name]!=="function")return 
 window.addEventListener("error",e=>{console.error(e.error||e.message)});
 window.addEventListener("unhandledrejection",e=>{e.preventDefault();console.error(e.reason)});
 function toast(t,ms){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),ms||1800)}
-function setText(id,t){const e=$(id);if(e&&e.textContent!==t)e.textContent=t}
+function setText(id,t){const e=$(id);if(e&&I18N.textOf(e)!==t)e.textContent=t}
 
 /* ---------- static parts ---------- */
 function slotsInit(){$("slots").innerHTML=[0,1,2,3].map(i=>`<div class="slot dim" id="sl${i}"><div class="sn"><span id="sl${i}n">Slot ${i+1}</span><span id="sl${i}p">0%</span></div><div class="bar"><i id="sl${i}b" style="width:0"></i></div></div>`).join("")}
@@ -608,8 +632,8 @@ function renderModelSelect(){const sel=$("sel-model"),key=S.filtered.join("|");
   if(!S.filtered.length){if(sel.dataset.k!=="-"){sel.dataset.k="-";sel.innerHTML=`<option>No model yet</option>`}return}
   if(sel.dataset.k!==key){sel.dataset.k=key;fillSelect(sel,S.filtered,S.selected,modelLabel)}
   if(S.selected&&sel.value!==S.selected)sel.value=S.selected}
-function applyCfg(){const c=S.cfg;
-  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=lockWhy(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!gsLocked(k));b.disabled=!!lk;b.style.opacity=lk?".45":"";if(b.dataset.tip===undefined)b.dataset.tip=b.title;b.title=lk||b.dataset.tip});document.body.classList.toggle("nolog",c.c_log===false);logEnd();
+function applyCfg(){const c=S.cfg;I18N.set(c.lang);
+  document.querySelectorAll("[data-sw]").forEach(b=>{const k=b.dataset.sw,lk=lockWhy(k);b.setAttribute(b.classList.contains("ico")?"aria-pressed":"aria-checked",!!c[k]&&!gsLocked(k));b.disabled=!!lk;b.style.opacity=lk?".45":"";if(b.dataset.tip===undefined)b.dataset.tip=I18N.attrOf(b,"title");b.title=lk||b.dataset.tip});document.body.classList.toggle("nolog",c.c_log===false);logEnd();
   document.querySelectorAll("[data-num]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.num];const lk=lockWhy(i.dataset.num);i.disabled=!!lk;i.title=lk});
   document.querySelectorAll("[data-txt]").forEach(i=>{if(document.activeElement!==i)i.value=c[i.dataset.txt]});
   document.querySelectorAll("[data-segk]").forEach(g=>g.querySelectorAll("button").forEach(b=>{b.setAttribute("aria-pressed",c[g.dataset.segk]===b.dataset.v);b.disabled=g.dataset.segk==="mode"&&!!S.modeOff}));$("mode-off").hidden=!S.modeOff;
@@ -631,7 +655,7 @@ function renderSetup(r){const l=$("su-list");if(!r||!r.items){l.innerHTML="";ret
     return `<li class="${k}"><span class="m">${i.ok===true?"✓":i.ok===false?"✕":"!"}</span><span>${g}<b>${esc(i.name)}</b> <span class="d">${esc(i.detail)}</span></span>${i.fix&&i.ok!==true?`<span class="fx">${esc(i.fix)}</span>`:""}</li>`}).join("");
   const s=r.summary||{};setText("su-sum",`${s.text||""} · ${r.t||""}`);$("su-sum").style.color=s.bad?"var(--bad)":s.warn?"var(--warn)":"var(--ok)";
   $("su-copy").disabled=!r.report;S.setupReport=r.report||""}
-async function runSetup(btns){btns.forEach(b=>{b.disabled=true;b.dataset.o=b.textContent;b.textContent="⏳ Checking…"});
+async function runSetup(btns){btns.forEach(b=>{b.disabled=true;b.dataset.o=I18N.textOf(b);b.textContent="⏳ Checking…"});
   const r=await call("check_setup");btns.forEach(b=>{b.disabled=false;b.textContent=b.dataset.o});
   if(!r)return;if(r.error){toast(r.error);return}renderSetup(r);
   const s=r.summary||{};toast(s.bad?`${s.bad} problem${s.bad>1?"s":""} to fix: see Setup & settings › Check setup`:s.warn?"Ready, with warnings: see Setup & settings › Check setup":"Everything is ready");
@@ -668,10 +692,10 @@ function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
 function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="pg-"+p));
   document.querySelectorAll(".nav").forEach(b=>b.dataset.p===p?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
   setText("cp",{play:"Play",models:"Models & Bridges",history:"Match history",decks:"Deck copy",settings:"Setup & settings"}[p]);if(p==="decks")loadDecks();
-  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play")logEnd()}
+  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play")logEnd();if(p==="settings")loadPhone()}
 
 /* one settings category at a time; the last one chosen stays while the app is open */
-function showCat(k){S.scat=k;document.querySelectorAll(".scat").forEach(b=>{const on=b.dataset.cat===k;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;$("sp-"+b.dataset.cat).hidden=!on});$("pg-settings").scrollTop=0}
+function showCat(k){S.scat=k;document.querySelectorAll(".scat").forEach(b=>{const on=b.dataset.cat===k;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;$("sp-"+b.dataset.cat).hidden=!on});$("pg-settings").scrollTop=0;loadPhone()}
 
 /* ---------- confirm dialog (in the app, not a Windows dialog) ---------- */
 /* careful: "no" has the focus, so Enter or Space pressed by habit never accepts. ok "": nothing to accept, only the "no" button. The text is always shown from its start */
@@ -859,8 +883,18 @@ function renderCompactIn(r){const w=W[S.world],ss=r.session,n=r.neural,v=r.live|
   $("c-stbar").style.width=(ss.streak>0&&ss.best?Math.min(100,ss.streak*100/ss.best):0)+"%";
   setText("c-go-t",r.running?"STOP":"PLAY")}
 
+/* ---------- phone page: its tab in the settings (PC only) ---------- */
+const PH_KIND={home:["At home (Wi-Fi)","Phone on the same network as the PC"],tailscale:["Away from home (Tailscale)","Tailscale open on the phone, with the same account"]};
+function renderPhone(r){if(!r)return;S.phone=r;$("ph-box").hidden=!r.on;setText("ph-note",r.on?(r.phones?`on · ${r.phones} connected`:"on"):r.error?"could not start":"off");$("ph-note").style.color=r.on?"var(--ok)":r.error?"var(--bad)":"";
+  if(!r.on)return;setText("ph-key",r.key);setText("ph-fw",{open:"Open",closed:"Closed",blocked:"Blocked"}[r.firewall]||"");$("ph-fw").className="phfw "+(r.firewall||"");$("ph-open").classList.toggle("acc",r.firewall==="closed"||r.firewall==="blocked");const a=Object.fromEntries(r.addresses.map(x=>[x.kind,x]));
+  setHtml("ph-qr",Object.entries(PH_KIND).map(([k,[t,d]])=>`<div><b>${t}</b>`+(a[k]?`${a[k].qr}<span class="mono">${esc(a[k].url)}</span><div class="note">${d}</div>`:`<div class="note" style="margin-top:8px">${k==="home"?"The PC is not on a home network":"Tailscale is not connected on this PC"}</div>`)+"</div>").join(""))}
+async function loadPhone(){clearTimeout(S.phT);if(S.page!=="settings"||S.scat!=="phone"||document.documentElement.classList.contains("phone"))return;renderPhone(await call("phone_status"));S.phT=setTimeout(loadPhone,3000)}
+/* the other page (PC or phone) changed a setting: show it here too */
+async function syncCfg(rev){if(S.syncing)return;S.syncing=true;const r=await call("settings");S.syncing=false;if(!r||!r.cfg)return;S.rev=rev;S.cfg=r.cfg;S.models=r.models;$("sel-model").dataset.k="";$("c-model").dataset.k="";applyCfg();renderModelSelect()}
+
 /* ---------- live updates ---------- */
 function applyPoll(r){
+  if(S.rev===undefined)S.rev=r.rev;else if(r.rev!==S.rev)syncCfg(r.rev);
   if(r.world!==S.world){S.world=r.world;applyWorld(true)}
   try{applyFull(r)}catch(e){uiError("full: "+(e&&e.stack||e))}
   renderCompact(r);applyUpdate(r.update);
@@ -956,14 +990,17 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.id==="su-copy"){try{await navigator.clipboard.writeText(S.setupReport||"");toast("Report copied")}catch(_){toast("Copy failed")}return}
   if(t.id==="em-test"){t.disabled=true;const bx=(document.querySelector('[data-txt="emote_btn"]').value||"").trim(),r=await call("test_emote",bx);t.disabled=false;
     if(r&&r.ok&&bx)S.cfg.emote_btn=bx;applyCfg();toast(r&&r.ok?"Emote sent: check MuMu":(r&&r.error)||"Emote test failed");return loop()}
-  if(t.id==="r-test"){t.disabled=true;const o=t.textContent;t.textContent="Reading…";const r=await call("test_rating_read",true);t.disabled=false;t.textContent=o;
+  if(t.id==="r-test"){t.disabled=true;const o=I18N.textOf(t);t.textContent="Reading…";const r=await call("test_rating_read",true);t.disabled=false;t.textContent=o;
     toast(r&&r.ok?`Read ${r.delta>0?"+":""}${r.delta}`:(r&&r.error)||"No +/- number found: see Session activity");return loop()}
   if(t.id==="clr"){$("logl").innerHTML="";S.logCount=0;S.follow=true;return setText("logn","0")}
-  if(t.id==="copy"){const txt=[...$("logl").children].map(li=>li.textContent).join("\n");try{await navigator.clipboard.writeText(txt);toast("Log copied")}catch(_){toast("Copy failed")}return}
+  if(t.id==="copy"){const txt=[...$("logl").children].map(li=>I18N.textOf(li)).join("\n");try{await navigator.clipboard.writeText(txt);toast("Log copied")}catch(_){toast("Copy failed")}return}
   if(t.dataset.sw&&gsLocked(t.dataset.sw))return;
   if(t.dataset.sw==="c_log"){await setCfg("c_log",S.cfg.c_log===false);if(S.cfg.c_log)$("c-log-home").scrollIntoView({block:"end"});return}
   if(t.dataset.sw==="telemetry"&&!S.cfg.telemetry&&!(await askConfirm("Share your battles?",shareText(),"Share my battles",false,"No thanks",true)))return;
-  if(t.dataset.sw)return setCfg(t.dataset.sw,!S.cfg[t.dataset.sw]);
+  if(t.id==="ph-open"){t.disabled=true;toast("Windows is asking: answer Yes on the PC");const r=await call("phone_firewall");t.disabled=false;
+    toast(r&&r.ok?"Firewall open: the phone can enter now":{cancelled:"Not opened: Windows needs your Yes",slow:"Windows is still waiting for your answer on the PC"}[r&&r.why]||"The firewall could not be opened: another antivirus or a company rule may decide it");loadPhone();return}
+  if(t.id==="ph-new"){if(await askConfirm("Change the key?","<p>Every phone has to enter again, with the new key or the new code.</p>","Change the key"))renderPhone(await call("phone_new_key"));return}
+  if(t.dataset.sw){await setCfg(t.dataset.sw,!S.cfg[t.dataset.sw]);if(t.dataset.sw==="phone_on")loadPhone();return}
   const sg=t.closest("[data-segk]");if(sg&&t.dataset.v)return setCfg(sg.dataset.segk,t.dataset.v);
   if(t.dataset.f){S.hfilter=t.dataset.f;$("hfilter").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b===t));return renderHistory()}
   if(t.dataset.use){const r=await call("select_model",t.dataset.use);if(r&&!r.ok&&r.error)toast(r.error);await loop();return renderModels()}
@@ -984,7 +1021,7 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
   if(t.id==="tel-open"){e.preventDefault();return call("open_folder","recordings")}
   if(t.id==="d-rapi"){t.disabled=true;await call("open_royaleapi");t.disabled=false;return}
   if(t.dataset.dview){S.dview=t.dataset.dview;return loadDecks()}
-  if(t.id==="d-load"){t.disabled=true;const o=t.textContent;t.textContent="Loading… (10-30 s)";const r=await call("load_rapi_decks");t.disabled=false;t.textContent=o;
+  if(t.id==="d-load"){t.disabled=true;const o=I18N.textOf(t);t.textContent="Loading… (10-30 s)";const r=await call("load_rapi_decks");t.disabled=false;t.textContent=o;
     if(r)toast(r.ok?r.n+" decks loaded":r.error);S.dview="rapi";return loadDecks()}
   if(t.id==="d-send"||t.dataset.recopy){const link=t.dataset.recopy||$("d-link").value;t.disabled=true;const r=await call("copy_deck",link);t.disabled=false;
     if(r){toast(r.ok?"Deck sent: confirm the copy in the game":r.error);if(r.ok&&!t.dataset.recopy){$("d-link").value="";$("d-prev").innerHTML="";$("d-send").disabled=true}}return loadDecks()}

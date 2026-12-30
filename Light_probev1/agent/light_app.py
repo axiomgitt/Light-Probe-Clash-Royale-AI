@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -60,6 +61,8 @@ import session_rules as SR  # noqa: E402
 import setup_check as SC  # noqa: E402
 import golemsmash_rules  # noqa: E402
 import online_count  # noqa: E402
+import phone_firewall as PF  # noqa: E402
+import phone_server as PS  # noqa: E402
 import telemetry_uploader  # noqa: E402
 import updater as UP  # noqa: E402
 
@@ -369,7 +372,10 @@ def _telemetry_url() -> str:
     return (os.environ.get("LIGHT_TELEMETRY_URL") or DEFAULT_TELEMETRY_URL).strip()
 
 
+LANGS = ("en", "es")               # one file each in ui/lang/, except English
+
 DEFAULT_CFG = {
+    "lang": "en",
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
     "attest": True, "prep": True, "rich": True,
@@ -381,6 +387,7 @@ DEFAULT_CFG = {
     "record_replays": True,
     "telemetry": False, "telemetry_prompted": False,
     "online_count": True, "online_told_sharing": False,      # the anonymous "one more user online" signal, see online_count.py
+    "phone_on": False, "phone_touch": True,        # the page for the phone (phone_server.py), and touching the game from it
     "auto_update": False,           # off: Light AI says there is a new version and the player clicks
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
@@ -620,6 +627,9 @@ class Api:
     _by_user = False
     _told_missing = ""
     _pipe_lock = threading.Lock()
+    _rev = 0                                  # grows with every change of the settings: two pages (PC, phone) stay the same
+    _phone, _phone_error = None, ""
+    _phone_lock = threading.Lock()
 
     def _stats_world(self) -> str:
         return self._cfg["world"]
@@ -696,6 +706,8 @@ class Api:
                 self._cfg["online_told_sharing"] = True
                 self._save_prefs(changed="online_told_sharing")
             self._online.start()
+        if self._cfg.get("phone_on"):
+            threading.Thread(target=self._phone_apply, name="phone-start", daemon=True).start()
 
     # ------------------------------------------------------------------ prefs
     @staticmethod
@@ -729,6 +741,7 @@ class Api:
         """Write the settings; False when the file could not be written. Sharing battles is only written by the window
         where it was changed: another Light AI window left open must not switch it back on."""
         self._unsaved.add(changed)
+        self._rev += 1
         prev = self._read_prefs()
         if prev is None:
             return False
@@ -1027,6 +1040,11 @@ class Api:
         return snap
 
     @_safe(dict)
+    def settings(self) -> dict:
+        """The settings again, for the page that did not make the last change."""
+        return {"cfg": self._cfg, "models": [self._model_row(m) for m in self._all_models]}
+
+    @_safe(dict)
     def poll(self, since: int = 0) -> dict:
         with self._lock:
             logs = [e for e in self._logs if e["id"] > since][-400:]
@@ -1041,6 +1059,7 @@ class Api:
             hero = {"bridge": f"{tag} ({cls})", "model": sel["name"], "mb": round(sel["mb"], 1), "hist": hist}
         return {
             "logs": logs,
+            "rev": self._rev,
             "running": running,
             "starting": self._starting,
             "busy_probe": self._busy_probe,
@@ -1117,6 +1136,8 @@ class Api:
                 return {"ok": False, "value": self._cfg[key]}
         elif key == "adb":
             value = value.strip() or L.DEFAULT_ADB_SERIAL
+        elif key == "lang" and value not in LANGS:
+            return {"ok": False, "value": self._cfg[key]}
         elif key == "dev" and value not in ("auto", "cuda", "cpu"):
             return {"ok": False}
         elif key == "mode" and value not in ("Hybrid", "Deterministic", "Stochastic"):
@@ -1144,6 +1165,9 @@ class Api:
             self._set_overlay(bool(self._cfg.get("overlay")), bool(self._cfg.get("overlay_trails")))
         if key in ("adb", "port", "rootless"):
             self._status_seq = 1
+        if key == "phone_on":
+            self._phone_apply()
+            value = self._cfg[key]                 # off again when the server could not start
         if key == "rootless":
             mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
             self._log(f"Reader mode → {mode_lbl}", "ok")
@@ -1170,6 +1194,62 @@ class Api:
             elif key in NEXT_PLAY_CFG:
                 return {"ok": True, "value": value, "next_play": True}
         return {"ok": True, "value": value}
+
+    # ------------------------------------------------------------------ phone page (phone_server.py)
+    def _phone_key(self, new: bool = False) -> tuple[str, str]:
+        saved = (self._read_prefs() or {}).get("phone")
+        if new or not (isinstance(saved, dict) and len(PS.clean_key(saved.get("key"))) == 8 and len(str(saved.get("secret"))) >= 32):
+            saved = {"key": PS.new_key(), "secret": secrets.token_urlsafe(32)}
+            self._save_prefs(phone=saved)
+        return saved["key"], saved["secret"]
+
+    def _phone_screen_command(self) -> tuple[list[str], dict]:
+        below_normal = 0x4000                      # the AI and MuMu go first
+        return ([str(L.PYTHON_EXE), str(L.AGENT_DIR / "phone_screen.py"), "--serial", str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL],
+                {"env": {**_child_env(), "PYTHONPATH": L.FIRSTLIGHT_ROOT}, "cwd": str(L.AGENT_DIR),
+                 "creationflags": L.CREATE_NO_WINDOW | below_normal})
+
+    def _phone_apply(self) -> None:
+        with self._phone_lock:
+            old, self._phone, self._phone_error = self._phone, None, ""
+            if old is not None:
+                old.close()
+            if not self._cfg.get("phone_on"):
+                if old is not None:
+                    self._log("Phone page off.", "system")
+                return
+            try:
+                self._phone = PS.PhoneServer(self, UI_DIR, *self._phone_key(), self._phone_screen_command, log=self._log)
+                self._log("Phone page on: open Setup & settings > Phone and scan the code.", "ok")
+            except Exception as err:
+                self._phone_error = str(err)[:200]
+                self._cfg["phone_on"] = False
+                self._log(f"The phone page could not start: {err}", "err")
+
+    @_safe(lambda: {"on": False, "error": "internal error, see the log"})
+    def phone_status(self) -> dict:
+        phone = self._phone
+        return {**PS.status(phone, self._phone_key()[0] if phone else "", self._phone_error),
+                "firewall": PF.now(phone.port) if phone else ""}
+
+    @_safe(lambda: {"ok": False, "why": "failed", "firewall": ""})
+    def phone_firewall(self) -> dict:
+        """The button of the PC's window: Windows asks Yes / No, then the phone can reach this page."""
+        phone = self._phone
+        if phone is None:
+            return {"ok": False, "why": "off", "firewall": ""}
+        r = PF.open_it(phone.port)
+        if r["ok"]:
+            self._log("Windows firewall open for the phone page.", "ok")
+        return r
+
+    @_safe(lambda: {"on": False, "error": "internal error, see the log"})
+    def phone_new_key(self) -> dict:
+        """Every phone has to enter again."""
+        self._phone_key(new=True)
+        self._phone_apply()
+        self._log("New key for the phone page: the phones have to enter again.", "ok")
+        return self.phone_status()
 
     def _tell_bridge(self, line: str) -> bool:
         proc = self._ai_proc
@@ -2287,6 +2367,9 @@ class Api:
             pass
         if self._window is not None:
             self._save_geometry()
+        phone, self._phone = self._phone, None
+        if phone is not None:
+            phone.close()
         self._cancel_start = True
         proc = self._ai_proc
         if proc is not None and proc.poll() is None:
