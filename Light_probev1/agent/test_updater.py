@@ -113,6 +113,8 @@ class PrefsTest(unittest.TestCase):
         a._lock, a._logs, a._log_id = threading.Lock(), [], 0
         a._world_models, a._status_seq = {}, 0
         a.upload_replays = self.sent.set
+        a.told = []                               # what the "players online" signal says about sharing
+        a._online = mock.Mock(changed=lambda: a.told.append(a._cfg["telemetry"]))
         a._load_prefs()
         return a
 
@@ -143,6 +145,8 @@ class PrefsTest(unittest.TestCase):
         with mock.patch.object(A.os, "replace", side_effect=PermissionError):
             self.assertEqual(a.set_cfg("telemetry", False), {"ok": True, "value": False})
             self.assertTrue(self.on_disk())
+            a.set_cfg("telemetry", True)           # a "yes" that could not be written is a "no" for the server too
+        self.assertEqual(a.told, [True, False, False])
         self.assertFalse(a._may_share())
         self.assertFalse(telemetry_uploader.still_allowed(self.path))      # the bridge stops too
         self.assertFalse(self.window()._cfg["telemetry"])                 # and so does the next start
@@ -227,8 +231,10 @@ class InstallTest(unittest.TestCase):
     def test_play_waits_for_an_update_that_is_installing(self):
         a = self.app()
         a._upd = {"state": "installing"}
-        self.assertEqual(a.start_ai(), {"ok": False})
-        self.assertIn("being updated", a._logs[-1]["m"])
+        r = a.start_ai()
+        self.assertFalse(r["ok"])
+        self.assertIn("being updated", r["error"])
+        self.assertEqual(a._logs[-1]["m"], r["error"])
 
     def test_a_version_that_failed_is_not_installed_again_by_itself(self):
         for tried, installs in ((None, 1), ("1.6.5", 1), ("1.7.0", 0)):

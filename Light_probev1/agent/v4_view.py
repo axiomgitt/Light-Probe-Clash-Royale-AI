@@ -91,6 +91,8 @@ class V4View:
     def _note(self, side: int, deck_card: Any, card: Any, tick: int, evolved: bool, spot: tuple) -> None:
         visible, effective = self._base(deck_card), self._base(card)
         known = self.revealed[side]
+        if effective == self.MIRROR:              # an enemy Mirror comes without the card it copies: the last one played
+            visible, effective = self.MIRROR, next((c for c in reversed(self._order[side]) if c != self.MIRROR), None)
         if visible is None or (self.decks[side] and visible not in self.decks[side]):
             return
         if visible == self.MIRROR and (effective in (None, self.MIRROR) or effective not in known):

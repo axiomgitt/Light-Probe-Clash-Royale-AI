@@ -4,6 +4,8 @@ import copy
 import json
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -48,6 +50,11 @@ def frame(tick, owner, elixir=9.0):
 
 def session(owner):
     return M.MastermindSession(loaded(), owner=owner)
+
+
+def production():
+    from native_runner.training.v4.factory import production_semantic_bundle
+    return production_semantic_bundle()
 
 
 def play(s, frames):
@@ -140,6 +147,56 @@ class Model(unittest.TestCase):
         self.assertEqual(int(loaded().bot.hist.step_cpu[0]), 5)
         play(s, [frame(95, 0)])
         self.assertEqual(int(loaded().bot.hist.step_cpu[0]), 1)
+
+    def test_a_move_that_was_not_played_is_forgotten(self):
+        for how in ("touch failed", "blocked", "never landed", "played"):
+            s = session(0)
+            enc = loaded().bot.enc
+            play(s, [frame(95, 0)])
+            first = {k: getattr(enc, k).copy() for k in M.LAST_MOVE}
+            act = s._brain.bot.act
+
+            def chosen(*a):                    # the author's own line, with a card chosen for sure
+                act(*a)
+                for k, v in first.items():
+                    getattr(enc, k)[:] = v
+                enc.record_action(0, 1, 40, 1, np.array([5, 6, 7, 8]))
+                return np.array([1 + 576 + 40])
+            with mock.patch.object(s._brain.bot, "act", chosen):
+                s._last_played_card_name = "Golem"
+                raw = frame(100, 0)
+                o = b.build_observation(raw, 0, production(), b.RULESET_ID, pending_tracker=b.PendingActionTracker(owner=0),
+                                        event_tracker=b.EventTracker(), opponent_tracker=b.OpponentDeckTracker(1))
+                s.raw = raw
+                s.decide(o)
+            self.assertEqual(int(enc.last_played_card[0]), 6, how)
+            if how == "never landed":
+                s.note_given(None, {"confirmed": "pending"})
+                s.note_lost([SimpleNamespace(requested_tick=60)])
+                self.assertEqual(int(enc.last_played_card[0]), 6)          # another card
+                s.note_lost([SimpleNamespace(requested_tick=100)])
+            else:
+                s.note_given(None, {"confirmed": "pending"} if how == "played" else {"failed": True})
+            same = all((getattr(enc, k) == v).all() for k, v in first.items())
+            self.assertEqual(same, how != "played", how)
+            self.assertEqual(s._last_played_card_name == "Golem", how != "played", how)
+
+    def test_the_same_battle_goes_on_after_an_interruption(self):
+        s = session(0)
+        play(s, [frame(95 + 5 * k, 0) for k in range(5)])
+        kept, bot = s.keep(), loaded().bot
+        t = session(0)
+        t.start_episode(b.build_observation(frame(200, 0), 0, production(), b.RULESET_ID))
+        self.assertEqual(int(bot.hist.step_cpu[0]), 0)
+        t.resume(kept)
+        self.assertEqual((int(bot.hist.step_cpu[0]), int(bot.step_count[0]), t._begun), (5, 5, True))
+        raw = frame(200, 0)
+        t.raw = raw
+        t.decide(b.build_observation(raw, 0, production(), b.RULESET_ID))
+        self.assertEqual(int(bot.hist.step_cpu[0]), 6)
+        u = session(1)
+        u.resume(kept)                             # the other side: another battle
+        self.assertFalse(u._begun)
 
     def test_unknown_unit_is_shown_as_unknown(self):
         f = [frame(200 + 5 * k, 0) for k in range(2)]

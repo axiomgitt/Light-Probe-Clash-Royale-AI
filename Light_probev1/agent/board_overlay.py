@@ -52,8 +52,36 @@ def _rect(h) -> tuple[int, int, int, int]:
     return r.left, r.top, r.right - r.left, r.bottom - r.top
 
 
+def _pid(h) -> int:
+    p = W.DWORD()
+    user32.GetWindowThreadProcessId(h, ctypes.byref(p))
+    return p.value
+
+
+_vm: dict = {"for": None, "pids": set()}
+
+
+def used_vm(open_pids: tuple) -> set[int]:
+    """Processes of the MuMu instance Light AI plays on. Looked up again only when a MuMu window opens or closes,
+    or when its address changes in the settings."""
+    try:
+        serial = json.loads((HERE / "launcher_prefs.json").read_text("utf-8"))["app"]["adb"]
+    except Exception:
+        serial = None
+    if _vm["for"] != (open_pids, serial):
+        _vm["for"], _vm["pids"] = (open_pids, serial), set()
+        try:
+            sys.path[:0] = [p for p in (str(HERE), str(HERE.parent)) if p not in sys.path]
+            from rootless.mumu_memory import _ordered_mumu_vm_pids, vm_pids_for_instance
+            from rootless.rootless_probe import resolve_instance
+            _vm["pids"] = set(vm_pids_for_instance(resolve_instance(serial), _ordered_mumu_vm_pids()))
+        except Exception as err:
+            print(f"overlay: {err}", file=sys.stderr, flush=True)
+    return _vm["pids"]
+
+
 def find_game_view():
-    """MuMu draws the game in a child window of class 'nemuwin' ('nemudisplay')."""
+    """MuMu draws the game in a child window of class 'nemuwin' ('nemudisplay'). With several MuMu open: the one in use."""
     found = []
 
     def child(h, _):
@@ -68,6 +96,9 @@ def find_game_view():
 
     user32.EnumWindows(_ENUM(top), 0)
     best = None
+    if len(found) > 1:
+        ours = used_vm(tuple(sorted({_pid(h) for h in found})))
+        found = [h for h in found if _pid(h) in ours] or found
     for h in found:
         x, y, w, hh = _rect(h)
         if w > 50 and hh > 50 and (best is None or w * hh > best[2] * best[3]):

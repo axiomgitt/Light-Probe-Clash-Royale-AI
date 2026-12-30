@@ -7,7 +7,8 @@ Observation: the encoders of the older cr-rl model (cr_rl_adapter.CrRlSession). 
   ent_combat [128, 30]  all zero: "unknown, use the unit's normal stats", as in its first training data.
   opp_cycle [8, 5]      all zero: "no cycle information".
 Decisions: one every 0.25 s, the LSTM state is kept during the match. Whether to play is drawn with the model's own
-probability (its timing); when it plays, it takes its best card or ability and its best legal tile.
+probability (its timing), except at full elixir for a second: the bridge then asks it to play.
+When it plays, it takes its best card or ability and its best legal tile.
 """
 from __future__ import annotations
 

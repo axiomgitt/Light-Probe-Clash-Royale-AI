@@ -110,6 +110,13 @@ class V4ViewTest(unittest.TestCase):
         w = self.view()
         w.update(frame(200, commands=[tap(1, 170, 26000003, 1, deck_card=28000006)]))     # copies an unseen card
         self.assertEqual(w.revealed[1], set())
+        x = self.view()                                   # as the readers give an enemy Mirror: without the copied card
+        x.update(frame(200, commands=[tap(1, 170, 26000003, 1), tap(1, 175, 28000006, 2, deck_card=0)]))
+        ev = x.apply(self.obs(frame(200))).events[-1]
+        self.assertEqual((ev.card_id, ev.data["effective_card_id"], ev.data["effective_cost"]), (28000006, 26000003, 6.0))
+        y = self.view()
+        y.update(frame(200, commands=[tap(1, 170, 28000006, 1, deck_card=0)]))            # copies nothing known
+        self.assertEqual(y.revealed[1], set())
 
     def test_a_destroyed_tower_stays_in_the_list(self):
         v = self.view()

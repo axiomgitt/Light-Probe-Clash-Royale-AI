@@ -1,9 +1,10 @@
 """Session stop rules on the rating: trophies, medals (Path of Legends) or league steps.
 
-    end screen -> +/- number (Windows OCR) -> RatingTracker -> rating_stop_reason() -> stop or go on
+    +/- number of the battle -> RatingTracker -> rating_stop_reason() -> stop or go on
 
-The bridge reads the +/- number on the end screen, before Play Again is tapped, so a stop lands before the
-next battle starts. The OCR is Windows' own (Windows.Media.Ocr through PowerShell, ocr_words.ps1): no extra
+It is counted before Play Again is tapped, so a stop lands before the next battle starts. On Clash Royale the number
+comes from the trophies of both players, which the game gives (trophy_change); elsewhere, and for losses, it is read
+on the end screen. A number that cannot be read counts as a usual one: a rule must never wait for a reading. The OCR is Windows' own (Windows.Media.Ocr through PowerShell, ocr_words.ps1): no extra
 Python package, nothing leaves the PC. Everything but the OCR call is pure logic, testable without MuMu.
 """
 from __future__ import annotations
@@ -54,6 +55,24 @@ class RatingTracker:
     def as_dict(self) -> dict:
         return {"net": self.net, "peak": self.peak, "drawdown": self.drawdown,
                 "matches": self.matches, "unread": self.unread}
+
+
+# What a battle of this mode changes (tick_recorder.mode_of). Challenges, training and friendly battles change nothing.
+MODES = {"trophies": ("Trophy Road",), "medals": ("Ultimate Champion", "Path of Legends")}
+
+
+def trophy_change(mine: int | None, enemy: int | None, won: bool) -> int | None:
+    """Trophies of a Trophy Road battle, from those both players had before it. On 73 recorded battles followed by
+    another one: 70 exact, one off by 1, and two losses at the 10000 gate, where the game takes less."""
+    if type(mine) is not int or type(enemy) is not int or abs(enemy - mine) > 360:
+        return None
+    n = int(30 + ((enemy - mine) if won else (mine - enemy)) / 12)
+    return n if won else -n
+
+
+def usual_change(rc: "RuleConfig", tr: RatingTracker, won: bool) -> int:
+    n = LADDERS[rc.ladder][3]
+    return n if won else -(tr.last_loss or n)
 
 
 def step_delta(won: bool | None) -> int:
@@ -109,7 +128,8 @@ class RuleConfig:
 
     @property
     def active(self) -> bool:
-        return bool(self.down or self.up or (self.floor_on and self.knows_current and (self.floor or self.target)))
+        known = self.knows_current or self.ladder == "trophies"      # Clash Royale gives the trophies: see sync()
+        return bool(self.down or self.up or (self.floor_on and known and (self.floor or self.target)))
 
     @property
     def needs_reading(self) -> bool:
@@ -145,6 +165,7 @@ class SessionRating:
         # Only follow a current number that was given: counting from an empty field would invent one.
         self.track = rc.knows_current and bool(rc.floor_on or rc.current)
         self.first_start: int | None = None
+        self._given = rc.current              # the number typed by the player, to tell when they change it
 
     def start_reason(self) -> str | None:
         """A reason not to start at all: the current number already meets the floor or the target."""
@@ -156,13 +177,23 @@ class SessionRating:
         if self.rc.ladder != "trophies" or not isinstance(trophies_at_start, int) or trophies_at_start < 0:
             return
         if self.first_start is None:
-            self.first_start = trophies_at_start
+            self.first_start = trophies_at_start - self.tracker.net      # what the screens said before this first count
         missed = trophies_at_start - self.first_start - self.tracker.net
         if missed:
             self.tracker.net += missed
             self.tracker.peak = max(self.tracker.peak, self.tracker.net)
-        if self.track:
-            self.rc.current = trophies_at_start
+        if self.track or self.rc.floor_on:
+            self.rc.current, self.track = trophies_at_start, True
+
+    def change_rules(self, rc: RuleConfig) -> None:
+        """New limits given during the session: what was won and lost so far stays."""
+        followed = self.rc.current if self.track and rc.ladder == self.rc.ladder and rc.knows_current else None
+        if rc.ladder != self.rc.ladder:
+            self.tracker, self.first_start = RatingTracker(), None       # trophies and medals are not the same count
+        if followed is not None and rc.current == self._given:
+            rc.current = followed
+        self.rc, self._given = rc, rc.current if followed is None or rc.current != followed else self._given
+        self.track = rc.knows_current and bool(rc.floor_on or rc.current)
 
     def apply(self, delta: int) -> str | None:
         self.tracker.add(delta)
@@ -171,6 +202,8 @@ class SessionRating:
         return rating_stop_reason(self.rc, self.tracker)
 
     def status(self, delta: int | None, seen: str = "") -> dict:
+        if self.track and delta is not None:
+            self._given = self.rc.current        # the window shows this number from now on: another one is the player's
         return {"ladder": self.rc.ladder, "unit": LADDERS[self.rc.ladder][1], "delta": delta,
                 "current": self.rc.current, "track_current": self.track,
                 "ocr": seen[:120], **self.tracker.as_dict()}

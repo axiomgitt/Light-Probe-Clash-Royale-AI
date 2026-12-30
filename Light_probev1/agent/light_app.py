@@ -361,7 +361,7 @@ BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BR
            L.BRIDGE_CRYPTONITE)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 DEFAULT_TELEMETRY_URL = "https://telemetry.ofthevalley.cc/v1/replays"
 
 
@@ -372,7 +372,7 @@ def _telemetry_url() -> str:
 DEFAULT_CFG = {
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
-    "attest": True, "prep": True, "rich": True, "safe": True,
+    "attest": True, "prep": True, "rich": True,
     "dev": "auto", "mode": "Hybrid", "auto": True, "start_first": False, "matches": 10,
     "gem_limit": 0,                 # gems the bot may spend on challenge entries each time PLAY is pressed (0 = never)
     "stop3": False, "top": False, "sound": True,
@@ -380,7 +380,7 @@ DEFAULT_CFG = {
     "human": True, "human_drag": False, "rootless": True,
     "record_replays": True,
     "telemetry": False, "telemetry_prompted": False,
-    "online_count": True, "online_told": False,      # the anonymous "one more user online" signal, see online_count.py
+    "online_count": True, "online_told_sharing": False,      # the anonymous "one more user online" signal, see online_count.py
     "auto_update": False,           # off: Light AI says there is a new version and the player clicks
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
@@ -391,6 +391,14 @@ DEFAULT_CFG = {
     "st_down": 0, "st_up": 0, "st_cur": 0, "st_floor": 0, "st_target": 0,
 }
 _RULE_INTS = {k for k in SR.CFG_KEYS if k[:3] in ("tr_", "md_", "st_")}
+# Settings the running session follows at once, under the name the bridge knows ("set {...}" on its standard input).
+# A stop rule on the rating is sent with all the others: together they make one rule.
+LIVE_CFG = {"gem_limit": "gem_limit", "auto": "autoplay", "matches": "matches", "stop3": "stop3",
+            "record_replays": "record_replays", **{k: k for k in SR.CFG_KEYS}}
+NEXT_PLAY_CFG = {"adb", "port", "attest", "prep", "rich", "dev", "mode", "start_first", "human", "human_drag", "rootless",
+                 "emotes", "emote_btn"}
+# These models draw their moves their own way: "Sampling mode" changes nothing for them
+OWN_SAMPLING = {L.BRIDGE_GOLEMSMASH, L.BRIDGE_PLANC, L.BRIDGE_SFNET, L.BRIDGE_MASTERMIND, L.BRIDGE_CRYPTONITE}
 FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 560), (380, 480), (400, 760)
 
 
@@ -605,6 +613,17 @@ class Api:
     _start_nulls_reader = L.LightLauncherApp._start_nulls_reader
     _compute_model_stats = L.LightLauncherApp._compute_model_stats
 
+    _starting, _ai_proc, _selected = False, None, None
+    _notice: dict | None = None               # last message to show on any page of the window
+    _log_id = 0
+    _end_reason = ""                          # why the session is ending
+    _by_user = False
+    _told_missing = ""
+    _pipe_lock = threading.Lock()
+
+    def _stats_world(self) -> str:
+        return self._cfg["world"]
+
     def __init__(self) -> None:
         self._window = None
         self._lock = threading.Lock()
@@ -641,8 +660,7 @@ class Api:
         self._session_t0: float | None = None
         self._session_world = "cr"
         self._runs_before: set[str] = set()
-        self._wins = self._losses = self._plays = self._streak = self._best = 0
-        self._crowns = [0, 0]
+        self._reset_counters()
         self._live: dict | None = None        # figures of the match being played (compact window)
         self._ui_errors: set[str] = set()
         self._in_match = False                # the bridge found a match (before its first decision)
@@ -668,14 +686,15 @@ class Api:
         # last: it uses the values set above
         if self._cfg.get("telemetry"):
             threading.Thread(target=self.upload_replays, name="telemetry-startup", daemon=True).start()
-        self._online = online_count.OnlineSignal(VERSION, lambda: bool(self._cfg.get("online_count")), self._running)
+        self._online = online_count.OnlineSignal(VERSION, lambda: bool(self._cfg.get("online_count")), self._running,
+                                                 sharing=lambda: bool(self._cfg.get("telemetry")))
         if FROZEN:
             threading.Thread(target=self._update_at_start, name="update-check", daemon=True).start()
-            if self._cfg.get("online_count") and not self._cfg.get("online_told"):
-                self._log("Light AI now counts how many people are online: a random number, the version, playing or not. "
-                          "No name, no account. Turn it off in Setup & settings > App & updates.", "system")
-                self._cfg["online_told"] = True
-                self._save_prefs(changed="online_told")
+            if self._cfg.get("online_count") and not self._cfg.get("online_told_sharing"):
+                self._log("Light AI now counts how many people are online: a random number, the version, playing or not, "
+                          "sharing battles or not. No name, no account. Turn it off in Setup & settings > App & updates.", "system")
+                self._cfg["online_told_sharing"] = True
+                self._save_prefs(changed="online_told_sharing")
             self._online.start()
 
     # ------------------------------------------------------------------ prefs
@@ -749,6 +768,18 @@ class Api:
             if len(self._logs) > 3000:
                 del self._logs[:1000]
 
+    def _note(self, text: str) -> None:
+        """Shows a short message on whatever page is open. The log keeps the details."""
+        self._notice = {"id": (self._notice or {}).get("id", 0) + 1, "text": str(text)[:260]}
+
+    def _refuse(self, text: str, tag: str = "warn") -> dict:
+        self._log(text, tag)
+        return {"ok": False, "error": text}
+
+    def _last_error(self, since: int) -> str:
+        with self._lock:
+            return next((e["m"] for e in reversed(self._logs) if e["id"] > since and e["c"] == "err"), "")
+
     # ------------------------------------------------------------------ models
     def _scan_models(self) -> None:
         import hashlib
@@ -777,18 +808,27 @@ class Api:
                 continue
         self._all_models = models
         self._model_stats = self._compute_model_stats()
-        want = self._world_models.get(WORLD_KEYS[self._cfg["world"]])
-        self._pick_model(want)
+        self._pick_model(self._world_models.get(WORLD_KEYS[self._cfg["world"]]) or (self._selected or {}).get("name"))
 
     def _filtered_models(self) -> list[dict]:
         b = self._cfg["bridge"]
-        return [m for m in self._all_models if b == L.BRIDGE_ALL or m["bridge"] == b]
+        now = (self._selected or {}).get("name")          # always in the list: it is the one that plays
+        return [m for m in self._all_models if b == L.BRIDGE_ALL or m["bridge"] == b or m["name"] == now]
 
     def _pick_model(self, name: str | None) -> None:
-        pool = self._filtered_models()
+        """The model of that name, whatever the Bridge filter of the list shows."""
+        pool = self._all_models
         sel = next((m for m in pool if m["name"] == name), None)
-        # Sans choix enregistre : le premier modele qui peut vraiment se charger.
-        sel = sel or next((m for m in pool if not m["problem"]), None) or (pool[0] if pool else None)
+        if sel is None and self._selected and self._running():
+            return                            # its file is gone, but the session has it in memory
+        if sel is None:
+            # Sans choix enregistre : le premier modele qui peut vraiment se charger.
+            sel = next((m for m in pool if not m["problem"]), None) or (pool[0] if pool else None)
+            if name and name != self._told_missing:
+                self._told_missing = name
+                text = f"The model {name} is no longer in the models folder" + (f": {sel['name']} is selected instead." if sel else ".")
+                self._log(text, "warn")
+                self._note(text)
         self._selected = sel
 
     def _model_row(self, m: dict) -> dict:
@@ -991,7 +1031,6 @@ class Api:
         with self._lock:
             logs = [e for e in self._logs if e["id"] > since][-400:]
         running = self._running()
-        total = self._wins + self._losses
         sel = self._selected
         hero = None
         if sel is not None:
@@ -1008,7 +1047,9 @@ class Api:
             "world": self._cfg["world"],
             "elapsed": int(time.monotonic() - self._session_t0) if (running and self._session_t0) else 0,
             "status": self._status, "online": self._online.online,
-            "session": {"wins": self._wins, "losses": self._losses, "games": total, "run": self._run_games, "plays": self._plays,
+            "notice": self._notice,
+            "session": {"wins": self._wins, "losses": self._losses, "draws": self._draws,
+                        "games": self._wins + self._losses + self._draws, "run": self._run_games, "plays": self._plays,
                         "streak": self._streak, "best": self._best, "crowns": self._crowns},
             "live": self._live,
             "in_match": self._in_match,
@@ -1019,6 +1060,7 @@ class Api:
             "hero": hero,
             "deck": self._deck_banner(),
             "rating": self._rating,
+            "mode_off": bool(sel) and sel["bridge"] in OWN_SAMPLING,
             "gs_root": self._gs_root_note(),       # GolemSmash v3+ is picked: the window notes that its author recommends root
             "gs_taps": self._gs_plain_taps(),      # any GolemSmash: the two humanized touch switches are locked
             "update": dict(self._upd),
@@ -1037,6 +1079,8 @@ class Api:
         self._cfg["world"] = key
         target = WORLD_KEYS[key]
         self._pick_model(self._world_models.get(target) or (self._selected or {}).get("name"))
+        self._active_deck_cids = []
+        self._model_stats = self._compute_model_stats()
         self._save_prefs()
         self._set_title()
         self._log(f"Active world → {target} — cleaning up the other probe…", "ok")
@@ -1094,10 +1138,6 @@ class Api:
         elif key in _RULE_INTS:
             value = max(-99999 if key.endswith("_cur") else 0, min(99999, value))
         self._cfg[key] = value
-        if key == "bridge":
-            self._pick_model(self._selected["name"] if self._selected else None)
-            if self._selected:  # the bridge choice can change the model: remember it for this world
-                self._world_models[WORLD_KEYS[self._cfg["world"]]] = self._selected["name"]
         if key == "top":
             _set_topmost(bool(value))
         if key in ("overlay", "overlay_trails"):
@@ -1113,30 +1153,75 @@ class Api:
             except OSError:
                 pass
         saved = self._save_prefs(changed=key)
-        if key == "online_count":
+        if key == "telemetry" and not saved:
+            self._cfg[key] = False                 # never share when the choice could not be written down
+        if key in ("online_count", "telemetry"):
             self._online.changed()
         if key == "telemetry":
             if not saved:
-                self._cfg[key] = False             # never share when the choice could not be written down
                 self._log("Your choice about sharing battles could not be saved (agent\\launcher_prefs.json is locked). "
                           "Sharing is off in this window: close the other Light AI windows and set it again.", "err")
                 return {"ok": True, "value": False}
             if value:
                 threading.Thread(target=self.upload_replays, name="telemetry-backfill", daemon=True).start()
+        if self._running():
+            if key in LIVE_CFG:
+                self._send_live(key)
+            elif key in NEXT_PLAY_CFG:
+                return {"ok": True, "value": value, "next_play": True}
         return {"ok": True, "value": value}
+
+    def _tell_bridge(self, line: str) -> bool:
+        proc = self._ai_proc
+        if proc is None or proc.poll() is not None:
+            return False
+        try:
+            with self._pipe_lock:
+                proc.stdin.write(line + "\n")
+                proc.stdin.flush()
+            return True
+        except Exception:
+            return False
+
+    def _send_live(self, *keys: str) -> None:
+        """Gives the running session the new value of these settings."""
+        names = set(keys)
+        if "auto" in names:
+            names.add("gem_limit")            # given at PLAY only when auto-play was on
+        if names & set(SR.CFG_KEYS):
+            names |= set(SR.CFG_KEYS)
+            rc = SR.RuleConfig.from_cfg(self._cfg)
+            shown = getattr(self, "_rating", None)
+            if shown and shown.get("unit") != SR.LADDERS[rc.ladder][1]:
+                shown = self._rating = None        # trophies and medals are not the same count
+            if rc.active and not shown:
+                self._rating = self._rating_zero(rc)
+        self._tell_bridge("set " + json.dumps({LIVE_CFG[k]: self._cfg[k] for k in LIVE_CFG if k in names and k in self._cfg},
+                                              separators=(",", ":")))
+
+    @staticmethod
+    def _rating_zero(rc) -> dict:
+        return {"unit": SR.LADDERS[rc.ladder][1], "net": 0, "peak": 0, "drawdown": 0, "matches": 0, "unread": 0, "current": rc.current}
 
     @_safe(lambda: {"ok": False})
     def select_model(self, name: str) -> dict:
         m = next((m for m in self._all_models if m["name"] == name), None)
         if m is None:
             return {"ok": False}
-        if self._cfg["bridge"] != L.BRIDGE_ALL and m["bridge"] != self._cfg["bridge"]:
-            self._cfg["bridge"] = L.BRIDGE_ALL
+        if self._running() and name != (self._selected or {}).get("name"):
+            return self._refuse("Stop the AI first, then change the model.")
         self._selected = m
         self._world_models[WORLD_KEYS[self._cfg["world"]]] = name
         self._save_prefs()
         self._log(f"Model for {WORLD_KEYS[self._cfg['world']]} → {name}", "ok")
         return {"ok": True}
+
+    def _select_new(self, name: str) -> None:
+        """A model that has just arrived is selected, but never in the middle of a session."""
+        if self._running():
+            self._log(f"{name} is ready: select it after this session.", "system")
+        else:
+            self.select_model(name)
 
     @_safe(list)
     def models(self) -> list[dict]:
@@ -1164,7 +1249,7 @@ class Api:
             if dst.name != src.name:
                 self._log(f"A different model is already named {src.name}: imported as {dst.name}, nothing was replaced.", "warn")
             self._scan_models()
-            self.select_model(dst.name)
+            self._select_new(dst.name)
             self._log(f"Model imported: {dst.name} (bridge: {L.detect_checkpoint_bridge(dst)})", "ok")
             return {"ok": True}
         except Exception as err:
@@ -1195,7 +1280,7 @@ class Api:
         self._scan_models()
         have = next((m for m in self._all_models if m.get("sha256") == e["sha256"]), None)
         if have:
-            self.select_model(have["name"])
+            self._select_new(have["name"])
             return {"ok": True, "already": have["name"]}
         self._dl_err = getattr(self, "_dl_err", {})
         self._dl_err.pop(e["id"], None)
@@ -1215,7 +1300,7 @@ class Api:
             try:
                 dst = MC.download(e, L.MODELE_DIR, tag_of, prog, cancel)
                 self._scan_models()
-                self.select_model(dst.name)
+                self._select_new(dst.name)
                 st.update(state="done", name=dst.name)
                 self._log(f"Model installed: {e['label']} ({dst.name}, bridge {e['bridge_tag']})", "ok")
             except MC.Cancelled:
@@ -1286,9 +1371,14 @@ class Api:
     def _update_at_start(self) -> None:
         time.sleep(3.0)
         self.check_update(manual=False)
-        if self._cfg.get("auto_update") and self._upd["state"] == "available" and self._upd_asset and not self._running() \
-                and self._prefs.get("update_tried") != self._upd["version"]:     # it failed last time: the player decides
-            self.install_update()
+        if not self._cfg.get("auto_update") or self._upd["state"] != "available":
+            return
+        tried = self._prefs.get("update_tried") == self._upd["version"]
+        if self._upd_asset and not self._running() and not tried and self.install_update().get("ok"):
+            return
+        if tried:
+            self._log(f"The automatic update to {self._upd['version']} did not finish last time: update from the window.", "warn")
+        self._upd = {**self._upd, "ask": True, "tried": tried}       # not by itself: the window asks the player
 
     @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
     def check_update(self, manual: bool = True) -> dict:
@@ -1339,10 +1429,12 @@ class Api:
                     raise MC.DownloadError("the AI is playing: update after this session")
                 self._save_prefs(update_tried=self._upd["version"])
                 UP.install(setup, L.SONDE_DIR)
+                self._close_other_windows()        # Light AI only ends with its last window, and the Setup waits for that
                 if self._window is not None:
                     self._window.destroy()
             except Exception as err:
                 self._log(f"Update failed: {err}", "err")
+                self._note(f"Update failed: {err}")
                 self._upd = {**self._upd, "state": "available", "error": str(err)}
             finally:
                 self._upd_lock.release()
@@ -1434,8 +1526,15 @@ class Api:
         try:
             path = COPIED_DECKS_PATH()
             items = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+            # the link of a deck does not say which cards are Evo or Hero: the page it was copied from does
+            forms = [c["form"] for c in d["cards"]]
+            for x in [*self.rapi_decks().get("decks", []), *items]:
+                if any(forms):
+                    break
+                if x.get("url") == d["url"]:
+                    forms = x.get("forms") or [c.get("form", 0) for c in x.get("cards", ())]
             items = [x for x in items if x.get("ids") != d["ids"]]
-            items.insert(0, {"ids": d["ids"], "url": d["url"], "world": world, "t": time.strftime("%Y-%m-%d %H:%M")})
+            items.insert(0, {"ids": d["ids"], "url": d["url"], "forms": forms, "world": world, "t": time.strftime("%Y-%m-%d %H:%M")})
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(items[:40], indent=1), encoding="utf-8")
         except Exception:
@@ -1457,6 +1556,9 @@ class Api:
         for x in items:
             d = _parse_deck_link(x.get("url", ""))
             if d:
+                for c, f in zip(d["cards"], x.get("forms") or ()):
+                    if f in (1, 2) and not c["form"]:
+                        c.update(form=f, name=_FORM_PREFIX.get(f, "") + c["name"])
                 out.append({"cards": d["cards"], "url": d["url"], "t": x.get("t", ""), "world": x.get("world", "cr")})
         return out
 
@@ -1581,14 +1683,13 @@ class Api:
         # results live at runs/<session>/[match_NN/]result.json: a shallow search avoids walking every frame folder
         found = list(L.RUNS_DIR.glob("*/*/result.json")) + list(L.RUNS_DIR.glob("*/result.json")) if L.RUNS_DIR.is_dir() else []
         files = sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
-        rows, cmp, by_deck, by_mode = [], {}, {}, {}
+        rows, cmp, by_deck, by_mode, draws = [], {}, {}, {}, 0
         deck_of: dict = {}
         for rp in files:
             try:
-                session = rp.relative_to(L.RUNS_DIR).parts[0]
-                if wmap.get(session, "cr") != world:
-                    continue
                 d = json.loads(rp.read_text("utf-8"))
+                if L.run_world(rp, d, wmap) != world:
+                    continue
                 won = d.get("won")
                 mname = d.get("checkpoint")
                 if not mname:
@@ -1605,19 +1706,18 @@ class Api:
                 cards = _deck_cards(d.get("deck") or (), d.get("deck_forms"))
                 deck_key = "|".join(f"{c['id']}:{c['form']}" for c in sorted(cards, key=lambda c: c["id"]))
                 mode = _mode_label(d)
-                rows.append({"won": won, "model": mname, "deck": deck, "cards": cards, "deck_key": deck_key,
+                rows.append({"won": won, "draw": won is None and bool(d.get("terminated")), "model": mname, "deck": deck, "cards": cards, "deck_key": deck_key,
                              "mode": mode, "crowns": _my_crowns(d.get("crowns"), d.get("owner"), d),
-                             "plays": f"{d.get('confirmed_plays')}/{d.get('plays')}",
+                             "plays": L.plays_text(d),
                              "elixir": d.get("avg_elixir"),
                              "played": dt.datetime.fromtimestamp(rp.stat().st_mtime).strftime("%Y-%m-%d %H:%M")})
-                if won is not None:
-                    c = cmp.setdefault(mname, [0, 0])
-                    c[0 if won else 1] += 1
+                if won is not None or d.get("terminated"):
+                    i = 2 if won is None else 0 if won else 1        # wins, losses, draws
+                    cmp.setdefault(mname, [0, 0, 0])[i] += 1
                     if deck_key:
-                        dk = by_deck.setdefault(deck_key, {"cards": cards, "w": 0, "l": 0})
-                        dk["w" if won else "l"] += 1
-                    md = by_mode.setdefault(mode, [0, 0])
-                    md[0 if won else 1] += 1
+                        by_deck.setdefault(deck_key, {"cards": cards, "w": 0, "l": 0, "d": 0})["wld"[i]] += 1
+                    by_mode.setdefault(mode, [0, 0, 0])[i] += 1
+                    draws += i == 2
             except Exception:
                 pass
         w = sum(1 for r in rows if r["won"] is True)
@@ -1629,10 +1729,10 @@ class Api:
                 best = max(best, cur)
             elif r["won"] is False:
                 cur = 0
-        cmp_list = sorted(([n, a, b] for n, (a, b) in cmp.items()), key=lambda x: -(x[1] + x[2]))
-        decks = sorted(({"key": k, **v} for k, v in by_deck.items()), key=lambda x: -(x["w"] + x["l"]))
-        modes = sorted(([m, a, b] for m, (a, b) in by_mode.items()), key=lambda x: -(x[1] + x[2]))
-        return {"rows": rows[:5000], "wins": w, "losses": lo, "best": best, "cmp": cmp_list,
+        cmp_list = sorted(([n, *c] for n, c in cmp.items()), key=lambda x: -sum(x[1:]))
+        decks = sorted(({"key": k, **v} for k, v in by_deck.items()), key=lambda x: -(x["w"] + x["l"] + x["d"]))
+        modes = sorted(([m, *c] for m, c in by_mode.items()), key=lambda x: -sum(x[1:]))
+        return {"rows": rows[:5000], "wins": w, "losses": lo, "draws": draws, "best": best, "cmp": cmp_list,
                 "decks": decks, "modes": modes}
 
     @_safe(lambda: {"ok": False})
@@ -1649,16 +1749,19 @@ class Api:
         if self._busy_probe or self._running():
             return {"ok": False}
         self._busy_probe = True
+        since = self._log_id
 
         def _w() -> None:
             try:
                 if self._rootless_on():
-                    self._rootless_check()
+                    ok = self._rootless_check()
                 else:
                     self._prepare_now = True          # asked by hand: start it even if "on start" is off
-                    self._ensure_probe_ready()
+                    ok = self._ensure_probe_ready()
+                self._note("MuMu is ready" if ok else self._last_error(since) or "MuMu is not ready: see Session activity")
             except Exception as err:
                 self._log(f"Probe preparation failed: {err}", "err")
+                self._note(f"Probe preparation failed: {err}")
             finally:
                 self._busy_probe = self._prepare_now = False
                 self._status_seq = 1
@@ -1674,13 +1777,7 @@ class Api:
     @_safe(lambda: {"ok": False})
     def stop_after_match(self, on: bool) -> dict:
         self._stop_after = bool(on) and self._running() and self._live is not None
-        proc = self._ai_proc                  # the bridge must know too: an interrupted match sends no result
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.stdin.write(f"finish {'on' if self._stop_after else 'off'}\n")
-                proc.stdin.flush()
-            except Exception:
-                pass
+        self._tell_bridge(f"finish {'on' if self._stop_after else 'off'}")      # an interrupted match sends no result
         if self._stop_after:
             self._log("The AI will stop after this match.", "system")
         return {"ok": self._stop_after == bool(on)}
@@ -1738,12 +1835,16 @@ class Api:
 
     @_safe(lambda: {"ok": False})
     def stop_ai(self) -> dict:
+        self._by_user = True
+        return self._stop("Stopped by user. Bridge detached.")
+
+    def _stop(self, text: str) -> dict:
         self._cancel_start = True             # read by _run_session, before and just after the bridge starts
         proc = self._ai_proc
         if proc is None and self._starting:
             self._log("Stop requested: the AI will not start.", "system")
         if proc is not None and proc.poll() is None:
-            self._log("Stopped by user. Bridge detached.", "system")
+            self._log(text, "system")
             threading.Thread(target=self._end_bridge, args=(proc,), daemon=True).start()
         return {"ok": True}
 
@@ -1752,27 +1853,24 @@ class Api:
         if self._running():
             return {"ok": False}
         if self._upd["state"] == "installing":
-            self._log("Light AI is being updated: press PLAY once it has opened again.", "warn")
-            return {"ok": False}
+            return self._refuse("Light AI is being updated: press PLAY once it has opened again.")
         if self._busy_probe:
-            self._log("The probe is being prepared: press PLAY again when it is done.", "warn")
-            return {"ok": False}
+            return self._refuse("The probe is being prepared: press PLAY again when it is done.")
         info = self._selected
         if info is not None and not info["path"].is_file():
             self._scan_models()  # the file was deleted or moved outside Light AI: forget it
-            self._log(f"The model file {info['name']} is no longer in the models folder. "
-                      "Pick another model, or install it again in Models & Bridges.", "err")
-            return {"ok": False}
+            return self._refuse(f"The model file {info['name']} is no longer in the models folder. "
+                                "Pick another model, or install it again in Models & Bridges.", "err")
         if info is None:
-            self._log("Select or import a model first (.pt or .onnx). See README, Models.", "err")
-            return {"ok": False}
+            return self._refuse("Select or import a model first (.pt or .onnx). See README, Models.", "err")
         if info["problem"]:
-            self._log(f"{info['name']}: {info['problem']}. Pick another model.", "err")
-            return {"ok": False}
+            return self._refuse(f"{info['name']}: {info['problem']}. Pick another model.", "err")
         if not self._python_ready():
-            return {"ok": False}
+            return {"ok": False, "error": "Light AI is not fully installed: run LightAI-Setup.exe again"}
         self._starting, self._cancel_start = True, False
         self._stop_after, self._live, self._in_match = False, None, False
+        self._end_reason, self._by_user, self._active_deck_cids = "", False, []
+        self._reset_counters()
         self._run_losses = self._run_games = 0
         self._session_no += 1
         self._session_t0 = time.monotonic()
@@ -1784,9 +1882,15 @@ class Api:
         threading.Thread(target=self._run_session, args=(info, self._session_no), daemon=True).start()
         return {"ok": True}
 
+    def _reset_counters(self) -> None:
+        """The figures of the "current session": from zero at each PLAY."""
+        self._wins = self._losses = self._draws = self._plays = self._streak = self._best = 0
+        self._crowns = [0, 0]
+
     def _run_session(self, info: dict, number: int) -> None:
+        since, code = self._log_id, None
         try:
-            c = self._cfg
+            c = dict(self._cfg)               # what this session starts with; a change made meanwhile is sent below
             rootless = self._rootless_on()
             if not rootless and not self._ensure_probe_ready():
                 return
@@ -1808,8 +1912,6 @@ class Api:
                 cmd.append("--stochastic")
             if not c["rich"]:
                 cmd.append("--no-rich")
-            if c["safe"]:
-                cmd.append("--allow-unknown-semantics")
             if c["auto"]:
                 cmd.append("--auto-ui")
             if c.get("start_first"):
@@ -1820,6 +1922,11 @@ class Api:
             if gems and c["auto"]:
                 cmd += ["--gem-limit", str(gems)]
                 self._log(f"[GEMS] The bot may spend up to {gems} gems on challenge entries this session.", "warn")
+                if int(c["matches"]) < 15:
+                    self._log(f"[GEMS] One challenge can last 14 matches, and the bot stops after {int(c['matches'])}: raise "
+                              "\"Matches to play\" in the settings to play several challenges.", "warn")
+            elif gems:
+                self._log("[GEMS] Auto-play is off: the bot will not enter a challenge, so it spends no gems.", "warn")
             if not c.get("record_replays", True):
                 cmd.append("--no-record")
             elif c.get("telemetry") and _telemetry_url():
@@ -1829,12 +1936,14 @@ class Api:
             rc = SR.RuleConfig.from_cfg(c)
             self._rating = None
             if rc.floor_on and (rc.floor or rc.target) and not rc.knows_current:
-                self._log(f"[SESSION] Floor / target ignored: fill in your current {SR.LADDERS[rc.ladder][1]} in "
-                          "Setup & settings first.", "warn")
+                if c["world"] == "cr" and rc.ladder == "trophies":
+                    self._log("[SESSION] Floor / target: your trophies are read from the game in the first battle.", "system")
+                else:
+                    self._log(f"[SESSION] Floor / target ignored: fill in your current {SR.LADDERS[rc.ladder][1]} in "
+                              "Setup & settings first.", "warn")
             if rc.active:
                 cmd += ["--rating-rules", json.dumps(rc.to_dict())]
-                self._rating = {"unit": SR.LADDERS[rc.ladder][1], "net": 0, "peak": 0, "drawdown": 0,
-                                "matches": 0, "unread": 0, "current": rc.current}
+                self._rating = self._rating_zero(rc)
                 self._log(f"[SESSION] Stop rules on {SR.LADDERS[rc.ladder][1]}: " + ", ".join(
                     t for t in (f"up +{rc.up}" if rc.up else "", f"drop {rc.down} from the "
                                 f"{'session best' if rc.drop_from == 'peak' else 'start'}" if rc.down else "",
@@ -1852,6 +1961,9 @@ class Api:
                                     encoding="utf-8", errors="replace", env=env, cwd=str(L.AGENT_DIR),
                                     creationflags=L.CREATE_NO_WINDOW)
             self._ai_proc = proc
+            late = [k for k in LIVE_CFG if self._cfg.get(k) != c.get(k)]
+            if late:
+                self._send_live(*late)
             if self._cancel_start:            # STOP arrived while the bridge was being launched
                 threading.Thread(target=self._end_bridge, args=(proc,), daemon=True).start()
             self._starting = False
@@ -1870,8 +1982,8 @@ class Api:
                     continue
                 if number == self._session_no:
                     self._handle_line(line)
-            rc = proc.wait()
-            self._log(f"AI exited (code {rc}).", "system" if rc == 0 else "warn")
+            code = proc.wait()
+            self._log(f"AI exited (code {code}).", "system" if code == 0 else "warn")
         except Exception as err:
             self._log(f"Failed to launch AI: {err}", "err")
         finally:
@@ -1880,6 +1992,10 @@ class Api:
                 self._starting = False
                 self._ai_proc = None
                 self._stop_after, self._live, self._in_match = False, None, False
+                self._active_deck_cids = []       # the player may change the deck before the next PLAY
+                if not self._by_user:             # it ended by itself: say why on any page
+                    self._note(self._end_reason or (code != 0 and f"The AI stopped: {self._last_error(since) or 'see Session activity'}")
+                               or f"Session finished: {self._wins}W {self._losses}L")
                 self._tag_new_runs()
                 self._neural = {**self._neural, "active": False, "act": 0.0, "chosen": None}
                 self._status_seq = 1
@@ -1924,6 +2040,11 @@ class Api:
             self._on_rating(line.split("=", 1)[1].strip())
             return
         if line.startswith("AUTO STOP:"):
+            self._end_reason = self._end_reason or "The AI stopped: " + line.split(":", 1)[1].strip()
+            self._log(line, "warn")
+            return
+        if line.startswith("[SLOW]"):
+            self._note(line[6:].strip())
             self._log(line, "warn")
             return
         if line.startswith("[GEMS]"):
@@ -1948,6 +2069,7 @@ class Api:
                     tag, status = "warn", "❌ LOSS"
                     self._run_losses += 1
                 else:
+                    self._draws += bool(res.get("terminated"))
                     tag, status = "info", "🏁 FINISHED"
                 self._run_games += 1
                 self._live, self._in_match = None, False
@@ -1956,11 +2078,12 @@ class Api:
                 if isinstance(crowns, list) and len(crowns) == 2:
                     self._crowns = [self._crowns[0] + int(crowns[0]), self._crowns[1] + int(crowns[1])]
                 self._plays += int(res.get("confirmed_plays") or res.get("plays") or 0)
-                self._log(f"Match finished → {status} | plays {res.get('confirmed_plays')}/{res.get('plays')} | "
+                self._log(f"Match finished → {status} | plays {L.plays_text(res)} | "
                           f"avg elixir {res.get('avg_elixir')}", tag)
                 if self._stop_after:
                     self._stop_after = False
-                    self.stop_ai()
+                    self._end_reason = "The AI stopped after this match, as you asked."
+                    self._stop(self._end_reason)
                 self._tag_new_runs()
                 self._model_stats = self._compute_model_stats()
                 if self._cfg["sound"] and L._HAS_WINSOUND:
@@ -1969,8 +2092,8 @@ class Api:
                     except Exception:
                         pass
                 if self._cfg["stop3"] and self._run_losses >= 3:
-                    self._log("Safety brake: 3-loss streak reached — stopping AI.", "warn")
-                    self.stop_ai()
+                    self._end_reason = self._end_reason or "The AI stopped: 3 losses in a row."
+                    self._stop("Safety brake: 3 losses in a row, the AI stops.")
                 return
             except Exception:
                 pass
@@ -2144,7 +2267,20 @@ class Api:
                 self._log("Board overlay OFF.", "system")
             self._overlay_proc = None
 
+    def _close_other_windows(self) -> None:
+        """RoyaleAPI's windows. Left open, they keep Light AI alive without its main window, and an update then fails."""
+        loading = getattr(self, "_rapi_loaded", None)
+        if loading is not None:
+            loading.set()                     # a page being read in the background: stop waiting for it
+        for win in list(getattr(sys.modules.get("webview"), "windows", ())):
+            if win is not self._window:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+
     def _on_closing(self) -> None:
+        self._close_other_windows()
         try:
             self._set_overlay(False, False)
         except Exception:

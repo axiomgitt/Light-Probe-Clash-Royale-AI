@@ -26,6 +26,8 @@ for p in (HERE, SONDE, BUTTERCUP_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from enemy_extras import EnemyPlays, raw_levels  # noqa: E402
+
 TICK_MS = 50
 RUN_DELAY_MS = 1000
 THRESHOLD_WINDOW_MS = 2000
@@ -138,7 +140,6 @@ def _masked_battle(context: dict) -> dict:
     }
 
 
-OPP_PLAY_DEDUP_MS = 1500      # issue #3: one play per (card, 1.5 s window)
 BOARD_ADVANCE_MS = 850        # issue #5: board extrapolated to when the play lands (as crforge)
 ABILITY_THRESHOLD = 0.02      # issue #2: hero ability when its window probability reaches this
 ABILITY_COOLDOWN_MS = 1500    # do not tap the ability button again while the last tap resolves
@@ -202,7 +203,8 @@ class ButtercupSession:
         self.forms: dict[str, int] = {}
         self.events: list[dict] = []
         self.seen_opp_oids: set[int] = set()
-        self.enemy_last_play: dict[str, int] = {}
+        self.enemy_plays = EnemyPlays()
+        self.raw: dict | None = None      # the frame of the game, given by the bridge
         self.hp_seen: dict[int, list[tuple[int, int]]] = {}
         self.last_play_ms: int | None = None
         self.last_ability_ms: int | None = None
@@ -255,7 +257,7 @@ class ButtercupSession:
             self._set_form(nm, fm)
         self.events.clear()
         self.seen_opp_oids.clear()
-        self.enemy_last_play.clear()
+        self.enemy_plays.reset()
         self.hp_seen.clear()
         self.last_play_ms = None
         self.last_ability_ms = None
@@ -268,7 +270,7 @@ class ButtercupSession:
     def end_episode(self) -> None:
         self.events.clear()
         self.seen_opp_oids.clear()
-        self.enemy_last_play.clear()
+        self.enemy_plays.reset()
         self.hp_seen.clear()
 
     def _add_event(self, event: dict) -> None:
@@ -297,6 +299,9 @@ class ButtercupSession:
                 er = True
         return int(not el) + 2 * int(not er) + 4 * int(not ol) + 8 * int(not orr)
 
+    def knows_card(self, card: str) -> bool:
+        return card in self.costs
+
     def _track_enemy_plays(self, obs: Any, now_ms: int) -> None:
         """Issues #1, #3, #4: opponent plays from new board objects, one per card per window,
         only for the object the card itself puts down (not spawns, death units, projectiles of troops),
@@ -304,6 +309,7 @@ class ButtercupSession:
         import name_maps
 
         p = self.owner
+        levels = raw_levels(self.raw)
         for e in obs.entities:
             oid = int(getattr(e, "entity_id", 0) or 0)
             own = getattr(e, "owner", None)
@@ -317,12 +323,12 @@ class ButtercupSession:
             if card not in self.costs:
                 continue
             unit = name_maps.entity_unit_name(e) or ""
-            if not name_maps.is_card_own_object(card, unit):
+            if name_maps.new_card(e):
+                continue                    # Barbarian King, shown as a Skeleton King: that one was not played
+            if not name_maps.is_card_own_object(card, unit, kind):
                 continue  # spawned by a building, a death spawn, a troop's own projectile ...
-            last = self.enemy_last_play.get(card)
-            if last is not None and now_ms - last < OPP_PLAY_DEDUP_MS:
+            if not self.enemy_plays.judge(card, now_ms // 50, levels.get(oid, 0), kind not in ("troop", "building")):
                 continue  # same play: Skeletons x3, Barbarians x5, Goblin Gang ...
-            self.enemy_last_play[card] = now_ms
             ex, ey = _xy(getattr(e, "position", None))
             y_view = ey if p == 0 else (32000.0 - ey)
             x = min(35, max(1, round(ex / 18000.0 * 36))) / 36

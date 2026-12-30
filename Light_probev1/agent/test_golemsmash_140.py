@@ -150,7 +150,8 @@ def test_confirmation_evidence(S):
         shot["kind"] = kind
         assert not t.reconcile(raw, now=.5)
     raw["players"][0]["hand"].append(dict(handIndex=0,cardId=-1))
-    assert not t.reconcile(raw, now=2.3)
+    assert not t.reconcile(raw, now=2.3) and t.pending          # the game itself is late (10 ticks in 2.3 s): wait
+    assert not t.reconcile(dict(raw, tick=150), now=2.4)
     assert t.evidence[-1]["proof"] == "timeout"
     add(0, 26000043, 8)
     raw["players"][0]["hand"][-1]["cardId"]=13000043

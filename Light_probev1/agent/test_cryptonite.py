@@ -20,7 +20,7 @@ import light_launcher as L  # noqa: E402
 import model_catalog as MC  # noqa: E402
 from test_golemsmash_140 import Reader, frame  # noqa: E402
 
-MODEL = next(iter(sorted((HERE.parent / "modele").glob("CRYPtonite*.onnx"))), None)
+MODEL = next(iter(sorted((HERE.parent / "modele").glob("CRYPtonite*.onnx"), reverse=True)), None)
 META = json.loads((HERE.parent / "third_party" / "golemsmash" / "metadata.json").read_text("utf-8"))
 _LOADED = []
 
@@ -198,7 +198,7 @@ class LastAction(unittest.TestCase):
 
     def test_moved_to_another_tile(self):
         import placement_guard
-        with mock.patch.object(placement_guard, "guard_placement", lambda card, col, row, *a: (8, row, "moved")):
+        with mock.patch.object(placement_guard, "guard_placement", lambda card, col, row, *a, **k: (8, row, "moved")):
             self.check(lambda a, owner: a - (a - 1) % 18 + (9 if owner == 0 else 8),
                        lambda slot, col, row: {"cell": (col, row), "dry_run": False})
 
@@ -296,15 +296,17 @@ class Detection(unittest.TestCase):
 
     def test_installed_models(self):
         for p in (HERE.parent / "modele").glob("*.onnx"):
-            want = L.BRIDGE_CRYPTONITE if p == MODEL else L.BRIDGE_GOLEMSMASH
+            want = L.BRIDGE_CRYPTONITE if p.name.startswith("CRYPtonite") else L.BRIDGE_GOLEMSMASH
             self.assertEqual(L.detect_checkpoint_bridge(p), want, p.name)
 
     def test_names_and_catalog(self):
         import light_app
         import telemetry_uploader as T
-        e = MC.entry("cryptonite-v0.5")
+        old, e = MC.entry("cryptonite-v0.5"), MC.entry("cryptonite-v0.6")
+        self.assertTrue(old["sha256"] != e["sha256"] and old["file"] != e["file"])
+        self.assertIn("/resolve/6e7163c49c5071b8f0346a6d1e5b0c1f5fc3adb1/CRYPtonite-v0.6.onnx", e["url"])
         self.assertEqual(L.bridge_meta(L.BRIDGE_CRYPTONITE)[:2], (e["bridge_tag"], C.CryptoniteSession.__name__))
-        self.assertIn("/resolve/5d4f3053c192e7f42b7f718d1998b10e43b60604/", e["url"])      # one exact version, not "the latest"
+        self.assertIn("/resolve/5d4f3053c192e7f42b7f718d1998b10e43b60604/", old["url"])      # one exact version, not "the latest"
         self.assertIn("/resolve/main/", MC.entry("golemsmash-v3")["url"])
         self.assertIn(L.BRIDGE_CRYPTONITE, light_app.BRIDGES)
         self.assertEqual(L.expected_deck_for_model("x.onnx", L.BRIDGE_CRYPTONITE), ("Any deck", set()))

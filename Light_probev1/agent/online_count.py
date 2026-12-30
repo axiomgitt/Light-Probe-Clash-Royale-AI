@@ -1,7 +1,7 @@
 """How many people have Light AI open: a small signal every 10 minutes. The answer is the number shown in the window.
 
-Sent: a random number made when Light AI opens (never written on the PC, another one next time), the version, and
-whether an AI is playing. No name, no account, no PC id. The server keeps no IP address and forgets the signal the
+Sent: a random number made when Light AI opens (never written on the PC, another one next time), the version,
+whether an AI is playing, and whether the player shares battles (yes or no). No name, no account, no PC id. The server keeps no IP address and forgets the signal the
 night after. On by default, switched off in Setup & settings > App & updates; the number is then only
 asked for. Only the installed program does this.
 """
@@ -40,9 +40,10 @@ def ask(url: str, signal: dict | None = None, timeout: float = 8.0) -> tuple[int
 
 
 class OnlineSignal:
-    def __init__(self, version: str, wanted: Callable[[], bool], playing: Callable[[], bool], url: str = ""):
+    def __init__(self, version: str, wanted: Callable[[], bool], playing: Callable[[], bool], url: str = "",
+                 sharing: Callable[[], bool] = lambda: False):
         self._url = url or os.environ.get("LIGHT_ONLINE_URL") or DEFAULT_URL
-        self._version, self._wanted, self._playing = version, wanted, playing
+        self._version, self._wanted, self._playing, self._sharing = version, wanted, playing, sharing
         self._session = secrets.token_hex(16)
         self._wake = threading.Event()
         self._missed = 0
@@ -50,7 +51,8 @@ class OnlineSignal:
 
     def once(self) -> float:
         """One signal, or only the question when the player is not counted. Returns the seconds to wait."""
-        signal = {"id": self._session, "version": self._version, "playing": bool(self._playing())} if self._wanted() else None
+        signal = {"id": self._session, "version": self._version, "playing": bool(self._playing()),
+                  "sharing": bool(self._sharing())} if self._wanted() else None
         try:
             status, online = ask(self._url, signal)
         except ValueError:                      # not an https address

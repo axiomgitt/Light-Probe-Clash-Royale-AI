@@ -41,10 +41,18 @@ def runtime_id(root: Path) -> str:
     return text if re.fullmatch(r"[0-9a-f]{8}", text) and (Path(root) / "runtime" / "python.exe").is_file() else ""
 
 
-def plain_notes(body: object, limit: int = 600) -> str:
-    """The release text without its markdown, short enough for a small window."""
-    lines = []
+_INSTALL_TITLE = re.compile(r"\s*#+\s*(how to )?install", re.I)
+_INSTALL_LINE = re.compile(r"^\W*install\W|LightAI-(Setup|Update)-|unknown publisher|or older\?", re.I)
+
+
+def plain_notes(body: object, limit: int = 4000) -> str:
+    """What changed, without markdown. How to install is left out: the update window does it by itself."""
+    lines, skip = [], False
     for ln in str(body or "").replace("\r", "").split("\n"):
+        if re.match(r"\s*#+\s", ln):
+            skip = bool(_INSTALL_TITLE.match(ln))
+        if skip or (_INSTALL_LINE.search(ln) and not re.match(r"\s*[-*+]\s", ln)):
+            continue
         ln = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", ln)
         ln = re.sub(r"^\s*#+\s*|[*_`>]{1,3}", "", ln).strip()
         if ln:

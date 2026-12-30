@@ -69,6 +69,16 @@ def ability_spec_for_object(o: dict, known_costs: Any = None) -> tuple[int, int,
         hard_charges = int(charges) if (charges is not None and int(charges) > 1) else None
         return (cost, cd, hard_charges)
     return None
+
+
+def ability_price(unit: Any) -> int:
+    try:
+        from golemsmash_adapter import ENEMY_ABILITY_META
+        return int(ENEMY_ABILITY_META[str(unit)][0])
+    except (ImportError, KeyError):
+        return 1
+
+
 # Game files use other names than the cards do.
 NAMES = {
     "Archer": "Archers", "Pekka": "P.E.K.K.A", "MiniPekka": "Mini P.E.K.K.A", "SkeletonWarriors": "Guards",
@@ -129,14 +139,15 @@ class EnemyView:
         self.top = -1                         # the highest play number so far
         self._play_history: list[int] = []
         self._cycle_tracker = None
+        self._timed: set[int] | None = None     # the enemy heroes, when the game gives their timer
         self.abilities: dict[int, dict[str, Any]] = {}  # live enemy champion/hero ability cooldown tracker
 
     def start(self, tick: int, elixir: float) -> None:
         self.tick, self.elixir = tick, float(elixir)
 
     def _played(self, cid: int, tick: int, number: int | None = None) -> None:
-        """One enemy play. `number` is the game's own play counter (0, 1, 2...): with it the cycle stays
-        right even when a play was missed or seen twice. Without it, the play is taken as the next one."""
+        """One enemy play. `number` is the game's own play counter (0, 1, 2...): with it a play seen twice counts
+        once and the order stays right. Without it, the play is taken as the next one."""
         if number is None:
             number = self.top + 1
         if number <= self.top and self.num.get(cid) == number:
@@ -150,8 +161,9 @@ class EnemyView:
         if number >= self.num.get(cid, -1):
             self.num[cid] = number
         self.order = sorted(self.num, key=self.num.get)
-        self.after = {c: self.top - n for c, n in self.num.items()}
         self._play_history.append(cid)
+        # The plays seen since each card's last one. The game's numbers skip one when it refuses a card, mostly on Null's.
+        self.after = {c: self._play_history[::-1].index(c) for c in self.num}
         if self._cycle_tracker is not None:
             self._cycle_tracker.observe(cid)
         elif len(self.order) == 8:
@@ -192,6 +204,9 @@ class EnemyView:
                 del self.coming[number]
                 self.done.add(number)
                 self._played(cid, tick, number)
+        timers = [t for t in raw.get("abilityTimers") or () if int(t.get("owner", -1)) == self.side]
+        self._timed = None if raw.get("abilityTimers") is None or any(t.get("estimated") for t in timers) else {
+            int(u) for t in timers for u in t.get("objectIds") or ()}
         alive_enemy_uids: set[int] = set()
         for o in raw.get("objects") or ():
             if int(o.get("owner", -1)) != self.side or "tower" in str(o.get("kind") or ""):
@@ -250,7 +265,17 @@ class EnemyView:
             return
         ab = self.abilities.get(uid)
         if ab is None:
+            # Its shots, its skeletons and its effects carry the hero's card too: only the hero itself has the ability.
+            if self._timed is not None:
+                hero = uid in self._timed
+            else:
+                card = name_maps.card_name(base_card(o.get("cardId"), self.costs))
+                hero = o.get("kind") != "projectile" and name_maps.is_card_own_object(card, o.get("name"), o.get("kind"))
+            if not hero:
+                return
             spec = ability_spec_for_object(o, self.costs)
+            if spec is None and self._timed:  # a hero our tables do not have: the game itself says it has an ability
+                spec = (ability_price(o.get("name")), DEFAULT_ABILITY_COOLDOWN_MS, None)
             if spec is None:
                 return
             cost, cd_ms, max_charges = spec
