@@ -8,15 +8,39 @@ pour detecter :
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 SONDE = Path(__file__).resolve().parent.parent
 POPUP_BIN = SONDE / "outils" / "light_tools" / "popup_probe_x86_64"
 POPUP_REMOTE = "/data/local/tmp/light_popup_probe"
+# What the game writes on its connection windows, in each of its languages.
+TEXTS_FILE = Path(__file__).resolve().parent / "connection_texts.json"
+
+
+def _plain(text: str) -> str:
+    """The same text whatever its capitals and accents: Android writes the buttons in capitals."""
+    text = unicodedata.normalize("NFKD", html.unescape(text).casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c)).replace("\u0131", "i")
+    return " ".join(text.split())
+
+
+def _texts() -> dict[str, frozenset]:
+    if not _texts.known:
+        try:
+            _texts.known = {k: frozenset(_plain(t) for t in v)
+                            for k, v in json.loads(TEXTS_FILE.read_text("utf-8")).items()}
+        except (OSError, ValueError):
+            _texts.known = {"login": frozenset(map(_plain, ("Retry login", "Try again", "Reconnexion", "Réessayer")))}
+    return _texts.known
+
+
+_texts.known = {}
 
 
 class UiProbe:
@@ -76,13 +100,27 @@ class UiProbe:
         p = self.popups()
         return p.get("state") == 3 and not p.get("popups")
 
-    def find_retry_login_button(self) -> tuple[int, int] | None:
-        """Cherche un bouton Android natif `RETRY LOGIN` via `uiautomator dump`."""
-        xml = self._sh("uiautomator dump /dev/tty 2>/dev/null", timeout=6.0)
-        for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-            text = m.group(1).strip().upper()
-            if text in ("RETRY LOGIN", "REESSAYER", "RÉESSAYER"):
-                x = (int(m.group(2)) + int(m.group(4))) // 2
-                y = (int(m.group(3)) + int(m.group(5))) // 2
-                return (x, y)
+    UI_DUMP = "/data/local/tmp/light_ui.xml"
+
+    def connection_window(self) -> tuple[str, tuple[int, int]] | None:
+        """The window the game opens when it loses its server, in any of its languages: what it is and its button.
+        "lost": the button logs in again. "maintenance": the servers are down. "other_device": the account was opened
+        elsewhere. None: no such window."""
+        # Through a file: without a terminal, /dev/tty gives nothing back.
+        xml = self._sh(f"rm -f {self.UI_DUMP}; uiautomator dump {self.UI_DUMP} >/dev/null 2>&1; "
+                       f"cat {self.UI_DUMP}; rm -f {self.UI_DUMP}", timeout=8.0)
+        nodes = [(_plain(m.group(1)), tuple(map(int, m.groups()[1:]))) for m in re.finditer(
+            r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)]
+        known, seen = _texts(), {text for text, _box in nodes}
+        for text, (x0, y0, x1, y1) in nodes:
+            if text and (text in known.get("login", ()) or text in known.get("reload", ())):
+                kind = ("other_device" if seen & known.get("other_device", frozenset()) else
+                        "maintenance" if seen & known.get("maintenance", frozenset()) else "lost")
+                if not seen & known.get("unlock", frozenset()):
+                    return kind, ((x0 + x1) // 2, (y0 + y1) // 2)
         return None
+
+    def find_retry_login_button(self) -> tuple[int, int] | None:
+        """The button that logs in again, None when there is none or when the account is used elsewhere."""
+        found = self.connection_window()
+        return found[1] if found is not None and found[0] != "other_device" else None

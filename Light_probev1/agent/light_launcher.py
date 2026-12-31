@@ -111,6 +111,8 @@ DECK_AUTO = "Auto (match model)"
 DECK_GRAVEYARD = "Graveyard"
 DECK_ANY = "Any / Custom"
 GRAVEYARD_CID = 28000010
+# Hog Rider, Musketeer, Cannon, Fireball, The Log, Skeletons, Ice Golem, Ice Spirit
+HOG26_CIDS = (26000021, 26000014, 27000000, 28000000, 28000011, 26000010, 26000038, 26000030)
 
 # ---- Design tokens: "Slate neon" palette ----
 BG_BASE = "#0e1116"         # Window bg
@@ -185,7 +187,7 @@ def detect_checkpoint_bridge(path: Path) -> str:
                     blob = zf.read(name)
                     if b"sf-net-v1" in blob:
                         return BRIDGE_SFNET
-                    if b"mastermind-actor-v1" in blob:
+                    if b"mastermind-actor-v1" in blob or all(k in blob for k in (b"architecture", b"mastermind_v1", b"feature_revision")):
                         return BRIDGE_MASTERMIND
                     if b"gate_window_ms" in blob and b"gate_actions" in blob:
                         return BRIDGE_BUTTERCUP
@@ -253,6 +255,8 @@ def expected_deck_for_model(name: str, bridge: str) -> tuple[str, set[int]]:
         return ("Evo Furnace / Hero E-Wiz", set()) if "kylmaro" in low else ("Graveyard Poison", set())
     if bridge == BRIDGE_GOLEMSMASH:
         return "Golem / Hero Mini P.E.K.K.A", set()
+    if bridge == BRIDGE_MASTERMIND and ("hog26" in low or "hog2.6" in low):
+        return "Hog 2.6", set(HOG26_CIDS)
     if bridge in (BRIDGE_SFNET, BRIDGE_MASTERMIND, BRIDGE_CRYPTONITE):
         return "Any deck", set()
     return "General", set()

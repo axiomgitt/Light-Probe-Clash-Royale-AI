@@ -26,6 +26,7 @@ SKIP = re.compile(r"^(docs|telemetry_server|outils/setup|outils/light_tools|tool
                   r"|outils/(build_lightai|ui_dev_server)\.py$")
 NEVER = re.compile(r"\.(pt|onnx|db|sqlite|log|keystore|tmp|zip)$|launcher_prefs|local_account|(^|/)(recordings|runs|\.venv)/", re.I)
 MUST = ("LightAI.exe", "agent/light_bridge.py", "agent/ui/index.html", "probe/out/cr_reader", "outils/adb/adb.exe",
+        "agent/phone_server.py", "agent/phone_screen.py", "agent/ui/phone.js", "agent/ui/i18n.js", "agent/ui/lang/es.js",
         "third_party/sfnet/tools/env_adapter.py")
 PERSONAL = re.compile(rb"[A-Z]:[\\/]+Users[\\/]+(?!Public|<|%|\w*\.\.\.)[\w.-]+", re.I)
 

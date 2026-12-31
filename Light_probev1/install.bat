@@ -5,7 +5,7 @@ echo === Light AI installation ===
 
 if exist ".venv\Scripts\python.exe" goto deps
 
-rem torch 2.5.1 needs Python 3.12
+rem every package of requirements.txt is made for Python 3.12
 set "PY="
 py -3.12 -c "import sys" >nul 2>&1
 if not errorlevel 1 set "PY=py -3.12"

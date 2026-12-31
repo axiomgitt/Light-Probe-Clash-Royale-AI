@@ -31,7 +31,7 @@ automatically. Your models, battles and settings are kept.
 
 <details><summary>Without the Setup (from the source files)</summary>
 
-1. Install **Python 3.12 (64-bit)** and tick *Add python.exe to PATH*. Newer versions do not work with torch 2.5.1.
+1. Install **Python 3.12 (64-bit)** and tick *Add python.exe to PATH*. Light AI does not work with another version.
 2. Download this repository, put the `Light_probev1` folder **outside OneDrive** (it needs about 2 GB), and run `install.bat` once.
    It must end with *Installation complete*. Then start Light AI with `.venv\Scripts\python.exe agent\light_app.py`.
 3. `LightAI.exe` is not in the repository any more: it comes with the Setup, in the releases.

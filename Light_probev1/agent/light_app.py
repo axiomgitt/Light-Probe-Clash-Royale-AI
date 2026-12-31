@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -60,6 +61,8 @@ import session_rules as SR  # noqa: E402
 import setup_check as SC  # noqa: E402
 import golemsmash_rules  # noqa: E402
 import online_count  # noqa: E402
+import phone_firewall as PF  # noqa: E402
+import phone_server as PS  # noqa: E402
 import telemetry_uploader  # noqa: E402
 import updater as UP  # noqa: E402
 
@@ -361,7 +364,7 @@ BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BR
            L.BRIDGE_CRYPTONITE)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
-VERSION = "1.6.3"
+VERSION = "1.6.4"
 DEFAULT_TELEMETRY_URL = "https://telemetry.ofthevalley.cc/v1/replays"
 
 
@@ -369,7 +372,10 @@ def _telemetry_url() -> str:
     return (os.environ.get("LIGHT_TELEMETRY_URL") or DEFAULT_TELEMETRY_URL).strip()
 
 
+LANGS = ("en", "es")               # one file each in ui/lang/, except English
+
 DEFAULT_CFG = {
+    "lang": "en",
     "world": "cr", "bridge": L.BRIDGE_ALL, "deck": L.DECK_AUTO,
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
     "attest": True, "prep": True, "rich": True,
@@ -381,6 +387,8 @@ DEFAULT_CFG = {
     "record_replays": True,
     "telemetry": False, "telemetry_prompted": False,
     "online_count": True, "online_told_sharing": False,      # the anonymous "one more user online" signal, see online_count.py
+    # the page for the phone (phone_server.py), touching the game from it, and letting in the home Wi-Fi besides Tailscale
+    "phone_on": False, "phone_touch": False, "phone_wifi": False,
     "auto_update": False,           # off: Light AI says there is a new version and the player clicks
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
@@ -550,6 +558,7 @@ def _open_pt_dialog(initial_dir: Path) -> str | None:
 def _free_model_path(src: Path, dst: Path) -> Path:
     """Where to copy `src`: `dst`, or "name (2).pt" when another model has that name. The same file is reused."""
     import filecmp
+    filecmp.clear_cache()                  # it remembers by size and time: a file written again at once would look unchanged
     base, n = dst, 2
     while dst.exists() and dst.resolve() != src.resolve() and not filecmp.cmp(src, dst, shallow=False):
         dst, n = base.with_name(f"{base.stem} ({n}){base.suffix}"), n + 1
@@ -620,6 +629,16 @@ class Api:
     _by_user = False
     _told_missing = ""
     _pipe_lock = threading.Lock()
+    _rev = 0                                  # grows with every change of the settings: two pages (PC, phone) stay the same
+    _phone, _phone_error = None, ""
+    _phone_lock = threading.Lock()
+    _phone_saved: tuple[str, str] | None = None      # the key and the cookie secret in use (see _phone_key)
+    _phone_no_rule = False                    # Windows refused our rule: the page opens without it, as other rules may let phones in
+    _phone_fw = (0.0, "")                     # when the firewall was read last, and what it said
+    _prefs_lock = threading.RLock()           # the window, the phone page and the start-up all write the settings
+    _start_lock = threading.Lock()
+    _play_at = -10.0                          # when PLAY last started a session
+    _dl_lock = threading.Lock()
 
     def _stats_world(self) -> str:
         return self._cfg["world"]
@@ -696,6 +715,8 @@ class Api:
                 self._cfg["online_told_sharing"] = True
                 self._save_prefs(changed="online_told_sharing")
             self._online.start()
+        if self._cfg.get("phone_on"):
+            threading.Thread(target=self._phone_apply, name="phone-start", daemon=True).start()
 
     # ------------------------------------------------------------------ prefs
     @staticmethod
@@ -728,7 +749,12 @@ class Api:
     def _save_prefs(self, changed: str = "", **extra) -> bool:
         """Write the settings; False when the file could not be written. Sharing battles is only written by the window
         where it was changed: another Light AI window left open must not switch it back on."""
+        with self._prefs_lock:                    # one at a time: two writers would each drop what the other added
+            return self._save_prefs_locked(changed, **extra)
+
+    def _save_prefs_locked(self, changed: str = "", **extra) -> bool:
         self._unsaved.add(changed)
+        self._rev += 1
         prev = self._read_prefs()
         if prev is None:
             return False
@@ -742,6 +768,8 @@ class Api:
         prev["app"] = self._cfg
         prev["world"] = WORLD_KEYS[self._cfg["world"]]
         prev["world_models"] = self._world_models
+        if self._phone_saved is not None:         # also a new key that could not be written when it was made
+            prev["phone"] = dict(zip(("key", "secret"), self._phone_saved))
         prev.update(extra)
         tmp = L.PREFS_PATH.with_name(f"{L.PREFS_PATH.name}.{os.getpid()}.tmp")
         for _ in range(5):
@@ -1027,6 +1055,11 @@ class Api:
         return snap
 
     @_safe(dict)
+    def settings(self) -> dict:
+        """The settings again, for the page that did not make the last change."""
+        return {"cfg": self._cfg, "models": [self._model_row(m) for m in self._all_models]}
+
+    @_safe(dict)
     def poll(self, since: int = 0) -> dict:
         with self._lock:
             logs = [e for e in self._logs if e["id"] > since][-400:]
@@ -1041,6 +1074,7 @@ class Api:
             hero = {"bridge": f"{tag} ({cls})", "model": sel["name"], "mb": round(sel["mb"], 1), "hist": hist}
         return {
             "logs": logs,
+            "rev": self._rev,
             "running": running,
             "starting": self._starting,
             "busy_probe": self._busy_probe,
@@ -1117,6 +1151,8 @@ class Api:
                 return {"ok": False, "value": self._cfg[key]}
         elif key == "adb":
             value = value.strip() or L.DEFAULT_ADB_SERIAL
+        elif key == "lang" and value not in LANGS:
+            return {"ok": False, "value": self._cfg[key]}
         elif key == "dev" and value not in ("auto", "cuda", "cpu"):
             return {"ok": False}
         elif key == "mode" and value not in ("Hybrid", "Deterministic", "Stochastic"):
@@ -1144,6 +1180,9 @@ class Api:
             self._set_overlay(bool(self._cfg.get("overlay")), bool(self._cfg.get("overlay_trails")))
         if key in ("adb", "port", "rootless"):
             self._status_seq = 1
+        if key == "phone_on" or (key == "phone_wifi" and self._cfg.get("phone_on")):
+            self._phone_apply(by_user=key == "phone_on")      # started again: a device that may no longer enter is cut off now
+            value = self._cfg[key]                 # off again when the server could not start
         if key == "rootless":
             mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
             self._log(f"Reader mode → {mode_lbl}", "ok")
@@ -1170,6 +1209,98 @@ class Api:
             elif key in NEXT_PLAY_CFG:
                 return {"ok": True, "value": value, "next_play": True}
         return {"ok": True, "value": value}
+
+    # ------------------------------------------------------------------ phone page (phone_server.py)
+    def _phone_key(self, new: bool = False) -> tuple[str, str]:
+        """The key of the phone page and the secret of its cookie. Read from the settings once and then kept here: the file can
+        be closed to us for a moment (antivirus, OneDrive), and that must never make a new key behind the player's back."""
+        with self._prefs_lock:
+            prefs = None
+            if new or self._phone_saved is None:
+                prefs = self._read_prefs()
+                saved = (prefs or {}).get("phone")
+                if not new and isinstance(saved, dict) and len(PS.clean_key(saved.get("key"))) == 8 and len(str(saved.get("secret"))) >= 32:
+                    self._phone_saved = (PS.clean_key(saved["key"]), str(saved["secret"]))
+            if new or self._phone_saved is None:
+                self._phone_saved = (PS.new_key(), secrets.token_urlsafe(32))
+                # written only over settings that were really read: a file closed for a moment keeps the key it has
+                if prefs is None or not self._save_prefs(phone=dict(zip(("key", "secret"), self._phone_saved))):
+                    self._log("The key of the phone page could not be saved: this one works until Light AI closes.", "warn")
+            return self._phone_saved
+
+    def _phone_screen_command(self) -> tuple[list[str], dict]:
+        below_normal = 0x4000                      # the AI and MuMu go first
+        return ([str(L.PYTHON_EXE), str(L.AGENT_DIR / "phone_screen.py"), "--serial", str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL],
+                {"env": {**_child_env(), "PYTHONPATH": L.FIRSTLIGHT_ROOT}, "cwd": str(L.AGENT_DIR),
+                 "creationflags": L.CREATE_NO_WINDOW | below_normal})
+
+    def _phone_apply(self, by_user: bool = False) -> None:
+        with self._phone_lock:
+            old, self._phone, self._phone_error = self._phone, None, ""
+            if old is not None:
+                old.close()
+            if not self._cfg.get("phone_on"):
+                if old is not None:
+                    self._log("Phone page off.", "system")
+                return
+            wifi = bool(self._cfg.get("phone_wifi"))
+            # no rule in the firewall yet: listen on this PC only. Windows then does not ask its own question, whose "Allow
+            # access" opens every port of Light AI to every address
+            waiting = PF.now(PS.PORT) == "closed" and not self._phone_no_rule
+            self._phone_fw = (0.0, "")
+            try:
+                self._phone = PS.PhoneServer(self, UI_DIR, *self._phone_key(), self._phone_screen_command, log=self._log,
+                                             host="127.0.0.1" if waiting else "0.0.0.0", wifi=wifi)
+                self._log("Phone page almost ready: press Open the firewall in Setup & settings > Phone." if waiting else
+                          "Phone page on: open Setup & settings > Phone and scan the code.", "ok")
+            except Exception as err:
+                self._phone_error = str(err)[:200]
+                if by_user:                        # at the start it stays chosen: a port busy for a moment must not turn it off for good
+                    self._cfg["phone_on"] = False
+                self._log(f"The phone page could not start: {err}", "err")
+
+    @_safe(lambda: {"on": False, "error": "internal error, see the log"})
+    def phone_status(self) -> dict:
+        with self._phone_lock:                     # not in the middle of a restart: the window would show "off" for a moment
+            phone = self._phone
+        if phone is None:
+            return {**PS.status(None, "", self._phone_error), "firewall": ""}
+        if time.monotonic() - self._phone_fw[0] > 15:      # about a thousand rules to read: not on every look
+            self._phone_fw = (time.monotonic(), PF.now(phone.port, phone.wifi))
+        firewall = self._phone_fw[1]
+        if phone.waiting and firewall in ("open", "wide"):             # the rule was made outside Light AI
+            self._phone_apply()
+            phone = self._phone
+            if phone is None:
+                return {**PS.status(None, "", self._phone_error), "firewall": ""}
+        if firewall in ("closed", "blocked") and phone.reached():      # a phone is in: it is open
+            firewall = "open"
+        return {**PS.status(phone, phone.guard.key, self._phone_error), "firewall": firewall, "no_rule": self._phone_no_rule}
+
+    @_safe(lambda: {"ok": False, "why": "failed", "firewall": ""})
+    def phone_firewall(self) -> dict:
+        """The button of the PC's window: Windows asks Yes / No, then the phone can reach this page."""
+        phone = self._phone
+        if phone is None:
+            return {"ok": False, "why": "off", "firewall": ""}
+        r = PF.open_it(phone.port, phone.wifi)
+        # "failed": no rule can be made here (a company's policy, another antivirus, the firewall's service is off). The phone may
+        # still come in through a rule of its own, as Tailscale has: the page opens, and still answers only the devices chosen
+        self._phone_no_rule = r["why"] == "failed"
+        if phone.waiting and (self._phone_no_rule or r["firewall"] not in ("closed", "blocked")):
+            self._phone_apply()                    # open to the phones now
+        self._phone_fw = (time.monotonic(), r["firewall"])
+        if r["ok"]:
+            self._log("Windows firewall ready for the phone page.", "ok")
+        return r
+
+    @_safe(lambda: {"on": False, "error": "internal error, see the log"})
+    def phone_new_key(self) -> dict:
+        """Every phone has to enter again."""
+        self._phone_key(new=True)
+        self._phone_apply()
+        self._log("New key for the phone page: the phones have to enter again.", "ok")
+        return self.phone_status()
 
     def _tell_bridge(self, line: str) -> bool:
         proc = self._ai_proc
@@ -1271,6 +1402,10 @@ class Api:
 
     @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
     def download_model(self, entry_id: str) -> dict:
+        with self._dl_lock:                       # asked on the PC and on the phone at the same moment: one download
+            return self._download_model(entry_id)
+
+    def _download_model(self, entry_id: str) -> dict:
         e = MC.entry(entry_id)
         if e is None:
             return {"ok": False, "error": "unknown model"}
@@ -1771,7 +1906,10 @@ class Api:
     @_safe(lambda: {"ok": False})
     def toggle_ai(self) -> dict:
         if self._running():
+            if time.monotonic() - self._play_at < 0.6:      # PLAY on the PC and on the phone at nearly the same moment:
+                return {"ok": True}                         # the second press must not stop what the first one started
             return self.stop_ai()
+        self._play_at = time.monotonic()
         return self.start_ai()
 
     @_safe(lambda: {"ok": False})
@@ -1850,6 +1988,10 @@ class Api:
 
     @_safe(lambda: {"ok": False})
     def start_ai(self) -> dict:
+        with self._start_lock:                    # PLAY on the PC and on the phone at the same moment: one session, not two
+            return self._start_ai()
+
+    def _start_ai(self) -> dict:
         if self._running():
             return {"ok": False}
         if self._upd["state"] == "installing":
@@ -2291,6 +2433,12 @@ class Api:
         proc = self._ai_proc
         if proc is not None and proc.poll() is None:
             self._end_bridge(proc)
+        phone, self._phone = self._phone, None
+        if phone is not None:
+            try:
+                phone.close()
+            except Exception:
+                pass
 
 
 def _webview2_missing() -> bool:

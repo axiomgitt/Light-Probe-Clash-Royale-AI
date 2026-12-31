@@ -3,7 +3,9 @@ The tests that need the model are skipped when modele/mastermind_v1.pt is not in
 import copy
 import json
 import sys
+import tempfile
 import unittest
+import zipfile
 from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
@@ -22,6 +24,8 @@ from test_light_bridge import _sample_raw  # noqa: E402
 MODEL = HERE.parent / "modele" / "mastermind_v1.pt"
 DECK = (26000043, 26000018, 28000008, 26000087, 26000048, 28000000, 26000009, 26000013)
 _LOADED = []
+HOG26 = {26000021: "HogRider", 26000014: "Musketeer", 27000000: "Cannon", 28000000: "Fireball", 28000011: "Log", 26000010: "Skeletons",
+         26000038: "IceGolemite", 26000030: "IceSpirits"}
 
 
 def loaded():
@@ -89,6 +93,25 @@ class Columns(unittest.TestCase):
     def test_other_files_are_not_mastermind(self):
         self.assertFalse(M.is_mastermind_checkpoint(HERE / "light_app.py"))
         self.assertFalse(M.is_mastermind_checkpoint(HERE / "no_such_file.pt"))
+
+    def test_a_model_trained_further_from_it_is_recognised(self):
+        """Hog 2.6 Specialist has Mastermind's network and its settings, but not the name of the format."""
+        settings = b"config architecture mastermind_v1 feature_revision mastermind-v1 state_dict"
+        for data, want in ((b"mastermind-actor-v1", True), (settings, True), (settings.replace(b"mastermind_v1", b"other_v1"), False)):
+            with tempfile.TemporaryDirectory() as t:
+                p = Path(t) / "best.pt"
+                with zipfile.ZipFile(p, "w") as z:
+                    z.writestr("best/data.pkl", data)
+                self.assertEqual(M.is_mastermind_checkpoint(p), want)
+                self.assertEqual(L.detect_checkpoint_bridge(p) == L.BRIDGE_MASTERMIND, want)
+
+    def test_hog_specialist_catalog_and_deck(self):
+        for v in ("0.1", "0.2"):
+            e = MC.entry(f"hog26-specialist-v{v}")
+            self.assertEqual((e["bridge_tag"], e["deck"]), ("Mastermind", "Hog 2.6"))
+            self.assertRegex(e["url"], r"/raw/[0-9a-f]{40}/")
+            self.assertEqual(L.expected_deck_for_model(e["file"], L.BRIDGE_MASTERMIND), ("Hog 2.6", set(HOG26)))
+        self.assertEqual(L.expected_deck_for_model("mastermind_v1.pt", L.BRIDGE_MASTERMIND), ("Any deck", set()))
 
 
 @unittest.skipUnless(MODEL.is_file(), "modele/mastermind_v1.pt is not installed")
@@ -271,6 +294,17 @@ class Model(unittest.TestCase):
         h = loaded().bot.hist
         self.assertLess(X._same(h, X.FastHistory(h, *loaded().fast)), X.MAX_DIFFERENCE)
 
+    def test_fast_network_is_made_on_a_new_pc(self):
+        """The first start, with nothing kept: PyTorch's converter changes from one version to another."""
+        import mastermind_fast as X
+        bot = loaded().bot
+        bot.bind(M._Vector(loaded().metadata))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            fast = X.build(bot, bot.hist, 2, cache=Path(t))
+            self.assertEqual(sorted(p.name.split("-")[0] for p in Path(t).iterdir()), ["step", "tiles"])
+            self.assertLess(X._same(bot.hist, X.FastHistory(bot.hist, *fast)), X.MAX_DIFFERENCE)
+            del fast
+
     def test_author_network_is_used_when_the_fast_one_fails(self):
         import mastermind_fast as X
         loaded()
@@ -284,6 +318,31 @@ class Model(unittest.TestCase):
             self.assertEqual(len(play(session(0), [frame(95 + 5 * k, 0) for k in range(3)])), 3)
         finally:
             loaded().fast = fast
+
+
+class HogSpecialist(unittest.TestCase):
+    def test_plays_its_deck_on_both_sides(self):
+        """The same code with the other weights: loaded, fast network included, and it plays with the names of its own deck."""
+        import mastermind_fast as X
+        found = [p for v in ("0.1", "0.2") if (p := MODEL.with_name(f"hog26-specialist-v{v}.pt")).is_file()]
+        if not found:
+            self.skipTest("no Hog 2.6 Specialist in modele/")
+        for path in found:
+            self.assertEqual(L.detect_checkpoint_bridge(path), L.BRIDGE_MASTERMIND)
+            x = b._load_model(path, "cpu")
+            self.assertIsNotNone(x.fast, "the fast network was not built")
+            x.bot.bind(M._Vector(x.metadata))
+            self.assertLess(X._same(x.bot.hist, X.FastHistory(x.bot.hist, *x.fast)), X.MAX_DIFFERENCE)
+            for owner in (0, 1):
+                s = M.MastermindSession(x, owner=owner)
+                self.assertEqual({c: s.T["name"].get(c) for c in HOG26}, HOG26)
+                with mock.patch.object(sys.modules[__name__], "DECK", tuple(HOG26)):
+                    frames = [frame(95 + 5 * k, owner) for k in range(40)]
+                for d in play(s, frames):
+                    self.assertTrue(0.0 <= d.viz["act_prob"] <= 1.0)
+                    self.assertTrue(d.mask[s._brain.action])
+                enc = x.bot.enc
+                self.assertEqual({enc.vocab.cards[c] for c in range(len(enc.vocab.cards)) if enc.card_to_deck_pos[0, c] >= 0}, set(HOG26.values()))
 
 
 if __name__ == "__main__":

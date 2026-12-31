@@ -246,6 +246,7 @@ class ReadWatch:
     """Ends a match that can no longer be read, instead of retrying forever."""
 
     LIMIT_S = 30.0
+    CUT_S, CUT_EVERY_S = 6.0, 5.0         # clock stopped for this long: maybe the Internet. Then how often to look
     NEW_BATTLE_TICKS = 200                # the battle clock never goes back: this far back is another battle
 
     def __init__(self, limit_s: float = LIMIT_S) -> None:
@@ -258,6 +259,8 @@ class ReadWatch:
         self.deck_changed = 0
         self.round: int | None = None
         self.next_round = False
+        self.on_cut = None                # called while the clock is stopped
+        self._cut_at = 0.0
 
     def seen(self, tick: int, deck=(), duel_round: int | None = None) -> None:
         if duel_round is not None:
@@ -286,7 +289,11 @@ class ReadWatch:
             raise lost
         if self.deck_changed >= 3:                    # three reads in a row: never on a half-written deck
             raise NextRound("next round of the duel: another deck is played")
-        if time.monotonic() - self.since > self.limit_s:
+        now = time.monotonic()
+        if self.on_cut is not None and now - self.since > self.CUT_S and now - self._cut_at > self.CUT_EVERY_S:
+            self._cut_at = now
+            self.on_cut()
+        if now - self.since > self.limit_s:
             why = self.error or "the battle clock is frozen"
             raise ReadLost(f"the battle could not be read for {self.limit_s:.0f} s ({why}). "
                            "Check that the game is still open in MuMu, then press PLAY")
@@ -848,7 +855,8 @@ class Touch:
             return None
         for prefix in ("", "su 0 "):
             try:
-                out = subprocess.run([self.adb, "-s", self.serial, "shell", prefix + "getevent -lp"],
+                # stdin: ours carries the orders of the window ("stop", "set"), and "adb shell" would read them away
+                out = subprocess.run([self.adb, "-s", self.serial, "shell", prefix + "getevent -lp"], stdin=subprocess.DEVNULL,
                                      capture_output=True, text=True, timeout=6,
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
             except Exception:
@@ -930,7 +938,7 @@ class Touch:
                 self._close_shell()
         # Repli securise si le shell persistant a ete interrompu
         try:
-            subprocess.run([self.adb, "-s", self.serial, "shell", *args],
+            subprocess.run([self.adb, "-s", self.serial, "shell", *args], stdin=subprocess.DEVNULL,
                            check=True, timeout=self.ADB_TIMEOUT_S,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as error:
@@ -995,7 +1003,7 @@ class Touch:
         command = (raw_tap_command(self._touch_dev[0], *self._device_point(x, y)) if self._touch_dev is not None
                    else f"input tap {int(x)} {int(y)}")
         try:
-            subprocess.run([self.adb, "-s", self.serial, "shell", command], timeout=self.ADB_TIMEOUT_S,
+            subprocess.run([self.adb, "-s", self.serial, "shell", command], stdin=subprocess.DEVNULL, timeout=self.ADB_TIMEOUT_S,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError) as error:
@@ -2759,6 +2767,11 @@ class MatchAutomator:
         self.consecutive_losses = 0
         self.friendly = False           # the last end screen was the one of a friendly battle
         self._ui_probe = None
+        self.reconnections = 0          # taps on the button of a lost connection
+        self.ladder = True              # the last battle seen counted for the Trophy Road or the ranked mode
+        self._cuts_before = 0           # `reconnections` when the last battle was seen
+        self._connection_note = ""      # the last thing said about the connection, said once
+        self._connection_lock = threading.Lock()
         self._unknown_left = 0          # taps still allowed on screens not recognised, given by the OK of an end screen
         self._unknown_since: float | None = None
 
@@ -2816,10 +2829,14 @@ class MatchAutomator:
             if self.touch._adb_failures >= self.touch.ADB_MAX_FAILURES:
                 raise
 
+    CONNECTION_WAIT_S = 1800.0          # how long an Internet cut is waited for
+
     def wait_game_back(self, timeout_s: float = 90.0) -> str:
         """After a lost battle reading: "battle", "result" or "ok" once the game is back, "" when it stays away.
-        The only taps are those of recover_connection, on a RETRY LOGIN button or a chest it recognises."""
-        deadline, last_retry = time.monotonic() + timeout_s, time.monotonic()
+        "home": the connection came back too late, the battle is over and the game is on its home page.
+        The only taps are those of recover_connection, on the button of a lost connection or a chest it recognises."""
+        start = time.monotonic()
+        deadline, last_retry, before, home_since = start + timeout_s, 0.0, self.reconnections, None
         print(f"[AUTO-UI] Game not readable: waiting up to {timeout_s:.0f} s for it to come back...", flush=True)
         while True:
             if self._in_battle():
@@ -2830,27 +2847,85 @@ class MatchAutomator:
             if kind in ("result", "ok"):
                 return kind
             now = time.monotonic()
-            if now >= deadline:
+            if kind == "combat" and self.reconnections > before:
+                home_since = home_since or now
+                if now - home_since >= 8.0:   # the game goes back into a battle that is not over within this time
+                    return "home"
+            else:
+                home_since = None
+            if now >= deadline or self.stop_reason:
                 return ""
-            if now - last_retry >= 12.0:
-                last_retry = now
-                self.recover_connection()
+            if kind != "combat" and now - last_retry >= self._retry_gap(now - start):
+                state = self.recover_connection()
+                last_retry = time.monotonic()
+                if state in ("lost", "maintenance"):      # the window is there: the Internet is not back yet
+                    deadline = min(start + self.CONNECTION_WAIT_S, last_retry + timeout_s)
             time.sleep(1.5)
 
-    def recover_connection(self) -> bool:
-        """Detecte et valide un ecran Android `RETRY LOGIN` ou un coffre Lucky Drop bloquant."""
+    @staticmethod
+    def _retry_gap(waited_s: float) -> float:
+        """Seconds between two looks at the connection window: short at first, a battle may still be going on."""
+        return 5.0 if waited_s < 60.0 else 12.0 if waited_s < 300.0 else 30.0
+
+    def _connection_says(self, note: str) -> None:
+        if note != self._connection_note:
+            print(f"[AUTO-UI] {note}", flush=True)
+        self._connection_note = note
+
+    LADDER_MODES = ("Trophy Road", "Path of Legends", "Ultimate Champion")
+
+    def battle_seen(self, battle_info: dict, raw: dict) -> None:
+        """A battle is read: after a lost connection the game opens on its home page, and only for these battles is
+        its Battle button the right one. A mode that is not known (Null's Royale) is taken for one of them."""
+        from tick_recorder import mode_of
+        refs = game_mode_of_refs((battle_info or {}).get("refs"))
+        mode = mode_of((battle_info or {}).get("mode_name"), raw.get("gameMode") or refs.get("game_mode"),
+                       raw.get("modeTemplate") or refs.get("mode_template"))
+        self.ladder = mode is None or mode in self.LADDER_MODES
+        self._cuts_before = self.reconnections
+
+    def _lost_its_mode(self) -> bool:
+        """The connection was cut since the last battle, which was not a ladder one, and the game is on its home page."""
+        return self.reconnections > self._cuts_before and not self.ladder and self._screen_kind() == "combat"
+
+    def reconnect_soon(self) -> None:
+        """The battle clock has stopped: looks for the window of a lost connection, without holding the reader."""
+        if not self._connection_lock.locked():
+            threading.Thread(target=self._reconnect, daemon=True).start()
+
+    def _reconnect(self) -> str:
+        """Taps the button of a lost connection. What was seen: "lost", "maintenance", "other_device" or ""."""
         up = self._get_ui_probe()
-        if up is not None:
-            pt = up.find_retry_login_button()
-            if pt is not None:
-                print(f"[AUTO-UI] Connection lost detected: tapping RETRY LOGIN at {pt}", flush=True)
-                self._tap(pt[0], pt[1], game=False)
-                return True
-        if not getattr(self.touch, "dry_run", True):
+        if up is None or not self._connection_lock.acquire(blocking=False):
+            return ""
+        try:
+            found = up.connection_window()
+            if found is None:
+                self._connection_note = ""
+                return ""
+            kind, (x, y) = found
+            if kind == "other_device":        # its owner plays elsewhere: taking the account back would throw them out
+                self._connection_says("Your account was opened on another device: Light does not take it back. "
+                                      "Tap the button in the game to play here again")
+                return kind
+            self._connection_says("The game servers are under maintenance: trying again from time to time"
+                                  if kind == "maintenance" else f"Connection lost: tapping the button at ({x}, {y})")
+            self._tap(x, y, game=False)
+            self.reconnections += 1
+            return kind
+        finally:
+            self._connection_lock.release()
+
+    def recover_connection(self) -> str:
+        """Taps the button of a lost connection or closes a chest that blocks the screen. What was done, "" if nothing."""
+        state = self._reconnect()
+        if not state and not getattr(self.touch, "dry_run", True):
+            if not self.friendly and self._screen_kind() == "rewards":
+                return "reward" if self._collect_rewards() else ""
             shot = self._look()
-            if shot is not None:
-                return self._close_reward(shot)
-        return False
+            if shot is not None and self._close_reward(shot):
+                return "reward"
+        return state
 
     def _in_battle(self) -> bool:
         """Vrai seulement pour un NOUVEAU combat en cours : joueurs presents, pas termine, et horloge qui avance
@@ -2991,6 +3066,61 @@ class MatchAutomator:
             shot = None
         return True
 
+    def _collect_rewards(self, max_taps: int = 60, max_s: float = 150.0) -> bool:
+        """The rewards of a challenge that is over, opened by the game once the next entry is paid: about nine pages with
+        a Next button, then as many taps to turn the cards over. The next battle cannot be started before the last one.
+        Next is only tapped when it is recognised on a new picture. The cards are turned over from the empty left edge
+        and from the middle in turn, never where a price or a button is. Ends on the Battle page, or on a page that
+        belongs to somebody else. True if something was tapped."""
+        import lucky_chest
+        print("[AUTO-UI] Rewards of the challenge: collecting them", flush=True)
+        end, collected, turned, other, row = time.monotonic() + max_s, 0, 0, 0, 0
+        while collected + turned < max_taps and row < 30 and time.monotonic() < end and not self.stop_reason:
+            kind, shot = self._screen_kind(), self._seen[0]
+            if shot is None:
+                time.sleep(1.0)
+                continue
+            button = lucky_chest.next_button(*shot)
+            # "ok" and "popup" may be the blue light behind a card: the end screen is closed before the rewards open, and
+            # a tap where the Close button of an event window is closes a real one and turns a card over as well
+            if kind != "rewards" and (kind not in ("?", "combat", "ok", "popup") or self._home_menu(shot) or gem_guard.gem_buttons(shot)):
+                other += 1                    # twice in a row: light effects may look like a button for a moment
+                if other >= 2:
+                    break
+                time.sleep(0.7)
+                continue
+            other = 0
+            if button is not None and (kind == "rewards" or self._harmless_next(shot, button)):
+                x, y = (round(button[0] * self.geometry.width / shot[0]), round(button[1] * self.geometry.height / shot[1]))
+                collected, row = collected + 1, 0
+                print(f"[AUTO-UI] Reward {collected}: tapping Next at ({x}, {y})", flush=True)
+            else:
+                x, y = self._edge()
+                if kind == "popup":
+                    x, y = self.geometry.width // 2, int(round(self.geometry.height * 0.785))
+                elif turned % 2 and gem_guard.no_button(shot, shot[0] // 2, int(shot[1] * 0.55)):
+                    x, y = self.geometry.width // 2, int(self.geometry.height * 0.55)
+                turned, row = turned + 1, row + 1
+                saved = self._save_unknown(shot) if turned <= 12 else ""       # to recognise these pages next time
+                print(f"[AUTO-UI] Reward shown: tapping ({x}, {y})" + (f", picture kept: {saved}" if saved else ""), flush=True)
+            self._tap(x, y)
+            time.sleep(1.1)
+        print(f"[AUTO-UI] Rewards collected: {collected} Next, {turned} to see them", flush=True)
+        self._unknown_since = self._gem_since = self._counter = None       # won gems change the counter
+        if self._entry_paid_at is not None:
+            self._entry_paid_at = time.monotonic()        # the page of the new entry only opens now
+        return collected + turned > 0
+
+    def _harmless_next(self, shot, button: tuple[int, int]) -> bool:
+        """The yellow button of a page without the banner of the rewards: read first, it must show no number, no price
+        and no word of the shop. Not readable = not tapped."""
+        x, y = button[0] / shot[0], button[1] / shot[1]
+        try:
+            return gem_guard.plain_button(shot, (x - 0.20, y - 0.035, x + 0.20, y + 0.035), self._ocr)
+        except Exception as error:
+            print(f"[GEMS] screen not read: {error}", flush=True)
+            return False
+
     def _more_time(self, deadline: float, seconds: float) -> float:
         """Opening rewards does not use up the time of a rematch, but not for ever."""
         self._extra -= 1
@@ -3042,7 +3172,10 @@ class MatchAutomator:
 
     def _on_home(self) -> bool:
         shot = self._look()
-        return shot is not None and all(
+        return shot is not None and self._home_menu(shot)
+
+    def _home_menu(self, shot) -> bool:
+        return all(
             self._fraction(shot, box, lambda r, g, b: 60 < r < 87 and 95 < g < 119 and 128 < b < 154) >= 0.7
             for box in self.HOME_TAB_BOXES)
 
@@ -3202,6 +3335,7 @@ class MatchAutomator:
         self.gems_spent += offer.price
         self._entry_paid_at = time.monotonic()
         self._settle_s, self._counter = 1.0, None          # the next Battle button is the one of the new entry
+        self._unknown_left = max(self._unknown_left, 8)    # the rewards of the last one may open with an animation
         print(f"[GEMS] Challenge entry: tapping ({x}, {y}) for {offer.price} gems "
               f"({self.gems_spent} of {self.gem_limit} spent this session)", flush=True)
         try:
@@ -3234,6 +3368,9 @@ class MatchAutomator:
                 self._close_popup()
             elif kind == "trophy_ok":
                 self._tap_trophy_ok()
+            elif kind == "rewards":
+                self._collect_rewards()
+                deadline = self._more_time(deadline, wait_s)
             elif (kind == "result" or (kind == "ok" and self._friendly_result())
                   or (kind == "combat" and self._free_battle(challenge=True))):
                 print("[AUTO-UI] Starting the first battle", flush=True)
@@ -3287,7 +3424,7 @@ class MatchAutomator:
             elif kind == "popup":
                 self._close_popup()
                 time.sleep(1.0)
-            elif self._close_reward():
+            elif self._close_reward() or (self._entry_paid_at is not None and self._pass_unknown()):
                 deadline = self._more_time(deadline, screen_s)
             else:
                 time.sleep(poll_s)
@@ -3380,6 +3517,10 @@ class MatchAutomator:
                     trophy_taps += 1
                     self._tap_trophy_ok()
                     last_tap = now
+            elif kind == "rewards":
+                if self._collect_rewards():
+                    combat_taps, last_tap = 0, time.monotonic()
+                    deadline = self._more_time(deadline, wait_s)
             elif kind == "popup":
                 if popup_taps < 3 and now - last_tap >= 1.0:
                     popup_taps += 1
@@ -3419,6 +3560,8 @@ class MatchAutomator:
         if all(self._fraction(shot, box, lambda r, g, b: b > 200 and r < 140 and 110 < g < 215) >= 0.8
                for box in self.POPUP_BOXES):
             return "popup"
+        if self._collect_page(shot):
+            return "rewards"
         if yellow >= 0.35:
             return "combat"
         if self._fraction(shot, self.TROPHY_OK_BOX,
@@ -3427,6 +3570,14 @@ class MatchAutomator:
         if blue >= 0.35:
             return "ok"
         return "?"
+
+    @staticmethod
+    def _collect_page(shot) -> bool:
+        try:
+            import lucky_chest
+            return lucky_chest.collect_page(*shot) is not None
+        except Exception:
+            return False
 
     def wait_search(self, max_s: float = 1800.0) -> bool:
         """The game is still searching for an opponent: wait for as long as it does (30 min at most). A slow search
@@ -3463,6 +3614,9 @@ class MatchAutomator:
             elif kind == "trophy_ok":
                 self._tap_trophy_ok()
                 time.sleep(2.0)
+            elif kind == "rewards":
+                if self._collect_rewards():
+                    deadline = self._more_time(deadline, timeout_s)
             elif kind == "popup":
                 self._close_popup()
                 time.sleep(1.5)
@@ -3502,6 +3656,9 @@ class MatchAutomator:
             self.gem_restarts_used += 1
             self.consecutive_losses = 0
 
+        if self._lost_its_mode():
+            return self._stop("the connection was cut, and the Battle button of the home page would start another mode")
+
         tap_again = True
         if known_end:
             self._unknown_left = 0                # given again by the OK of this end screen
@@ -3518,7 +3675,7 @@ class MatchAutomator:
             self.quick_rematch()
             self.friendly = True
             return True
-        elif self.probe is not None and self._screen_kind() in ("result", "ok", "combat", "popup"):
+        elif self.probe is not None and self._screen_kind() in ("result", "ok", "combat", "popup", "rewards"):
             # Retry or startup on a recognised end/lobby screen: use the same verified fast rematch path.
             self.quick_rematch()
             return True
@@ -4477,6 +4634,11 @@ def run_single_match(
               else "off (no ability card in deck)"), flush=True)
     rich_clock = {"last": 0.0}
     watch = ReadWatch()
+    playing = _LIVE["automator"]
+    if playing is not None:
+        playing.battle_seen(battle_info, raw)
+        if args.auto_ui and not args.observe_only:
+            watch.on_cut = playing.reconnect_soon
     bad_frames: set[str] = set()
 
     def observe():
@@ -5540,7 +5702,10 @@ def run(args: argparse.Namespace) -> dict:
                         raise
                     if isinstance(error, ReadLost) or not isinstance(error, BridgeError):
                         # Never tap blindly when the game may be closed: wait for a battle or an end screen.
+                        cuts = automator.reconnections
                         back = automator.wait_game_back()
+                        if automator.reconnections > cuts:
+                            failures = 0          # the Internet was cut and came back: nothing is wrong with the reading
                         if back == "battle" and getattr(error, "other_battle", False) and total_matches > 1:
                             res = {"terminated": False, "won": None, "error": str(error), "next_started": True}
                         elif back == "battle":
