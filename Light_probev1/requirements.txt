@@ -1,4 +1,4 @@
-torch==2.5.1
+torch==2.16.0
 numpy==2.1.2
 orjson==3.10.16
 pillow==11.0.0

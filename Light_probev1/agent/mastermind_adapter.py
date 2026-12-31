@@ -8,6 +8,7 @@ frame of the reader is turned into numbers by GolemSmashSession. Not taken from 
 for the Golem deck, its deck warning, its touch rules, its note about root, and its fixed level: GolemSmash only knows level
 11, so its session shows every battle as if it were level 11. Mastermind learned with cards and towers of different
 levels, so it gets the real ones, with the real hit points.
+Hog 2.6 Specialist (github.com/riccont/crai, AGPL-3.0-only) is this network trained further for one deck: same code, other weights.
 The model file is loaded with torch.load(weights_only=True): it can only hold tensors, never code.
 """
 from __future__ import annotations
@@ -29,6 +30,8 @@ from golemsmash_adapter import E, FIRST_ABILITY, H, HAND, HEADER, ENT, MAX_ENT, 
 
 CODE = Path(__file__).resolve().parent.parent / "third_party" / "mastermind"
 FORMAT = b"mastermind-actor-v1"
+NETWORK = (b"architecture", b"mastermind_v1", b"feature_revision")       # in the settings of the network: a model trained further from
+                                        # it (Hog 2.6 Specialist) has the same ones, but not the name of the format
 OTHER = "<other>"           # a unit Mastermind has no name for: still shown to it, as "unknown"
 HERO, EVOLUTION = 2, 1      # deck slot flags of CRForge
 LAST_MOVE = ("last_cmd_kind", "last_card", "last_played_card", "last_tile", "last_frame")       # the encoder's own notes
@@ -48,7 +51,8 @@ class MastermindLoaded(gs.GolemSmashLoaded):
 def is_mastermind_checkpoint(path: str | Path) -> bool:
     try:
         with zipfile.ZipFile(path) as z:
-            return FORMAT in z.read(next(n for n in z.namelist() if n.endswith("/data.pkl")))
+            data = z.read(next(n for n in z.namelist() if n.endswith("/data.pkl")))
+            return FORMAT in data or all(k in data for k in NETWORK)
     except (OSError, zipfile.BadZipFile, StopIteration, KeyError):
         return False
 

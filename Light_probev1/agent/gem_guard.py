@@ -154,6 +154,14 @@ def plain_spot(shot, x: int, y: int) -> bool:
     return bool((_green(part) | _yellow(part) | blue).mean() < 0.03 and not gem_buttons(shot))
 
 
+def no_button(shot, x: int, y: int) -> bool:
+    """No green or yellow button around (x, y), and no gem button on the whole picture. The page itself may be blue."""
+    a = _rgb(shot)
+    h, w = a.shape[:2]
+    part = a[max(0, int(y - 0.05 * h)):int(y + 0.05 * h) + 1, max(0, int(x - 0.2 * w)):int(x + 0.2 * w) + 1]
+    return bool((_green(part) | _yellow(part)).mean() < 0.03 and not gem_buttons(shot))
+
+
 # ----------------------------------------------------------------------------- words
 _FOLD = str.maketrans({"r": "a", "n": "a", "0": "o", "l": "i", "1": "i", "!": "i", "|": "i", "b": "t",
                        "\u0131": "i", "\u0111": "d"})      # the Turkish i without a dot, the Vietnamese d with a bar
@@ -370,3 +378,14 @@ def free_battle(shot, box: tuple[float, float, float, float], ocr: Ocr, *, chall
         return True
     page = _page_words(shot, ocr)
     return not (_PRICED.search(" ".join(page)) or _any(page, SHOP)) and (not challenge or _any(page, CHALLENGE))
+
+
+def plain_button(shot, box: tuple[float, float, float, float], ocr: Ocr) -> bool:
+    """The button in `box` has a text without any number, the page shows no price and no word of the shop."""
+    if not no_price(shot, box):
+        return False
+    texts = [w["t"] for words in _read(_cut(shot, box), ocr) for w in words]
+    if not any(re.search(r"[^\W\d_]", t) for t in texts) or any(re.search(r"\d", t) for t in texts):
+        return False
+    everything = texts + _page_words(shot, ocr)
+    return not (_PRICED.search(" ".join(everything)) or _any(everything, SHOP))

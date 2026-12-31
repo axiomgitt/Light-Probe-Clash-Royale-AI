@@ -36,7 +36,7 @@ COMBAT = screen(((340, 1580, 560, 1670), YELLOW))
 HOME = screen(((340, 1580, 560, 1670), YELLOW), ((305, 1850, 595, 2000), (73, 107, 141)))
 
 
-class RematchTest(unittest.TestCase):
+class Rematch(unittest.TestCase):
     def setUp(self):
         self.now, self.taps, self.battle, self.reward = 0.0, [], False, None
         touch = mock.Mock(adb="", dry_run=True)
@@ -78,6 +78,8 @@ class RematchTest(unittest.TestCase):
         self.battle = True
         self.show = lambda: EMPTY
 
+
+class RematchTest(Rematch):
     def test_taps_as_soon_as_the_button_shows(self):
         self.show = lambda: FRIENDLY if self.now >= 3 and not self.battle else EMPTY
         self.on_play_again = lambda: setattr(self, "battle", True)
@@ -346,6 +348,123 @@ class RematchTest(unittest.TestCase):
         self.show = lambda: FRIENDLY
         self.auto.consecutive_losses = 2
         self.assertFalse(self.auto.start_next_match(last_won=False, known_end=True))
+        self.assertEqual(self.taps, [])
+
+
+def blue_page(*areas, back=(25, 120, 173)):
+    return screen(((0, 0, W, H), back), *areas)
+
+
+NEXT = ((324, 1606, 580, 1714), (255, 190, 42))
+BANNER = (((160, 380, 216, 650), (245, 175, 40)), ((216, 380, 684, 600), (25, 60, 135)), ((684, 380, 740, 650), (245, 175, 40)))
+REWARD, NEXT_ALONE = blue_page(*BANNER, NEXT), blue_page(NEXT)
+CARD = blue_page(((300, 700, 600, 1000), (200, 200, 210)))
+RESTART = screen(((305, 1850, 595, 2000), (73, 107, 141)), ((304, 1572, 604, 1728), (56, 228, 72)))
+
+
+class ChallengeRewardsTest(Rematch):
+    """After the last battle of a challenge the game shows its rewards, Next by Next, then the cards one by one."""
+
+    def pages(self, *pages, then=None):
+        """Each page is left by a tap on Next when it has one, by any tap when it has none."""
+        left = list(pages)
+
+        def on_tap(x, y):
+            self.taps.append((round(self.now, 1), x, y))
+            if left:
+                if left[0] in (REWARD, NEXT_ALONE) and not (324 <= x <= 580 and 1606 <= y <= 1714):
+                    return
+                left.pop(0)
+            elif (x, y) == (450, 1622):
+                self.start_battle()
+        self.auto.touch.raw_tap.side_effect = on_tap
+        self.show = lambda: EMPTY if self.battle else left[0] if left else (then or HOME)
+        self.left = left
+
+    def test_the_page_is_recognised_and_only_this_one(self):
+        import lucky_chest
+        self.assertEqual(lucky_chest.collect_page(*REWARD), (452, 1662))
+        for page in (NEXT_ALONE, CARD, HOME, COMBAT, CLASSIC, POPUP, TROPHY, FRIENDLY, EMPTY, RESTART,
+                     blue_page(*BANNER), screen(*BANNER, NEXT)):
+            self.assertIsNone(lucky_chest.collect_page(*page))
+        self.assertEqual(lucky_chest.next_button(*NEXT_ALONE), (452, 1662))
+        menu = blue_page(*BANNER, NEXT, ((0, 1850, W, H), (96, 107, 121)))      # a page with the menu of the game
+        self.assertIsNone(lucky_chest.next_button(*menu))
+
+    def test_nine_rewards_then_twelve_cards_then_the_next_battle(self):
+        self.pages(*[REWARD] * 9, *[CARD] * 12)
+        self.auto._entry_paid_at = 0.0
+        self.assertTrue(self.auto.quick_rematch())
+        self.assertTrue(self.battle)
+        self.assertEqual([t[1:] for t in self.taps].count((452, 1662)), 9)
+        self.assertEqual({t[1:] for t in self.taps[9:-1]}, {(7, 1360), (450, 1100)})
+        self.assertEqual(self.taps[-1][1:], (450, 1622))
+        self.assertLess(self.now, 60)
+
+    def test_the_blue_light_behind_a_card_is_not_an_ok_button(self):
+        for x0, x1, kind in ((280, 620, "ok"), (100, 800, "popup")):
+            glow = blue_page(((x0, 1300, x1, 1700), (51, 152, 255)), ((300, 700, 600, 1000), (200, 200, 210)))
+            self.show, self.taps, self.battle = lambda: glow, [], False
+            self.assertEqual(self.auto._screen_kind(), kind)
+            self.pages(REWARD, *[glow] * 10)
+            self.assertTrue(self.auto.quick_rematch())
+            self.assertTrue(self.battle)
+            self.assertEqual(len(self.taps), 12)
+
+    def test_a_card_after_each_reward(self):
+        self.pages(*[REWARD, CARD, CARD] * 9)
+        self.assertTrue(self.auto.quick_rematch())
+        self.assertTrue(self.battle)
+        self.assertEqual(self.left, [])
+
+    def test_the_rewards_open_with_an_animation_after_the_entry_is_paid(self):
+        self.pages(CARD, *[REWARD] * 9)
+        self.auto._entry_paid_at, self.auto._unknown_left = 0.0, 8
+        self.assertTrue(self.auto.quick_rematch())
+        self.assertTrue(self.battle)
+
+    def test_play_with_the_rewards_on_the_screen(self):
+        self.pages(*[REWARD] * 3, CARD)
+        self.assertTrue(self.auto.start_first_match())
+        self.assertTrue(self.battle)
+
+    def test_a_retry_and_a_wait_collect_them_too(self):
+        self.pages(REWARD, REWARD)
+        self.auto.touch.dry_run = False
+        self.auto._get_ui_probe = lambda: None
+        self.assertEqual(self.auto.recover_connection(), "reward")
+        self.assertEqual(self.left, [])
+        self.pages(REWARD, CARD)
+        self.assertTrue(self.auto.start_next_match(last_won=None))
+        self.assertTrue(self.battle)
+
+    def test_a_next_button_without_the_banner_is_read_first(self):
+        for label, tapped in (("Suivant", True), ("Next", True), ("4,99", False), ("Acheter", False), ("80", False)):
+            self.taps, self.battle, self.label = [], False, label
+            self.pages(REWARD, NEXT_ALONE)
+            self.auto._collect_rewards(max_taps=6)
+            self.assertEqual([t[1:] for t in self.taps].count((452, 1662)), 2 if tapped else 1, label)
+
+    def test_a_gem_price_after_the_rewards_is_never_tapped_twice(self):
+        import gem_guard
+        self.pages(*[REWARD] * 2, then=RESTART)
+        self.auto._entry_paid_at, self.auto.gem_limit = 0.0, 1000
+        with mock.patch.object(gem_guard, "gem_buttons", lambda shot: [1] if shot is RESTART else []):
+            self.auto.quick_rematch()
+        self.assertIn("never tapped twice", self.auto.stop_reason)
+        self.assertEqual({t[1:] for t in self.taps}, {(452, 1662)})
+
+    def test_a_page_that_never_changes_is_left(self):
+        self.show = lambda: REWARD
+        self.auto.touch.raw_tap.side_effect = lambda x, y: self.taps.append((x, y))
+        self.assertTrue(self.auto._collect_rewards())
+        self.assertLessEqual(len(self.taps), 60)
+        self.assertEqual(set(self.taps), {(452, 1662)})
+
+    def test_stop_ends_it(self):
+        self.pages(*[REWARD] * 9)
+        self.auto.stop_reason = "x"
+        self.assertFalse(self.auto._collect_rewards())
         self.assertEqual(self.taps, [])
 
 

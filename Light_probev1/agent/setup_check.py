@@ -54,6 +54,12 @@ def mumu_running() -> bool:
         return False
 
 
+def safe_torch(version: str) -> bool:
+    """PyTorch before 2.10 can be made to run code by a model file, even with weights_only=True."""
+    m = re.match(r"(\d+)\.(\d+)", str(version))
+    return bool(m) and (int(m[1]), int(m[2])) >= (2, 10)
+
+
 def python_items(python_exe: Path, model: dict | None) -> list[dict]:
     if not Path(python_exe).is_file():
         return [item("PC", "Light AI's Python", False, f"not found: {python_exe}",
@@ -73,7 +79,11 @@ def python_items(python_exe: Path, model: dict | None) -> list[dict]:
                            "Run LightAI-Setup.exe again (or install.bat).")]
     if "torch" in r:
         where = f"CUDA on {r['gpu']}" if r.get("cuda") else "on the processor (fast enough to play)"
-        out.append(item("PC", "PyTorch", True, f"{r['torch']} · runs {where}"))
+        if safe_torch(r["torch"]):
+            out.append(item("PC", "PyTorch", True, f"{r['torch']} · runs {where}"))
+        else:                                 # a prepared model file could run code on the PC (CVE-2025-32434, CVE-2026-24747)
+            out.append(item("PC", "PyTorch", False, f"{r['torch']} is too old: a bad model file could harm this PC",
+                            "Run LightAI-Setup.exe again (or install.bat). Until then, only use models from a source you trust."))
     else:
         out.append(item("PC", "PyTorch", False, r.get("torch_err", "missing"), "Run LightAI-Setup.exe again (or install.bat)."))
     is_onnx = bool(model and str(model.get("name", "")).lower().endswith(".onnx"))

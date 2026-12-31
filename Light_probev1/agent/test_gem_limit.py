@@ -688,7 +688,7 @@ class NoAccidentTest(Screens):
 
 class SeriesTest(unittest.TestCase):
     def test_the_series_ends_cleanly_when_no_gem_may_be_spent(self):
-        auto = mock.Mock(stop_reason="")
+        auto = mock.Mock(stop_reason="", reconnections=0)
         auto._in_battle.return_value = auto.wait_new_battle.return_value = False
         auto._screen_kind.return_value = "?"
 

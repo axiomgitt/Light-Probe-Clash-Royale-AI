@@ -60,6 +60,8 @@ const DEFAULT_PUBLIC_MODELS = new Map([
   ["bae7ce0d1844835ef3d23a3d1c50fb1904f0fe83687a3a8293a01549ec49d676", "Kylmaro-PlanC-u280.pt"],         // Kylmaro Plan C
   ["59d9221f90a27f2e9ba860c8e954569c8e239b1f844aafd80478416a292de770", "buttercup-e8.pt"],               // Buttercup
   ["b6cdfdbeb722ad5202749f63187d874ef12c1113d7c7d38af689fc4946186514", "mastermind_v1.pt"],              // Mastermind v1
+  ["69f9756b678d44cf72a3837066a34dc6b5bad11fbbf70920a05646a6f8adc7fb", "hog26-specialist-v0.2.pt"],      // Hog 2.6 Specialist v0.2
+  ["e6332937b406614069dc32cc91832aa06447d4732bdcab2c7bd1c9a4cac19435", "hog26-specialist-v0.1.pt"],      // Hog 2.6 Specialist v0.1
   ["8d2cb3658615f3edbee77e044957ae5ea7029a9363f58a1c6c3f6623f2b5f44a", "CRYPtonite-v0.5.onnx"],          // CRYPtonite v0.5
   ["7e237ef08dac2227ea7584c965257794314b90d7a912cd54c4a360ad7abfad08", "CRYPtonite-v0.6.onnx"],          // CRYPtonite v0.6
 ]);

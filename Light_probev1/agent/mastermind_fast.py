@@ -101,7 +101,10 @@ def _where_things_are(role: Any, nums: Any) -> tuple[Any, Any, Any]:
 
 def _export(net: Any, args: tuple, path: Path, names_in: tuple, names_out: tuple, axes: dict) -> None:
     import torch
-    from torch.onnx._internal import onnx_proto_utils as proto
+    try:
+        from torch.onnx._internal.torchscript_exporter import onnx_proto_utils as proto
+    except ImportError:                                         # PyTorch 2.5
+        from torch.onnx._internal import onnx_proto_utils as proto
     kept = proto._add_onnxscript_fn
     proto._add_onnxscript_fn = lambda model, _opsets: model     # it only asks for the "onnx" package, which is not needed
     part = path.with_name(f"{path.name}.{os.getpid()}.tmp")

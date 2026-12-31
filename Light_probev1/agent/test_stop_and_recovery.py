@@ -54,10 +54,10 @@ class ReadWatchTest(unittest.TestCase):
             w.check()
 
     def test_a_moving_clock_goes_on(self):
-        w = B.ReadWatch(0.05)
+        w = B.ReadWatch(0.4)                          # a busy PC can be late by a tenth of a second
         for tick in range(100, 106):
             w.seen(tick)
-            time.sleep(0.02)
+            time.sleep(0.1)
             w.check()
 
     def test_another_battle_ends_the_match(self):
@@ -73,7 +73,7 @@ class ReadWatchTest(unittest.TestCase):
 class SeriesTest(unittest.TestCase):
     def series(self, back, error=None):
         """3 matches asked, every one loses its reading. Returns (matches tried, next-match taps, error)."""
-        auto = mock.Mock(stop_reason="")
+        auto = mock.Mock(stop_reason="", reconnections=0)
         auto._in_battle.return_value = False
         auto._screen_kind.return_value = back or "?"
         auto.wait_game_back.return_value = back

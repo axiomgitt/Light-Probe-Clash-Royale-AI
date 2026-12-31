@@ -226,6 +226,7 @@ class AdbTest(unittest.TestCase):
 
     def test_answering_adb(self):
         t, patch = self.touch("import sys\nfor l in sys.stdin: print(l.split('echo ')[-1], end='')")
+        t.ADB_TIMEOUT_S = 10                                     # a busy PC is slow to start the program that answers
         with patch:
             self.assertNotIn("failed", t.play(0, 1, 3, 20, use_swipe=False))
         t._close_shell()
