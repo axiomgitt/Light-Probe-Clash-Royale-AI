@@ -60,6 +60,40 @@ The injected probe calls the game function libg+0xf671a0 to build `cardParameter
 `cost << 28 | (slot + 1) << 22 | 0x3c00 | form`, hero (slot+0x1c & 2): form 2 | 0x100000, evo slot (slot+0x1c & 1): 0x80000 | (progress + 1) << 7 and form 1 only when the evolution is ready.
 Mirror: copies the last card played by its owner, pointed at player+0x258 (copy at +0x270): cost = that card's cost + 1, level 0x4000, commandCardId = that card.
 
+## Ratings, arena and game mode (29/12/2026)
+
+Checked live on MuMu (Null's Royale 16.635.1, libg build `179ac4bd38c205bc5041d372a79f1c2f929b1c30`) during a Trophy Road battle:
+
+- **Trophies / medals** — same player info layout as Clash Royale: `manager + 0xd8` / `+0xe0` point to the two players' info structs,
+  account id at `+0x18/+0x1c` (repeated at `+0x24/+0x2c`), trophies at `+0x88` (same value at `+0x94`), Ultimate Champion
+  medals at `+0x1d0`. Emitted as `players[].trophies` / `players[].medals` (medals only when > 0).
+  Live: 514 vs 490 and 470 vs 425 in battles; the local profile `libg+0x1b7d580` has the same layout. Positive medals checked
+  through Leaderboards > Ranked on two viewed profiles: `Say Hito siRi` (#JCJGQRCUP, account 62489582) has `+0x1d0 = 2604`
+  (same as the Ranked column) with `+0x88 = 7502` trophies; `YosMan` (#JRLJJVJCL, account 61553084) has `+0x1d0 = 2462` with
+  `+0x88 = 10696`. In a live Training Camp battle, writing 1234 to `info + 0x1d0` made `observe` emit `"medals":1234` for that
+  player (restored afterwards), confirming the `rating_of` / emit path.
+- **Arena** — `world + 0xd0` -> LogicData object: name at `+0x2c/+0x30`, global id at `+0x40` (Null's LogicData shifts
+  Clash Royale's `+0x44` by -4). Live: `Arena2`, gid `54000002` (also `Arena_dragonest` 54000122 and `TrainingCamp` 54000000).
+- **Game mode / mode template** — `world + 0x1b0` -> holder; `+0x18` -> LogicGameModeData (`Ladder`, gid `72000006` at `+0x40`);
+  `+0x38` -> mode template (same slot as Clash Royale). All modes reachable on this account (Trophy Road `Ladder` 72000006,
+  Infinite 1v1 `7xElixir_Friendly` 72000232, Classic 2v2 `TeamVsTeam` 72000014, Classic/Grand Challenge
+  `Challenge_AllCards_EventDeck_NoSet` 72000474, Training Camp `Training` 72000008) leave `holder + 0x38 = 0`. Live template
+  LogicData objects are present in Null's memory (`Template_1_Ranked1.1` .. `Template_1_Ranked10`, vtable `libg+0x1a39e90`, gid at
+  `+0x40`: 128000000..128000024). In a live Training Camp battle, pointing `holder + 0x38` at the live `Template_1_Ranked10`
+  object made `battle-info` emit `{"root":"world","off":432,"sub":56,"name":"Template_1_Ranked10","gid":128000024}` (restored
+  to 0 afterwards). Ranked mode, the template-bearing mode, is not reachable on this 623-trophy test account. The client's
+  loaded strings give the gate as **15,000 Trophies** ("Unlocks at 15000 Trophies", "Reach 15000 Trophies to unlock Ranked!"),
+  not 5,000. The client-side gate was temporarily satisfied in memory by patching the local profile's current/next arena
+  pointers (`+0x160/+0x168`, e.g. `Arena_L6`/`Arena_L7` copied from a viewed Ranked profile) and ranked flag word
+  `+0x1b0 = 0x807a8901`: the Ranked card then unlocked and selecting it switched the home screen to Ranked. However, pressing
+  Battle immediately produced `Searching for Opponent` -> `Connection lost` (server closed the queue for this account), so
+  no Ranked battle started. Ranked TV Royale channels (Master I .. Ultimate Champion) exist, but their replay lists did not
+  load from the server. A natural positive `holder + 0x38` therefore remains unobserved; the read path is verified by the
+  live `Template_1_Ranked10` pointer test above.
+- `battle-info` is now available in `nulls_reader` (it scans `manager`, its world via `+0xa8`, and the LogicData objects one
+  level below, reading the gid at `+0x40`). `light_bridge.arena_of_refs` also accepts Null's `Arena<N>` names (e.g. `Arena2`)
+  alongside Clash Royale's `Arena_*` / `TrainingCamp`.
+
 ## AI matches with the reader (LightAI.exe)
 
 3 matches (2 wins), abilities used 11 times, no SLOW, no rich fallback, observation 13.6 ms on average.

@@ -685,6 +685,13 @@ class RootReaderInfo(unittest.TestCase):
         self.assertEqual(b.game_mode_of_refs([{"root": "world", "off": 432, "sub": 24, "name": "\0" * 8, "gid": 0}]), {})
         self.assertEqual(b.game_mode_of_refs(None), {})
 
+    def test_arena_null_s_names(self):
+        import light_bridge as b
+        refs = [{"root": "manager", "off": 168, "sub": 184, "name": "PvP_bone", "gid": 15000004},
+                {"root": "manager", "off": 168, "sub": 208, "name": "Arena2", "gid": 54000002}]
+        self.assertEqual(b.arena_of_refs(refs), "Arena2")
+        self.assertEqual(b.arena_of_refs(self.REFS), "Arena_L10")
+
     def test_installed_version(self):
         import light_bridge as b
         from types import SimpleNamespace as NS

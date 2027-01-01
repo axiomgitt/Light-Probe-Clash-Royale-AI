@@ -4400,7 +4400,7 @@ def installed_version(adb, serial: str, package: str) -> str | None:
 def arena_of_refs(refs) -> str | None:
     for r in refs or ():
         if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
-                and (str(r.get("name", "")).startswith("Arena_") or r.get("name") == TRAINING_CAMP)):
+                and (str(r.get("name", "")).startswith("Arena") or r.get("name") == TRAINING_CAMP)):
             return str(r["name"])
     return None
 

@@ -171,7 +171,7 @@ def _mode_label(d: dict) -> str:
     arena = None
     for r in d.get("battle_refs") or ():
         if (isinstance(r, dict) and r.get("root") == "manager" and r.get("off") == 168
-                and (str(r.get("name", "")).startswith("Arena_") or r.get("name") == "TrainingCamp")):
+                and (str(r.get("name", "")).startswith("Arena") or r.get("name") == "TrainingCamp")):
             arena = str(r["name"]); break
     if arena is None:
         return "Unknown"

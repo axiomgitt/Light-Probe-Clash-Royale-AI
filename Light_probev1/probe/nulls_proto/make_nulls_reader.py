@@ -211,14 +211,14 @@ for a in ('             emitted ? "," : "", i, index, card, mirror_source(slot) 
 # --- vtables NR16.635 (base = projection de libg a l'offset 0) : Character/Projectile/AreaEffect d'apres la
 #     source de la sonde Null's, KingTower et composants releves en match (commandes vtables / compdiag).
 #     Auxiliary / TypeSix non releves : 1 = ne correspond jamais (repli sur les regles par identifiant).
-for a, b in (("static const uintptr_t kCharacterVtable = 0x01cac170;", "static const uintptr_t kCharacterVtable = 0x01a4fbb8;"),
-             ("static const uintptr_t kKingTowerVtable = 0x01cace08;", "static const uintptr_t kKingTowerVtable = 0x01a50840;"),
-             ("static const uintptr_t kProjectileVtable = 0x01cac908;", "static const uintptr_t kProjectileVtable = 0x01a50348;"),
-             ("static const uintptr_t kAreaEffectVtable = 0x01cabf58;", "static const uintptr_t kAreaEffectVtable = 0x01a4f9a0;"),
-             ("static const uintptr_t kAuxiliaryVtable = 0x01cac398;", "static const uintptr_t kAuxiliaryVtable = 1;"),
-             ("static const uintptr_t kTypeSixVtable = 0x01cac6f0;", "static const uintptr_t kTypeSixVtable = 1;"),
-             ("static const uintptr_t kCompType0Vtable = 0x01cb3108;", "static const uintptr_t kCompType0Vtable = 0x01a558b0;"),
-             ("static const uintptr_t kCompType3Vtable = 0x01cb3090;", "static const uintptr_t kCompType3Vtable = 0x01a55838;")):
+for a, b in (("static uintptr_t kCharacterVtable = 0x01cac170;", "static uintptr_t kCharacterVtable = 0x01a4fbb8;"),
+             ("static uintptr_t kKingTowerVtable = 0x01cace08;", "static uintptr_t kKingTowerVtable = 0x01a50840;"),
+             ("static uintptr_t kProjectileVtable = 0x01cac908;", "static uintptr_t kProjectileVtable = 0x01a50348;"),
+             ("static uintptr_t kAreaEffectVtable = 0x01cabf58;", "static uintptr_t kAreaEffectVtable = 0x01a4f9a0;"),
+             ("static uintptr_t kAuxiliaryVtable = 0x01cac398;", "static uintptr_t kAuxiliaryVtable = 1;"),
+             ("static uintptr_t kTypeSixVtable = 0x01cac6f0;", "static uintptr_t kTypeSixVtable = 1;"),
+             ("static uintptr_t kCompType0Vtable = 0x01cb3108;", "static uintptr_t kCompType0Vtable = 0x01a558b0;"),
+             ("static uintptr_t kCompType3Vtable = 0x01cb3090;", "static uintptr_t kCompType3Vtable = 0x01a55838;")):
     rep(a, b)
 # references par identifiant : proprietaire en +0x78 (CR +0x9c)
 rep("    owner = r_s32(c + 0x9c);", "    owner = r_s32(c + 0x78);")
@@ -300,6 +300,10 @@ rep('''    uintptr_t data = r64(o + 0x48);
 rep("  if (local < 0) local = 1;", "  local = 0;  // Null's : joueurs emis dans l'ordre 0 puis 1, comme la sonde Null's")
 rep("  if (local_by_hint || (local_by_readiness && known_account == 0)) {", "  if (0) {  // pas de memo partage avec cr_reader")
 
+
+# --- battle-info : dans le LogicData Null's, le global id est en +0x40 (CR : +0x44)
+rep("root_names[r], off, name, r32(p + 0x44));", "root_names[r], off, name, r32(p + 0x40));")
+rep("root_names[r], off, sub, name, r32(q + 0x44));", "root_names[r], off, sub, name, r32(q + 0x40));")
 
 # --- diagnostic (lecture seule) : pointeurs du joueur qui menent a une carte (id en +0x40), pour trouver
 #     la "derniere carte jouee" que copie le Miroir. Usage : "pfield <camp>"
