@@ -32,7 +32,7 @@ automatically. Your models, battles and settings are kept.
 <details><summary>Without the Setup (from the source files)</summary>
 
 1. Install **Python 3.12 (64-bit)** and tick *Add python.exe to PATH*. Light AI does not work with another version.
-2. Download this repository, put the `Light_probev1` folder **outside OneDrive** (it needs about 2 GB), and run `install.bat` once.
+2. Download this repository, put the folder **outside OneDrive** (it needs about 2 GB), and run `install.bat` once.
    It must end with *Installation complete*. Then start Light AI with `.venv\Scripts\python.exe agent\light_app.py`.
 3. `LightAI.exe` is not in the repository any more: it comes with the Setup, in the releases.
 
@@ -54,6 +54,7 @@ For any other model, use **+ Import model** or put the file in `modele/`. Light 
 | Kylmaro Plan C | Plan C trained further, install it from *Models & Bridges* | Evo Furnace / Hero E-Wiz |
 | Buttercup by B) | huggingface.co/beeahk/buttercup-clash-royale-ai-model | Elite Barbarians / Battle Ram |
 | Mastermind v1 | github.com/Mr-Badass2/mastermind-v1, install it from *Models & Bridges* | Any deck |
+| Hog 2.6 Specialist v0.2 (v0.1 too) | github.com/riccont/crai, Mastermind v1 trained further, install it from *Models & Bridges* | Hog Rider, Hero Musketeer, Evo Cannon, Fireball, The Log, Evo Skeletons, Ice Golem, Ice Spirit. Made for this deck only |
 | CRYPtonite v0.6 (v0.5 too) | huggingface.co/crip-torium/CRYPtonite, install it from *Models & Bridges* (non-commercial use only) | Any deck |
 | cr-rl / PPO | github.com/Superbaaaaber/cr-rl-public (releases) | General |
 
@@ -73,6 +74,44 @@ A model marked *old format* was made for another version of the network and cann
 
 Settings has two touch options, *Humanized touches* (on by default) and *Mixed curved drags*. Turn them off for plain,
 exact taps.
+
+## Language
+
+*Setup & settings > Language*: English or Spanish. The texts are in `agent/ui/lang/`; a text without a translation stays in English.
+
+## On your phone (optional, off by default)
+
+Watch the game and control Light AI from the phone's browser, without installing anything on the phone.
+
+1. Install [Tailscale](https://tailscale.com) on the PC and on the phone, and sign in with the same account on both. It is
+   free for personal use, encrypted, and works at home and away.
+2. *Setup & settings > Phone*: turn on **Use Light AI from the phone**.
+3. If the firewall shows *Closed* or *Too open*, press the button next to it and answer **Yes** to Windows.
+4. Scan the code with the phone's camera, or type the address and the key.
+
+The PC and MuMu must stay on. Nothing is opened to the Internet and no server of ours is used.
+
+Everything that is not needed is off or stays on the PC:
+
+- **Who can enter**: only the devices of your own Tailscale that have the key. Without Tailscale, turn on **Allow my home
+  Wi-Fi**: the devices on the same Wi-Fi as the PC can then reach the page too, with the key. It is not encrypted there,
+  so only at home, never on a public Wi-Fi.
+- **Touching the game**: off. Turn on **Allow touching the game** to tap the game from the phone. A finger on the game can
+  do everything you can, also spend gems. During a battle played by the AI your touches are not sent: the game has one
+  finger, and the AI is using it.
+- **What the phone can do**: watch, PLAY and STOP, choose an installed model, see the history, change how a session is
+  played and when it stops. Gems, sharing your battles, installing or deleting models, copying decks, the connection to
+  MuMu, updates and the phone page's own settings are only on the PC.
+- **The key**: never show it, nor the code. **Change the key** disconnects every phone. A phone enters again after 30 days.
+
+The button adds one Windows rule, *Light AI (phone)*: ports 8790 to 8799, only for the devices chosen above, for the
+program that runs Light AI (if you run Light AI from the source code, that program is Python itself). It also switches
+off the rules Windows made for LightAI.exe with its own question: *Allow access* lets every address in on every port, and
+*Cancel* blocks the phone. To remove our rule later, run this in a terminal opened as administrator:
+
+```
+netsh advfirewall firewall delete rule name="Light AI (phone)"
+```
 
 ## Problems
 
@@ -124,11 +163,11 @@ Clash Royale AI models.
 ## Tests
 
 ```
-cd Light_probev1\agent
-..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit
+cd agent
+..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit test_i18n test_phone
 ```
 
 ## Licence and credits
 
-MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/Light_probev1/CREDITS.md): other parts keep their own licences.
-Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by Mr-Badass2 · CRYPtonite by crip-torium (CC BY-NC 4.0) · CRForge · TowerBench ·
+MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/CREDITS.md): other parts keep their own licences.
+Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by Mr-Badass2 · Hog 2.6 Specialist by riccont · CRYPtonite by crip-torium (CC BY-NC 4.0) · CRForge · TowerBench ·
