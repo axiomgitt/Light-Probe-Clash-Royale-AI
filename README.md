@@ -72,7 +72,7 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 - **Match history:** record, win rate, best deck, matches, decks and models views, with filters.
 - **Deck copy:** copies a popular deck from RoyaleAPI into the game's own copy-deck screen.
 - **Phone control:** optional. Watch and control Light AI from your phone's browser.
-- **Two languages:** English and Spanish.
+- **Three languages:** English, Spanish and Chinese.
 - **Updates:** Light AI tells you when a new version is out, and one click installs it.
 - **Local recordings:** every battle is saved on your PC. Sharing them is optional and off by default.
 
@@ -188,8 +188,8 @@ Turn them off for plain, exact taps.
 
 ## Language
 
-*Setup & settings > Language*: English or Spanish. The texts are in `agent/ui/lang/`; a text without a translation
-stays in English.
+*Setup & settings > Language*: English, Español or 中文 (Simplified Chinese). The texts are in `agent/ui/lang/`; a
+text without a translation stays in English.
 
 ## On your phone
 
