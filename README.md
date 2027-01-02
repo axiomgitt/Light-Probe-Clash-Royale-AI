@@ -29,17 +29,18 @@
 Light AI plays **Clash Royale** and **Null's Royale** for you on the **MuMu Player 12** emulator on Windows.
 It reads the battle live from memory, picks the moves with an AI model, and plays them with simulated touches.
 
-**[⬇️ Download Light AI for Windows](https://github.com/axiomgitt/LightAI/releases/latest)** ·
+**[Get for Windows](https://github.com/axiomgitt/LightAI)** ·
 [Join our Discord](https://discord.gg/ZP8ZmDzBfM) ·
 [Free weights](https://huggingface.co/axiomgitt/clash-royale-graveyard-ai)
 
 <p align="center">
-  <img width="80%" alt="Light AI compact mode next to Clash Royale in MuMu, with unit names on the board" src="docs/light_ai_compact_showcase.png" />
+  <img width="80%" alt="Light AI playing Clash Royale" src="docs/light_ai_compact_showcase.png" />
 </p>
 
-> **Educational and research use only.** Do not use it on Ladder or in online matchmaking. Use it in Training Camp,
-> in Friendly Battles with people who agreed, or on a private test server. Light AI does not check the kind of battle
-> for you. Bots are against the game's rules and can get an account banned.
+> **For learning and research only.** Do not use it on Ladder or in online matchmaking. Use it in Training Camp,
+> in Friendly Battles with people who agree, or on a private test server. Light AI does not check the battle type
+> for you. [Supercell does not allow bots](https://supercell.com/en/safe-and-fair-play/): they are against the rules
+> and can get your account banned.
 
 ## Contents
 
