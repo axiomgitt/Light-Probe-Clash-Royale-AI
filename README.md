@@ -116,7 +116,7 @@ Turn them off for plain, exact taps.
 - **Models & Bridges:** install, import or remove models, and see which model plays which deck.
 - **Match history:** see your record, win rate and best deck. The **Matches**, **Decks** and **Models** views have
   filters for deck type and game mode (Trophy Road, Classic Challenge).
-- **Deck copy:** loads 20 popular decks from RoyaleAPI. You can also paste a deck link. **Copy to MuMu** opens the
+- **Deck copy:** loads the popular decks from RoyaleAPI. You can also paste a deck link. **Copy to MuMu** opens the
   game's own copy screen, and you confirm it in the game. It needs MuMu's ADB, even in Rootless mode.
 - **Setup & settings:** connection to MuMu, AI settings, gems, emotes, trophies and medals stop rules, touches,
   battle replays, updates, language and phone.
@@ -221,7 +221,8 @@ train and improve Clash Royale AI models.
 | `docs/` | Screenshots and help pages |
 | `reports/` | Version changelogs (`CHANGELOG_v*.md`) |
 | `telemetry_server/` | Server for the optional battle sharing and the online count |
-| `modele/` | Your model files (empty in the repository) |
+| `tools/` | Helper scripts for adapting model files (for example, FirstLight checkpoints to Null's Royale 16.635) |
+| `modele/` | Your model files (only a short `README.txt` is in the repository) |
 | `licenses/` | Licence texts of third-party parts |
 
 ## Tests
