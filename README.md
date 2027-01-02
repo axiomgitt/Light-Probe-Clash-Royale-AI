@@ -115,6 +115,8 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 
 ## Models
 
+Want to know which model plays best? Open the [TowerBench leaderboard](https://ofthevalley.cc/towerbench/).
+
 Models are not included. **Models & Bridges** downloads them in one click from the authors' pages below, and checks
 each file before installing it. **Uninstall** moves a model to the Recycle Bin.
 If `modele/` is empty, Light AI downloads Light Probe v7 (65 MB) by itself when it starts.
