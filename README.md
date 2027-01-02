@@ -101,8 +101,8 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 3. Start **Light AI**, open **Models & Bridges** and click **Install** on a model.
 4. Click **Check MuMu**, then **PLAY**.
 
-**Updates:** Light AI tells you when there is a new version, and one click installs it.
-*Setup & settings > App & updates* can also do it automatically. Your models, battles and settings are kept.
+**Updates:** new versions are installed from Light AI itself, see *Setup & settings > App & updates*.
+Your models, battles and settings are kept.
 
 <details>
 <summary>Without the Setup (run from the source files)</summary>
@@ -120,7 +120,8 @@ Want to know which model plays best? Open the [TowerBench leaderboard](https://o
 
 Models are not included. **Models & Bridges** downloads them in one click from the authors' pages below, and checks
 each file before installing it. **Uninstall** moves a model to the Recycle Bin.
-If `modele/` is empty, Light AI downloads Light Probe v7 (65 MB) by itself when it starts.
+If `modele/` is empty, Light AI downloads CRYPtonite v0.6 (66 MB, by crip-torium, non-commercial use only)
+by itself when it starts.
 
 For any other model, use **+ Import model** or put the file in `modele/`. Light AI finds the right bridge by itself.
 
@@ -152,7 +153,7 @@ A model marked *old format* was made for another version of the network and cann
 
 | | Clash Royale | Null's Royale |
 | --- | --- | --- |
-| Reader | **Rootless** (default): reads MuMu's memory from Windows, read only. No root, no ADB. | `nulls_reader` inside MuMu, read only. Needs root and ADB. |
+| Reader | **Rootless** (default): reads MuMu's memory from Windows, read only. No root. ADB is only used to find the window of a lost connection and for the deck copy. | `nulls_reader` inside MuMu, read only. Needs root and ADB. |
 | Other reader | `cr_reader` (turn Rootless off): needs root and ADB | Frida probe, developer fallback: this one loads code into the game |
 | Touches | MuMu's own input library | ADB |
 | Game versions | Rootless: 16.635 (`160635010`, `160635013`) and 17.456 (`172612006`, `172701002`), x86_64. `cr_reader` (root): 17.456 (`172612006`, `172701002`) only | 16.635 |
@@ -230,6 +231,7 @@ netsh advfirewall firewall delete rule name="Light AI (phone)"
 
 Every battle Light AI plays is recorded in `recordings/replays.db`, on your PC only: what was on the board, your
 cards, the opponent's cards once they have landed, and the result. No account id or player name is written.
+Battles are only sent while **Share my battles** is on (see below).
 It takes about 0.5 MB per battle. You can delete the file at any time when Light AI is closed.
 
 ```
@@ -244,10 +246,10 @@ It goes to `presence.ofthevalley.cc`, run by the Light AI team. No name, no acco
 stored. The number of players shows next to *System status*.
 Turn it off with *Setup & settings > App & updates > Count me*: you are no longer counted, the number is still shown.
 
-### Share my battles (optional, off by default)
+### Share my battles
 
-It is up to you. Light AI asks once, and you can change your answer at any time in *Setup & settings > Battle replays*.
-If you say yes, **every battle recorded on this PC is sent**: the old ones, the next ones, and the ones you played
+It is up to you: the switch is in *Setup & settings > Battle replays*, and you can change it at any time.
+While it is on, **every battle recorded on this PC is sent**: the old ones, the next ones, and the ones you played
 yourself while it was recording. They go to `telemetry.ofthevalley.cc`, run by the Light AI team, and are used to
 train and improve Clash Royale AI models.
 

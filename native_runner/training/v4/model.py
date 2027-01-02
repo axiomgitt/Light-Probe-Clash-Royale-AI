@@ -262,6 +262,8 @@ class UniversalCardPolicyV4(nn.Module):
             "_inference_delay_offset_mask", torch.ones(len(config.delay_offset_ms), dtype=torch.bool), persistent=False
         )
         self._ppo_rollout_sampling = True
+        # Runtime-only: a dict while a CUDA graph of one decision is being recorded (see _decode), else None.
+        self._viz_recorded: dict | None = None
         # Runtime-only (never checkpointed); see set_delay_policy.
         self._delay_policy = DELAY_POLICY_SAMPLE
         self._ppo_location_head_fp32 = False
@@ -738,10 +740,17 @@ class UniversalCardPolicyV4(nn.Module):
         )
         gate_distribution = _distribution(gate_logits, mask=gate_mask, temperature=gate_temperature, validate=validate)
         if not torch.is_grad_enabled():
-            try:
-                self._last_viz_gate_probs = gate_distribution.probs[0].detach().cpu().tolist()
-            except Exception:
-                pass
+            recorded = getattr(self, "_viz_recorded", None)
+            if recorded is not None:
+                # A CUDA graph is being recorded: nothing may be copied to the processor here (it breaks the
+                # recording). The tensor is kept instead: it belongs to the graph, every replay refreshes it,
+                # and the session reads it afterwards.
+                recorded["gate"] = gate_distribution.probs[0]
+            else:
+                try:
+                    self._last_viz_gate_probs = gate_distribution.probs[0].detach().cpu().tolist()
+                except Exception:
+                    pass
         if forced_actions is not None and preselected_gate is not None:
             raise ValueError("forced actions and a preselected gate are mutually exclusive")
         gate = (
@@ -806,10 +815,14 @@ class UniversalCardPolicyV4(nn.Module):
                 validate=validate,
             )
             if step == 0 and not torch.is_grad_enabled():
-                try:
-                    self._last_viz_cand_probs = candidate_distribution.probs[0].detach().cpu().tolist()
-                except Exception:
-                    pass
+                recorded = getattr(self, "_viz_recorded", None)
+                if recorded is not None:
+                    recorded["cand"] = candidate_distribution.probs[0]      # see the gate above
+                else:
+                    try:
+                        self._last_viz_cand_probs = candidate_distribution.probs[0].detach().cpu().tolist()
+                    except Exception:
+                        pass
             selected_candidate = (
                 resolved[:, step].clamp_min(0)
                 if resolved is not None

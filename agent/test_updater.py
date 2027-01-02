@@ -60,6 +60,23 @@ class PickTest(unittest.TestCase):
                     asset("LightAI-Setup-1.6.9.exe"), asset("LightAI.exe"), asset("x/../" + FULL)):
             self.assertIsNone(UP.pick(release(bad), "1.6.0", "")["asset"], bad)
 
+    def test_a_renamed_repository_still_updates(self):
+        # 2027-01-02: the repository got a new name, and GitHub gives the files under the name of the day
+        self.assertEqual(UP.REPO, "axiomgitt/LightAI")
+        for repo in ("axiomgitt/LightAI", "axiomgitt/Light-Probe-Clash-Royale-AI", "axiomgitt/Another.Name_3"):
+            url = f"https://github.com/{repo}/releases/download/v1.7.0/{FULL}"
+            self.assertEqual(UP.pick(release(asset(FULL, browser_download_url=url)), "1.6.0", "")["asset"]["url"], url, repo)
+        for url in (f"https://github.com/someone-else/LightAI/releases/download/v1.7.0/{FULL}",
+                    f"https://github.com/axiomgitt.evil.example/LightAI/releases/download/v1.7.0/{FULL}",
+                    f"https://github.com.evil.example/axiomgitt/LightAI/releases/download/v1.7.0/{FULL}",
+                    f"http://github.com/axiomgitt/LightAI/releases/download/v1.7.0/{FULL}",
+                    f"https://github.com/axiomgitt/../releases/download/v1.7.0/{FULL}",
+                    f"https://github.com/axiomgitt/LightAI/releases/download/v1.7.0/x/{FULL}",
+                    f"https://github.com/axiomgitt/LightAI/releases/download/v1.7.0/?x=/{FULL}",
+                    f"https://github.com/axiomgitt/LightAI/raw/main/{FULL}"):
+            self.assertIsNone(UP.pick(release(asset(FULL, browser_download_url=url)), "1.6.0", "")["asset"], url)
+        self.assertTrue(UP.LATEST.startswith("https://api.github.com/repos/axiomgitt/LightAI/"))
+
     def test_download_checks_the_file(self):
         with tempfile.TemporaryDirectory() as td:
             a = UP.pick(release(asset(FULL)), "1.6.0", "")["asset"]
@@ -81,6 +98,41 @@ class PickTest(unittest.TestCase):
             (rt / "python.exe").write_bytes(b"")
             answer = json.dumps(release(asset(FULL), asset(SMALL))).encode()
             self.assertEqual(UP.check("1.6.0", Path(td), lambda *_a, **_k: Resp(answer))["asset"]["file"], SMALL)
+
+    def test_check_asks_under_the_former_name_when_the_new_one_is_not_found(self):
+        import urllib.error
+        answer = json.dumps(release(asset(FULL))).encode()
+        asked = []
+
+        def github(known, code=404):
+            def opener(req, timeout=0):
+                asked.append(req.full_url)
+                if not any(f"/repos/{name}/" in req.full_url for name in known):
+                    raise urllib.error.HTTPError(req.full_url, code, "Not Found", None, None)
+                return Resp(answer)
+            return opener
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertEqual(UP.LATEST, f"https://api.github.com/repos/{UP.REPO}/releases/latest")
+            self.assertEqual(UP.check("1.6.0", root, github([UP.REPO]))["asset"]["file"], FULL)
+            self.assertEqual(asked, [UP.LATEST])                    # found at once: nothing else is asked
+            asked.clear()
+            self.assertEqual(UP.FORMER, ("axiomgitt/Light-Probe-Clash-Royale-AI",))
+            self.assertEqual(UP.check("1.6.0", root, github(UP.FORMER))["asset"]["file"], FULL)
+            self.assertEqual(asked, [UP.LATEST, "https://api.github.com/repos/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest"])
+            with self.assertRaises(urllib.error.HTTPError) as err:  # known under no name: said, as before
+                UP.check("1.6.0", root, github([]))
+            self.assertEqual(err.exception.code, 404)
+            asked.clear()
+            with self.assertRaises(urllib.error.HTTPError):         # GitHub refuses (too many requests): no second request
+                UP.check("1.6.0", root, github([], code=403))
+            self.assertEqual(asked, [UP.LATEST])
+
+            class AtRead(Resp):                                     # Windows' curl only says "not found" when it is read
+                def read(self, *_a):
+                    raise urllib.error.HTTPError("x", 404, "Not Found", None, None)
+            self.assertEqual(UP.check("1.6.0", root, lambda req, timeout=0: Resp(answer) if UP.FORMER[0] in req.full_url else AtRead(b""))
+                             ["asset"]["file"], FULL)
 
 
 class PythonTest(unittest.TestCase):
@@ -138,6 +190,127 @@ class PrefsTest(unittest.TestCase):
         one.set_cfg("sound", False)
         self.assertFalse(self.on_disk())
         self.assertFalse(one._cfg["telemetry"])
+
+    def test_a_yes_of_an_older_light_ai_still_counts_for_its_own_server(self):
+        """1.6.5 sends to the server of 1.6.4: who was sharing goes on sharing, and nothing is asked again."""
+        self.assertEqual(telemetry_uploader.host_of(A.DEFAULT_TELEMETRY_URL), telemetry_uploader.FIRST_HOST)
+        self.path.write_text(json.dumps({"app": {"telemetry": True, "telemetry_prompted": True, "sound": True}}), "utf-8")
+        a = self.window()
+        self.assertEqual((a._cfg["telemetry"], a._cfg["telemetry_prompted"], a._share_moved), (True, True, False))
+        self.assertTrue(a._may_share() and telemetry_uploader.still_allowed(self.path, A._telemetry_url()))
+        a.set_cfg("sound", False)                 # another setting is saved: the "yes" stays
+        self.assertTrue(self.on_disk() and a._cfg["telemetry"])
+        for app, host in (({}, telemetry_uploader.FIRST_HOST), ({"telemetry_host": ""}, telemetry_uploader.FIRST_HOST),
+                          ({"telemetry_host": 3}, telemetry_uploader.FIRST_HOST), ({"telemetry_host": "a.example"}, "a.example"),
+                          (None, telemetry_uploader.FIRST_HOST)):
+            self.assertEqual(telemetry_uploader.yes_host(app), host, app)
+
+    def test_a_yes_given_for_another_server_is_asked_again(self):
+        """The day the battles go to a new server: the player is asked again before any goes there."""
+        self.path.write_text(json.dumps({"app": {"telemetry": True, "telemetry_prompted": True, "sound": True}}), "utf-8")
+        p = mock.patch.object(A, "DEFAULT_TELEMETRY_URL", "https://new.example/v1/replays")
+        p.start()
+        self.addCleanup(p.stop)
+        a = self.window()
+        self.assertEqual((a._cfg["telemetry"], a._cfg["telemetry_prompted"], a._share_moved), (False, False, True))
+        self.assertFalse(a._may_share())
+        self.assertFalse(telemetry_uploader.still_allowed(self.path, A._telemetry_url()))
+        a.set_cfg("sound", False)                 # another setting is saved: the old "yes" does not come back
+        self.assertFalse(self.on_disk() or a._cfg["telemetry"] or self.sent.is_set())
+        self.assertEqual(a.set_cfg("telemetry_host", "x"), {"ok": False})
+        a.set_cfg("telemetry_prompted", True)
+        a.set_cfg("telemetry", True)
+        self.assertTrue(self.sent.wait(5) and self.on_disk() and a._may_share())
+        self.assertFalse(a._share_moved)
+        b = self.window()                         # the next start asks nothing
+        self.assertEqual((b._cfg["telemetry"], b._cfg["telemetry_prompted"], b._share_moved), (True, True, False))
+
+    def test_two_windows_asked_again_keep_the_answer_given_in_one(self):
+        p = mock.patch.object(A, "DEFAULT_TELEMETRY_URL", "https://new.example/v1/replays")
+        p.start()
+        self.addCleanup(p.stop)
+        old = json.dumps({"app": {"telemetry": True, "telemetry_prompted": True}})
+        for answer, want in (("telemetry", (True, True)), ("telemetry_prompted", (False, True))):
+            self.path.write_text(old, "utf-8")
+            self.sent.clear()
+            one, two = self.window(), self.window()
+            one.set_cfg(answer, True)
+            two.set_cfg("sound", False)            # the other window saves something, or is closed
+            app = json.loads(self.path.read_text("utf-8"))["app"]
+            self.assertEqual((app["telemetry"], app["telemetry_prompted"]), want, answer)
+            self.assertEqual(one._may_share(), want[0])
+
+    def test_automatic_updates_are_switched_on_once_and_the_switch_stays_the_players(self):
+        self.assertIs(A.DEFAULT_CFG["auto_update"], True)       # a new player
+        self.assertIs(self.window()._cfg["auto_update"], True)
+        # a player of 1.6.4 or older: "off" was only the default of that version
+        self.path.write_text(json.dumps({"app": {"auto_update": False, "sound": True}}), "utf-8")
+        a = self.window()
+        self.assertIs(a._cfg["auto_update"], True)
+        self.assertNotIn(A.AUTO_UPDATE_MARK, json.loads(self.path.read_text("utf-8")))      # nothing is written just by starting
+        self.assertIs(self.window()._cfg["auto_update"], True)
+        a.set_cfg("sound", False)                               # any setting is saved: the mark goes with it
+        saved = json.loads(self.path.read_text("utf-8"))
+        self.assertEqual((saved[A.AUTO_UPDATE_MARK], saved["app"]["auto_update"]), (True, True))
+        self.assertEqual(a.set_cfg("auto_update", False), {"ok": True, "value": False})       # the player decides otherwise
+        for _ in range(2):                                      # and is never switched back on
+            b = self.window()
+            self.assertIs(b._cfg["auto_update"], False)
+            b.set_cfg("sound", True)
+        saved = json.loads(self.path.read_text("utf-8"))
+        self.assertEqual((saved[A.AUTO_UPDATE_MARK], saved["app"]["auto_update"]), (True, False))
+        self.assertNotIn(A.AUTO_UPDATE_MARK, A.DEFAULT_CFG)     # not a setting: the page and the phone cannot change it
+        self.assertEqual(a.set_cfg(A.AUTO_UPDATE_MARK, False), {"ok": False})
+
+    def test_a_yes_is_written_in_one_go(self):
+        a = self.window()
+        self.assertEqual(a.set_cfg("telemetry", True), {"ok": True, "value": True})
+        app = json.loads(self.path.read_text("utf-8"))["app"]
+        self.assertTrue(app["telemetry"] and app["telemetry_prompted"] and app["telemetry_host"])
+
+    def test_a_yes_that_could_not_be_written_is_asked_again(self):
+        a = self.window()
+        with mock.patch.object(A.os, "replace", side_effect=PermissionError):
+            self.assertFalse(a.set_cfg("telemetry", True)["value"])
+        self.assertFalse(a._cfg["telemetry"] or a._cfg["telemetry_prompted"])
+        a.set_cfg("sound", False)
+        app = json.loads(self.path.read_text("utf-8"))["app"]
+        self.assertFalse(app["telemetry"] or app["telemetry_prompted"])
+
+    def test_an_address_without_a_server_is_nobody_s_yes(self):
+        self.path.write_text(json.dumps({"app": {"telemetry": True, "telemetry_prompted": True}}), "utf-8")
+        with mock.patch.dict(A.os.environ, {"LIGHT_TELEMETRY_URL": "https://"}):
+            a = self.window()
+            self.assertFalse(a._cfg["telemetry"] or a._may_share())
+            self.assertFalse(telemetry_uploader.still_allowed(self.path, "https://"))
+
+    def test_a_no_is_not_asked_again(self):
+        self.path.write_text(json.dumps({"app": {"telemetry": False, "telemetry_prompted": True}}), "utf-8")
+        a = self.window()
+        self.assertEqual((a._cfg["telemetry"], a._cfg["telemetry_prompted"], a._share_moved), (False, True, False))
+
+    def test_another_window_keeps_the_server_of_the_yes(self):
+        p = mock.patch.object(A, "DEFAULT_TELEMETRY_URL", "https://new.example/v1/replays")
+        p.start()
+        self.addCleanup(p.stop)
+        one, two = self.window(), self.window()
+        one.set_cfg("telemetry", True)
+        self.assertTrue(self.sent.wait(5))
+        two.set_cfg("sound", False)
+        self.assertTrue(telemetry_uploader.still_allowed(self.path, A._telemetry_url()) and two._may_share())
+        older = json.loads(self.path.read_text("utf-8"))
+        del older["app"]["telemetry_host"]         # a Light AI of before 1.6.5, still open, writes the file
+        self.path.write_text(json.dumps(older), "utf-8")
+        two.set_cfg("sound", True)
+        self.assertFalse(two._cfg["telemetry"] or two._may_share())
+
+    def test_battles_and_counter_go_to_one_server(self):
+        import online_count
+        # the server of 1.6.4 has one name for the battles and one for the counter
+        self.assertEqual((telemetry_uploader.host_of(A.DEFAULT_TELEMETRY_URL), telemetry_uploader.host_of(online_count.DEFAULT_URL)),
+                         ("telemetry.ofthevalley.cc", "presence.ofthevalley.cc"))
+        self.assertEqual(telemetry_uploader.host_of("https://A.Example:8443/v1/replays"), "a.example")
+        self.assertEqual(telemetry_uploader.host_of("http://[bad"), "")
 
     def test_a_choice_that_cannot_be_saved_means_no_sharing(self):
         a = self.window()

@@ -1,5 +1,11 @@
 # Python
 .venv/
+runtime-gpu/
+runtime-gpu.part/
+runtime-gpu.old/
+runtime-gpu-dml/
+runtime-gpu-dml.part/
+runtime-gpu-dml.old/
 __pycache__/
 *.pyc
 

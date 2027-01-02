@@ -96,6 +96,14 @@ Filename: "{app}\LightAI.exe"; Description: "{cm:LaunchProgram,Light AI}"; Worki
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\runtime"
+; The graphics card pack the player downloaded from the window (agent/gpu_pack.py). Never installed or deleted by a Setup:
+; a pack made for another runtime is left unused by Light AI itself, and the player removes or downloads it again.
+Type: filesandordirs; Name: "{app}\runtime-gpu"
+Type: filesandordirs; Name: "{app}\runtime-gpu.part"
+Type: filesandordirs; Name: "{app}\runtime-gpu.old"
+Type: filesandordirs; Name: "{app}\runtime-gpu-dml"
+Type: filesandordirs; Name: "{app}\runtime-gpu-dml.part"
+Type: filesandordirs; Name: "{app}\runtime-gpu-dml.old"
 Type: filesandordirs; Name: "{app}\agent\runs\webview"
 Type: filesandordirs; Name: "{app}\agent\runs\update"
 Type: files; Name: "{app}\agent\light_app.log"

@@ -45,6 +45,11 @@ if str(SONDE) not in sys.path:
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import cpu_threads  # noqa: E402  (before PyTorch: it sets how its threads wait)
+import gpu_pack  # noqa: E402
+gpu_pack.activate(sys.argv)  # with "--device cuda" and the graphics card pack: its PyTorch is the one imported from here on
+import dml_pack  # noqa: E402
+import onnx_card  # noqa: E402
+onnx_card.WANTED = dml_pack.activate(sys.argv)  # with "--onnx-card" and the DirectML pack: its ONNX Runtime is the one imported from here on
 import gem_guard  # noqa: E402
 
 # ---------------------------------------------------------------- attestation epinglee
@@ -260,6 +265,7 @@ class ReadWatch:
         self.round: int | None = None
         self.next_round = False
         self.on_cut = None                # called while the clock is stopped
+        self.on_back = None               # called when it moves again after that
         self._cut_at = 0.0
 
     def seen(self, tick: int, deck=(), duel_round: int | None = None) -> None:
@@ -275,6 +281,9 @@ class ReadWatch:
             self.other_battle = True
         if tick != self.tick:
             self.tick, self.since = tick, time.monotonic()
+            if self._cut_at and self.on_back is not None:
+                self._cut_at = 0.0
+                self.on_back()
         self.error = ""
 
     def failed(self, error: BaseException) -> None:
@@ -2743,9 +2752,15 @@ class MatchAutomator:
         gem_limit: int = 0,
         probe: Probe | None = None,
         loss_limit: int = 3,
+        adb: tuple[str, str] | None = None,
     ) -> None:
         self.touch = touch
         self.geometry = geometry
+        self._adb = adb                 # (program, device) for the connection window when the touches do not use ADB
+        self._cx_probe = None
+        self._adb_told = False
+        self._unreadable = 0            # looks in a row that could not read the screen
+        self.mode_seen = False          # a battle was read in this session: `ladder` is known
         self.max_gem_restarts = max(0, int(max_gem_restarts))      # loss stops ignored; it never spent a gem
         self.gem_limit = max(0, int(gem_limit))     # gems this session may spend on challenge entries, 0 = none
         self.gems_spent = 0             # counted when the tap is made, even if the game did not take it
@@ -2783,6 +2798,20 @@ class MatchAutomator:
             except Exception:
                 self._ui_probe = False
         return self._ui_probe if self._ui_probe else None
+
+    def _get_connection_probe(self):
+        """What reads the game's connection window. Always through ADB: in Rootless mode the touches do not use it,
+        and Light never looked at this window there."""
+        if self._cx_probe is None:
+            up = self._get_ui_probe()
+            if up is None and not getattr(self.touch, "dry_run", True) and self._adb and self._adb[0]:
+                try:
+                    import ui_probe
+                    up = ui_probe.UiProbe(self._adb[0], self._adb[1], connect=True)
+                except Exception:
+                    up = None
+            self._cx_probe = up or False
+        return self._cx_probe or None
 
     def _stop(self, reason: str) -> bool:
         """Ends the session, once. Always False."""
@@ -2836,8 +2865,10 @@ class MatchAutomator:
         "home": the connection came back too late, the battle is over and the game is on its home page.
         The only taps are those of recover_connection, on the button of a lost connection or a chest it recognises."""
         start = time.monotonic()
-        deadline, last_retry, before, home_since = start + timeout_s, 0.0, self.reconnections, None
-        print(f"[AUTO-UI] Game not readable: waiting up to {timeout_s:.0f} s for it to come back...", flush=True)
+        # `before`: since the battle began. The look made while the clock was stopped may already have tapped.
+        deadline, last_retry, before, home_since, state = start + timeout_s, 0.0, self._cuts_before, None, ""
+        print(f"[AUTO-UI] Game not readable: waiting for it to come back ({timeout_s:.0f} s, up to "
+              f"{self.CONNECTION_WAIT_S / 60:.0f} min while the connection is lost)...", flush=True)
         while True:
             if self._in_battle():
                 return "battle"
@@ -2854,11 +2885,17 @@ class MatchAutomator:
             else:
                 home_since = None
             if now >= deadline or self.stop_reason:
+                # The button was tapped and its window is gone, on a screen that is not known: the battle is over,
+                # the menus are looked at next. Nothing is tapped blindly there. Not when the screen cannot be read
+                # at all any more: the emulator was closed.
+                if self.reconnections > before and not state and not self._unreadable and not self.stop_reason:
+                    self._unknown_left = 0        # the taps a finished battle allows on unknown screens are not for this one
+                    return "home"
                 return ""
             if kind != "combat" and now - last_retry >= self._retry_gap(now - start):
                 state = self.recover_connection()
                 last_retry = time.monotonic()
-                if state in ("lost", "maintenance"):      # the window is there: the Internet is not back yet
+                if state in ("lost", "maintenance", "unreadable"):      # the window is there: the Internet is not back yet
                     deadline = min(start + self.CONNECTION_WAIT_S, last_retry + timeout_s)
             time.sleep(1.5)
 
@@ -2883,6 +2920,15 @@ class MatchAutomator:
                        raw.get("modeTemplate") or refs.get("mode_template"))
         self.ladder = mode is None or mode in self.LADDER_MODES
         self._cuts_before = self.reconnections
+        self.mode_seen = True
+
+    def goes_on_alone(self) -> bool:
+        """After a cut that sent the game back to its home page, the Battle button there starts the right mode."""
+        return self.mode_seen and self.ladder
+
+    def battle_back(self) -> None:
+        """The battle clock moves again after a cut: the game did not go back to its home page."""
+        self._cuts_before = self.reconnections
 
     def _lost_its_mode(self) -> bool:
         """The connection was cut since the last battle, which was not a ladder one, and the game is on its home page."""
@@ -2895,15 +2941,26 @@ class MatchAutomator:
 
     def _reconnect(self) -> str:
         """Taps the button of a lost connection. What was seen: "lost", "maintenance", "other_device" or ""."""
-        up = self._get_ui_probe()
+        up = self._get_connection_probe()
         if up is None or not self._connection_lock.acquire(blocking=False):
             return ""
         try:
             found = up.connection_window()
             if found is None:
-                self._connection_note = ""
+                if getattr(up, "dump_failed", False) is True:      # the screen was not read at all: not the same as no window
+                    if not self._adb_told:
+                        self._adb_told = True
+                        print("[AUTO-UI] The windows of the game could not be read through ADB: a lost connection "
+                              "would not be seen (check that ADB is switched on in MuMu's settings)", flush=True)
+                    self._unreadable += 1         # a few looks only: an emulator that was closed is not a cut
+                    return "unreadable" if self._connection_note and self._unreadable <= 5 else ""
+                self._unreadable, self._connection_note = 0, ""
                 return ""
+            self._unreadable = 0
             kind, (x, y) = found
+            size = up.screen_size()               # the window is given in the screen's pixels, a tap in the geometry's
+            if isinstance(size, tuple) and all(size) and size != (self.geometry.width, self.geometry.height):
+                x, y = round(x * self.geometry.width / size[0]), round(y * self.geometry.height / size[1])
             if kind == "other_device":        # its owner plays elsewhere: taking the account back would throw them out
                 self._connection_says("Your account was opened on another device: Light does not take it back. "
                                       "Tap the button in the game to play here again")
@@ -3202,6 +3259,8 @@ class MatchAutomator:
         before, self._counter = self._counter, None
         if self._screen_kind() != "combat" or not self._settled():
             return False
+        if self.reconnections > self._cuts_before and not self.ladder:      # whatever path led here
+            return self._stop("the connection was cut, and the Battle button of the home page would start another mode")
         now = self._gem_counter(self._seen[0])
         if before is not None and now is not None and (before ^ now).mean() > 0.005:
             return self._stop("the number of gems changed after a tap on Battle: nothing more is tapped")
@@ -3732,6 +3791,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--geometry-profile", type=Path, default=DEFAULT_GEOMETRY_PROFILES)
     parser.add_argument("--resolution", default=None)
     parser.add_argument("--device", default="auto", help="auto (CUDA si dispo sinon CPU), cuda ou cpu.")
+    parser.add_argument(onnx_card.FLAG, action="store_true",
+                        help="ONNX models (GolemSmash, CRYPtonite, fast Mastermind) on the graphics card through DirectML, "
+                             "when the DirectML pack is installed and the card is faster than the processor.")
     parser.add_argument("--deterministic", action="store_true", default=True)
     parser.add_argument("--hybrid", action="store_true",
                         help="Mode hybride recommande (gate reactif + placements quasi-deterministes + anti-fuite 10).")
@@ -3778,9 +3840,33 @@ def parse_args(argv=None) -> argparse.Namespace:
     return args
 
 
-def wait_for_battle(probe: Probe, gate: Gate, timeout: float = 3600.0) -> dict:
+def battle_wait_look(automator, args):
+    """What wait_for_battle does from time to time: looks for the window of a lost connection, on another thread (a look
+    can take many seconds, and a battle that starts must be seen at once). When its button was tapped, the search
+    the game was in is gone: the series goes on from the menus if the Battle button of the home page is the right one."""
+    taps, told = automator.reconnections, []
+
+    def look() -> None:
+        if automator.reconnections > taps:
+            if automator.goes_on_alone() and int(getattr(args, "loop_matches", 1) or 1) > 1:
+                raise ReadLost("the connection was lost while a battle was awaited")
+            if not told:
+                told.append(True)
+                print("[AUTO-UI] The connection was lost before the battle: Light does not know which mode to start "
+                      "again. Start the battle in the game", flush=True)
+        if args.auto_ui:                          # read each time: auto-play can be switched off meanwhile
+            automator.reconnect_soon()
+    return look
+
+
+def wait_for_battle(probe: Probe, gate: Gate, timeout: float = 3600.0, idle=None, idle_every_s: float = 20.0) -> dict:
+    """`idle`: called from time to time while no battle is read (the window of a lost connection is looked for)."""
     deadline = time.monotonic() + timeout
+    idle_at = time.monotonic()
     while time.monotonic() < deadline:
+        if idle is not None and time.monotonic() - idle_at >= idle_every_s:
+            idle()
+            idle_at = time.monotonic()
         try:
             status = probe.request("live-status", tries=1)
             gate.verify_tick(status, require_active=False)
@@ -4438,7 +4524,9 @@ def run_single_match(
     touches_before = len(touch.log)           # le journal des touches sert a toute la serie
     print("waiting for a battle...", flush=True)
     # after a change of side the battle is on screen: if it just ended, the series must not wait for it
-    raw = wait_for_battle(probe, gate, timeout=3600.0 if force_owner is None else 20.0)
+    waiting = _LIVE.get("automator")
+    raw = wait_for_battle(probe, gate, timeout=3600.0 if force_owner is None else 20.0,
+                          idle=battle_wait_look(waiting, args) if waiting is not None and not args.observe_only else None)
     _fill_missing_kinds(raw)
     battle_info = _read_battle_info(probe)
     if battle_info.get("mode_name"):
@@ -4638,7 +4726,7 @@ def run_single_match(
     if playing is not None:
         playing.battle_seen(battle_info, raw)
         if args.auto_ui and not args.observe_only:
-            watch.on_cut = playing.reconnect_soon
+            watch.on_cut, watch.on_back = playing.reconnect_soon, playing.battle_back
     bad_frames: set[str] = set()
 
     def observe():
@@ -4913,8 +5001,17 @@ def run_single_match(
                 if hasattr(session, "note_lost"):       # Mastermind remembers its last move: not one that never landed
                     session.note_lost(pending_tracker.lost)
                 decision = session.decide(v4_view.apply(first) if v4_view else first, force_act=force_act)
+                if getattr(session, "graph_error", ""):
+                    # Light Probe could not record its decision on this card: it still uses the card, the ordinary way
+                    _diag(out, f"[WARN] the fast way on the graphics card is not available ({session.graph_error}) -> the card is used the ordinary way")
+                    session.graph_error = ""
             except Exception as decide_err:
                 msg = f"{type(decide_err).__name__}: {decide_err}"
+                if _card_failed(args.device, msg):
+                    # The card failed: once it has, every decision after it fails too. Skipping them would leave the
+                    # AI idle for the whole battle, so the error goes up: the match loop loads the same model on the
+                    # processor and the battle goes on.
+                    raise
                 _diag(out, f"[WARN] tick {first.tick}: decision skipped ({msg})")
                 if decide_errors.get(msg, 0) < 2:
                     import traceback
@@ -5383,7 +5480,7 @@ def run_single_match(
                             import telemetry_uploader
                             prefs = Path(__file__).resolve().parent / "launcher_prefs.json"
                             telemetry_uploader.upload_match(
-                                db_p, mid, url, allowed=lambda: telemetry_uploader.still_allowed(prefs))
+                                db_p, mid, url, allowed=lambda: telemetry_uploader.still_allowed(prefs, url))
                         except Exception:
                             pass  # never slow down or interrupt gameplay; the app sends it again after the session
                     up_thread = threading.Thread(target=_bg_upload, name="telemetry-upload", daemon=True)
@@ -5462,6 +5559,23 @@ def _load_model_raw(checkpoint, device: str):
         cpu_threads.pytorch()
         loaded = load_policy_v4(checkpoint, device=device)
     return loaded
+
+
+def _card_failed(device: object, message: str) -> bool:
+    """The AI runs on the graphics card and this error comes from the card, not from the game or the model."""
+    return str(device).startswith("cuda") and ("cuda" in message.lower() or gpu_pack.card_error(message))
+
+
+def _warm_up_card(device: str) -> None:
+    """First use of the card and of its libraries, before any battle: what fails here (no memory left on the card with
+    MuMu open, a library that does not load) sends the session to the processor instead of stopping a battle."""
+    import torch
+    with torch.no_grad():
+        picture = torch.rand(1, 8, 16, 16, device=device)
+        torch.nn.functional.conv2d(picture, torch.rand(8, 8, 3, 3, device=device), padding=1)      # cuDNN
+        (torch.rand(64, 64, device=device) @ torch.rand(64, 64, device=device)).sum().item()        # cuBLAS
+        torch.nn.LSTM(8, 8).to(device)(torch.rand(1, 1, 8, device=device))                          # the memory of the Light and cr-rl models
+        torch.cuda.synchronize()
 
 
 def _rating_after_match(rating: Any, automator: "MatchAutomator", won: bool | None, res: dict | None = None) -> str | None:
@@ -5579,7 +5693,17 @@ def run(args: argparse.Namespace) -> dict:
         probe._build = {"version": installed_version(args.adb, args.serial, "nullsroyale.rel.free" if nulls else "com.supercell.clashroyale"),
                         "abi": None if nulls else "x86_64"}
 
-    loaded = _load_model(args.checkpoint, args.device)
+    try:
+        loaded = _load_model(args.checkpoint, args.device)
+        if str(args.device).startswith("cuda"):
+            _warm_up_card(args.device)
+    except Exception as error:
+        if not str(args.device).startswith("cuda"):
+            raise
+        # not enough memory on the card, a card PyTorch cannot use after all: the same PyTorch also runs on the processor
+        print(f"[WARN] the graphics card could not be used ({type(error).__name__}: {str(error)[:300]}) -> playing on the processor", flush=True)
+        args.device = "cpu"
+        loaded = _load_model(args.checkpoint, args.device)
     if getattr(loaded, "is_golemsmash", False) and not (getattr(loaded, "is_mastermind", False) or getattr(loaded, "is_cryptonite", False)):
         os.environ["LIGHT_HUMAN_TOUCH"] = "0"      # GolemSmash: plain taps from the start, with root (the tap tool never enters its humanized mode) and in Rootless
     bundle = production_semantic_bundle()
@@ -5611,9 +5735,15 @@ def run(args: argparse.Namespace) -> dict:
             touch.geometry = geometry
     if not use_rootless:
         touch = Touch(args.adb, args.serial, geometry, dry_run=args.observe_only)
+    ui_serial = args.serial
+    if use_rootless:                          # the emulator that is played on, whatever the ADB address of the settings
+        try:
+            ui_serial = f"127.0.0.1:{16384 + 32 * int(getattr(probe, 'instance_index', 0) or 0)}"
+        except (TypeError, ValueError):
+            pass
     automator = MatchAutomator(touch, geometry, max_gem_restarts=args.max_gem_restarts,
                                gem_limit=getattr(args, "gem_limit", 0), probe=probe,
-                               loss_limit=getattr(args, "stop_after_losses", 3))
+                               loss_limit=getattr(args, "stop_after_losses", 3), adb=(args.adb, ui_serial))
     import session_rules as _sr
     with _LIVE_LOCK:
         _LIVE.update(args=args, automator=automator, rating=None)
@@ -5668,6 +5798,7 @@ def run(args: argparse.Namespace) -> dict:
             print(f"MATCH {match_idx + 1}/{total_matches}", flush=True)
             res, force_owner, force_tick, tally, rounds, switches = None, None, 0, {}, 1, 0
             while res is None:
+                cuts = automator.reconnections        # before the battle: the look made during it may tap too
                 try:
                     res = run_single_match(
                         args, probe=probe, gate=gate, identity=identity,
@@ -5693,6 +5824,11 @@ def run(args: argparse.Namespace) -> dict:
                 except Exception as error:
                     # Une partie illisible (sonde coupee, ecran inattendu) ne doit pas arreter toute la serie.
                     failures += 1
+                    if _card_failed(args.device, f"{type(error).__name__}: {error}"):
+                        # the card gave up in the middle of a battle: the same model on the processor, and the battle goes on below
+                        print(f"[WARN] the graphics card failed ({type(error).__name__}: {str(error)[:200]}) -> the AI goes on with the processor", flush=True)
+                        args.device = "cpu"
+                        loaded = _load_model(args.checkpoint, args.device)
                     print(f"MATCH {match_idx + 1} interrupted: {error}", flush=True)
                     _write_interrupted(match_dir, args, loaded, error)     # replaced if the battle comes back
                     if not isinstance(error, BridgeError):
@@ -5702,8 +5838,9 @@ def run(args: argparse.Namespace) -> dict:
                         raise
                     if isinstance(error, ReadLost) or not isinstance(error, BridgeError):
                         # Never tap blindly when the game may be closed: wait for a battle or an end screen.
-                        cuts = automator.reconnections
                         back = automator.wait_game_back()
+                        if back == "home":
+                            print("[AUTO-UI] The connection is back and that battle is over: going on from the menus", flush=True)
                         if automator.reconnections > cuts:
                             failures = 0          # the Internet was cut and came back: nothing is wrong with the reading
                         if back == "battle" and getattr(error, "other_battle", False) and total_matches > 1:

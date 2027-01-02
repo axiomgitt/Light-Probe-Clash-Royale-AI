@@ -2,7 +2,7 @@
 
 The window shows agent/ui/index.html (Edge WebView2). All game / probe / bridge logic
 is reused from light_launcher.py; this file only exposes it to the page through a small
-JS API. The page polls `poll()` a few times per second (paused while minimised), so the
+JS API. The page polls `poll()` once a second (paused while minimised), so the
 UI never blocks the AI process and costs almost nothing when idle.
 """
 from __future__ import annotations
@@ -60,6 +60,8 @@ import emotes as EM  # noqa: E402
 import session_rules as SR  # noqa: E402
 import setup_check as SC  # noqa: E402
 import golemsmash_rules  # noqa: E402
+import gpu_pack as GP  # noqa: E402
+import dml_pack as DP  # noqa: E402
 import online_count  # noqa: E402
 import phone_firewall as PF  # noqa: E402
 import phone_server as PS  # noqa: E402
@@ -364,7 +366,7 @@ BRIDGES = (L.BRIDGE_ALL, L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BR
            L.BRIDGE_CRYPTONITE)
 DECKS = (L.DECK_AUTO, L.DECK_GRAVEYARD, L.DECK_ANY)
 
-VERSION = "1.6.4"
+VERSION = "1.6.5"
 DEFAULT_TELEMETRY_URL = "https://telemetry.ofthevalley.cc/v1/replays"
 
 
@@ -372,7 +374,17 @@ def _telemetry_url() -> str:
     return (os.environ.get("LIGHT_TELEMETRY_URL") or DEFAULT_TELEMETRY_URL).strip()
 
 
-LANGS = ("en", "es")               # one file each in ui/lang/, except English
+def _telemetry_host() -> str:
+    """The server the battles go to. A "yes" to sharing only counts for the server it was given for."""
+    return telemetry_uploader.host_of(_telemetry_url())
+
+
+def _yes_for_here(cfg: dict) -> bool:
+    host = _telemetry_host()
+    return bool(host) and telemetry_uploader.yes_host(cfg) == host
+
+
+LANGS = ("en", "es", "zh")         # one file each in ui/lang/, except English
 
 DEFAULT_CFG = {
     "lang": "en",
@@ -380,16 +392,18 @@ DEFAULT_CFG = {
     "adb": L.DEFAULT_ADB_SERIAL, "port": L.DEFAULT_PROBE_PORT,
     "attest": True, "prep": True, "rich": True,
     "dev": "auto", "mode": "Hybrid", "auto": True, "start_first": False, "matches": 10,
+    "dml": False,                   # the ONNX models on a graphics card of any brand, through DirectML (dml_pack.py)
     "gem_limit": 0,                 # gems the bot may spend on challenge entries each time PLAY is pressed (0 = never)
     "stop3": False, "top": False, "sound": True,
     "overlay": False, "overlay_trails": False, "compact": False, "c_log": True,      # c_log: the log is shown in the compact window
     "human": True, "human_drag": False, "rootless": True,
     "record_replays": True,
     "telemetry": False, "telemetry_prompted": False,
+    "telemetry_host": "",           # the server the player said yes for; another one is asked about again
     "online_count": True, "online_told_sharing": False,      # the anonymous "one more user online" signal, see online_count.py
     # the page for the phone (phone_server.py), touching the game from it, and letting in the home Wi-Fi besides Tailscale
     "phone_on": False, "phone_touch": False, "phone_wifi": False,
-    "auto_update": False,           # off: Light AI says there is a new version and the player clicks
+    "auto_update": True,            # on: a new version is installed when Light AI starts. Off: it says so and the player clicks
     # Emotes (off / nice_low / nice_medium) and the button that opens the emote menu, on a 900x2000 screen
     "emotes": "off", "emote_btn": EM.DEFAULT_BUTTON,
     # Session stop rules on the rating (0 = off). The ladder says what the end screen's +/- number counts.
@@ -403,10 +417,17 @@ _RULE_INTS = {k for k in SR.CFG_KEYS if k[:3] in ("tr_", "md_", "st_")}
 # A stop rule on the rating is sent with all the others: together they make one rule.
 LIVE_CFG = {"gem_limit": "gem_limit", "auto": "autoplay", "matches": "matches", "stop3": "stop3",
             "record_replays": "record_replays", **{k: k for k in SR.CFG_KEYS}}
-NEXT_PLAY_CFG = {"adb", "port", "attest", "prep", "rich", "dev", "mode", "start_first", "human", "human_drag", "rootless",
+AUTO_UPDATE_MARK = "auto_update_since_165"   # in the settings file, beside "app": automatic updates were switched on once
+NEXT_PLAY_CFG = {"adb", "port", "attest", "prep", "rich", "dev", "dml", "mode", "start_first", "human", "human_drag", "rootless",
                  "emotes", "emote_btn"}
 # These models draw their moves their own way: "Sampling mode" changes nothing for them
 OWN_SAMPLING = {L.BRIDGE_GOLEMSMASH, L.BRIDGE_PLANC, L.BRIDGE_SFNET, L.BRIDGE_MASTERMIND, L.BRIDGE_CRYPTONITE}
+# The models PyTorch can run on the graphics card (gpu_pack.py). The others stay on the processor: GolemSmash and
+# CRYPtonite are ONNX models, Mastermind plays in its fast ONNX mode, and SF-Net gives wrong numbers on a card.
+CARD_BRIDGES = {L.BRIDGE_LIGHT_V4, L.BRIDGE_CR_RL, L.BRIDGE_PLANC, L.BRIDGE_BUTTERCUP}
+# The ONNX models: DirectML can run them on a graphics card of any brand (dml_pack.py), and the bridge keeps the card
+# only when it is faster than the processor (onnx_card.py). Hog 2.6 plays through the Mastermind bridge.
+ONNX_BRIDGES = {L.BRIDGE_GOLEMSMASH, L.BRIDGE_CRYPTONITE, L.BRIDGE_MASTERMIND}
 FULL_MIN, COMPACT_MIN, COMPACT_SIZE = (1024, 560), (380, 480), (400, 760)
 
 
@@ -638,7 +659,18 @@ class Api:
     _prefs_lock = threading.RLock()           # the window, the phone page and the start-up all write the settings
     _start_lock = threading.Lock()
     _play_at = -10.0                          # when PLAY last started a session
+    _share_moved = False                      # sharing was on for another server: the question is asked again
     _dl_lock = threading.Lock()
+    _gpu: dict | None = None                  # the graphics card pack being installed, or how its last install ended
+    _gpu_cancel: threading.Event | None = None
+    _gpu_card: dict | None = None             # the NVIDIA card of this PC, asked once
+    _gpu_off = False                          # the card failed in a session: the processor until the player asks for the card again
+    _gpu_run: dict = {}                       # what this session's bridge did with the pack (see _bridge_device)
+    _gpu_again = False                        # this session is the one started again on the processor: never a third one
+    _dml: dict | None = None                  # the DirectML pack being installed, or how its last install ended
+    _dml_cancel: threading.Event | None = None
+    _dml_cards: list | None = None            # the graphics cards of this PC, asked once
+    _dml_off = False                          # the pack ended the bridge as it loaded: without it until the player asks again
 
     def _stats_world(self) -> str:
         return self._cfg["world"]
@@ -706,7 +738,7 @@ class Api:
         if self._cfg.get("telemetry"):
             threading.Thread(target=self.upload_replays, name="telemetry-startup", daemon=True).start()
         self._online = online_count.OnlineSignal(VERSION, lambda: bool(self._cfg.get("online_count")), self._running,
-                                                 sharing=lambda: bool(self._cfg.get("telemetry")))
+                                                 sharing=lambda: self._may_share())
         if FROZEN:
             threading.Thread(target=self._update_at_start, name="update-check", daemon=True).start()
             if self._cfg.get("online_count") and not self._cfg.get("online_told_sharing"):
@@ -739,8 +771,18 @@ class Api:
             for k, v in app.items():
                 if k in DEFAULT_CFG and type(v) is type(DEFAULT_CFG[k]):
                     self._cfg[k] = v
+        if self._prefs.get(AUTO_UPDATE_MARK) is not True:
+            # Up to 1.6.4 automatic updates were off unless the player switched them on, so a saved "off" is nobody's
+            # choice. 1.6.5 switches them on once; the mark is written with the next save, and from then on the switch
+            # of Setup & settings > App & updates is the player's own.
+            self._cfg["auto_update"] = True
         if telemetry_uploader.off_mark(L.PREFS_PATH).exists():
             self._cfg["telemetry"] = False
+        if self._cfg["telemetry"] and not _yes_for_here(self._cfg):
+            # The "yes" was given for another server (before 1.6.5): nothing goes to this one until the player says it
+            # again. Not marked as changed here: the answer given meanwhile in another window must not be undone.
+            self._cfg["telemetry"] = self._cfg["telemetry_prompted"] = False
+            self._share_moved = True
         if self._prefs.get("world") in KEY_OF:
             self._cfg["world"] = KEY_OF[self._prefs["world"]]
         if isinstance(self._prefs.get("world_models"), dict):
@@ -762,10 +804,17 @@ class Api:
         for k in ("telemetry", "telemetry_prompted"):
             if k != changed and k not in self._unsaved and isinstance(disk, dict) and type(disk.get(k)) is bool:
                 self._cfg[k] = disk[k]
+                if k == "telemetry":                  # with the server that answer was given for
+                    self._cfg["telemetry_host"] = disk["telemetry_host"] if type(disk.get("telemetry_host")) is str else ""
+        if self._cfg["telemetry"] and not _yes_for_here(self._cfg):
+            self._cfg["telemetry"] = False        # a yes of an older Light AI, for its own server: asked again
+            if changed != "telemetry_prompted" and "telemetry_prompted" not in self._unsaved:
+                self._cfg["telemetry_prompted"] = False
         off = telemetry_uploader.off_mark(L.PREFS_PATH)
         if changed != "telemetry" and (off.exists() or "telemetry" not in self._unsaved and not isinstance(disk, dict)):
             self._cfg["telemetry"] = False        # a "no" that could not be written, or an answer that was lost
         prev["app"] = self._cfg
+        prev[AUTO_UPDATE_MARK] = True             # see _load_prefs: the switch is the player's own from now on
         prev["world"] = WORLD_KEYS[self._cfg["world"]]
         prev["world_models"] = self._world_models
         if self._phone_saved is not None:         # also a new key that could not be written when it was made
@@ -1052,6 +1101,7 @@ class Api:
         snap["bridges"] = list(BRIDGES)
         snap["decks"] = list(DECKS)
         snap["version"] = VERSION
+        snap["share_moved"] = self._share_moved
         return snap
 
     @_safe(dict)
@@ -1131,7 +1181,7 @@ class Api:
 
     @_safe(lambda: {"ok": False})
     def set_cfg(self, key: str, value) -> dict:
-        if key not in DEFAULT_CFG or key in ("world", "compact"):
+        if key not in DEFAULT_CFG or key in ("world", "compact", "telemetry_host"):
             return {"ok": False}
         if key in ("human", "human_drag") and self._gs_plain_taps():
             return {"ok": True, "value": self._cfg[key]}      # no effect on GolemSmash: the setting of the other models stays as it is
@@ -1174,6 +1224,10 @@ class Api:
         elif key in _RULE_INTS:
             value = max(-99999 if key.endswith("_cur") else 0, min(99999, value))
         self._cfg[key] = value
+        if key == "dev":
+            self._gpu_off = False                 # asked again: the card is tried again
+        if key == "dml":
+            self._dml_off = False
         if key == "top":
             _set_topmost(bool(value))
         if key in ("overlay", "overlay_trails"):
@@ -1186,6 +1240,14 @@ class Api:
         if key == "rootless":
             mode_lbl = "Rootless (Windows RAM + MuMu IPC)" if value else "ADB + Root probe"
             self._log(f"Reader mode → {mode_lbl}", "ok")
+        asked = (True, True)
+        if key == "telemetry" and value:
+            asked = bool(self._cfg.get("telemetry_prompted")), "telemetry_prompted" in self._unsaved
+            # A yes is an answer to the question too, written in the same save: never "asked, and off" in between.
+            self._cfg["telemetry_host"], self._cfg["telemetry_prompted"] = _telemetry_host(), True
+            self._unsaved.add("telemetry_prompted")
+        if key in ("telemetry", "telemetry_prompted") and value:
+            self._share_moved = False
         if key == "telemetry" and not value:
             try:
                 telemetry_uploader.off_mark(L.PREFS_PATH).touch()         # counts at once; removed when the choice is saved
@@ -1194,6 +1256,10 @@ class Api:
         saved = self._save_prefs(changed=key)
         if key == "telemetry" and not saved:
             self._cfg[key] = False                 # never share when the choice could not be written down
+            if value and not asked[0]:             # and the question comes back: this yes was lost
+                self._cfg["telemetry_prompted"] = False
+                if not asked[1]:
+                    self._unsaved.discard("telemetry_prompted")
         if key in ("online_count", "telemetry"):
             self._online.changed()
         if key == "telemetry":
@@ -1502,6 +1568,227 @@ class Api:
             self._log(f"Display error: {msg}", "warn")
         return {"ok": True}
 
+    # ------------------------------------------------------------------ graphics card pack (optional, see gpu_pack.py)
+    def _gpu_busy(self) -> bool:
+        return (self._gpu or {}).get("state") == "running"
+
+    def _bridge_device(self, c: dict, info: dict) -> str:
+        """What this session's bridge gets as --device. With the pack: the card only when the player switched it on, the
+        pack passed its test and the model can use it, else the processor. Without it: the setting, as it is."""
+        # pack: this bridge is given the pack. quiet: it has said nothing yet. played: a battle was looked for.
+        self._gpu_run = run = {"pack": False, "dml": False, "again": self._gpu_again, "quiet": True, "played": False, "failed": False}
+        if c["dev"] != "cuda" or not GP.present(L.SONDE_DIR):
+            # Nothing of the pack is asked for, or nothing of it is on the disk: exactly as before the pack existed. The
+            # bridge sorts out "auto" itself, and a "cuda" its PyTorch cannot do (it says so and uses the processor).
+            return c["dev"]
+        tag = L.bridge_meta(info["bridge"])[0]
+        slow_mastermind = info["bridge"] == L.BRIDGE_MASTERMIND and os.environ.get("LIGHT_MASTERMIND_ORT") == "0"
+        if info["bridge"] not in CARD_BRIDGES and not slow_mastermind:
+            if not (c.get("dml") and info["bridge"] in ONNX_BRIDGES):      # with DirectML on, _bridge_onnx_card says what happens
+                self._log(f"[GPU] {tag} runs on the processor: the graphics card is not used for this model.", "system")
+            return "cpu"
+        if self._gpu_off:
+            self._log("[GPU] The graphics card could not be used last time: playing on the processor. "
+                      "Switch \"Use the graphics card\" off and on to try it again.", "warn")
+            return "cpu"
+        if GP.state(L.SONDE_DIR, L.PYTHON_EXE) != "installed":
+            self._log("[GPU] The graphics card pack is not ready: playing on the processor. See Setup & settings > AI.", "warn")
+            return "cpu"
+        card = (GP.read_mark(L.SONDE_DIR) or {}).get("card") or "NVIDIA"
+        self._log(f"[GPU] {tag} runs on the graphics card ({card}).", "system")
+        run["pack"] = True
+        return "cuda"
+
+    @_safe(lambda: {"state": "none", "nvidia": False})
+    def gpu_state(self) -> dict:
+        """What the "Graphics card" row of the settings shows."""
+        if self._gpu_card is None:
+            self._gpu_card = GP.nvidia()          # the card does not change while Light AI is open
+        job, mark = self._gpu or {}, GP.read_mark(L.SONDE_DIR) or {}
+        now = GP.state(L.SONDE_DIR, L.PYTHON_EXE)
+        return {"state": "installing" if self._gpu_busy() else now, "nvidia": self._gpu_card["found"] or now != "none",
+                "card": mark.get("card") or self._gpu_card["name"], "on": self._cfg.get("dev") == "cuda",
+                "gb": round(GP.total() / 1e9, 1), "free_gb": GP.NEED_FREE // 10**9, "partial": GP.leftover(L.SONDE_DIR),
+                "junk": GP.junk(L.SONDE_DIR),
+                "why": str(mark.get("why") or "") if now == "unchecked" else "", "error": job.get("error") or "",
+                "got": job.get("got", 0), "total": job.get("total", 0), "step": job.get("step", "")}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def gpu_install(self) -> dict:
+        """Download the pack, go on with a download that was cut, or test the card again. Never during a session."""
+        with self._start_lock:                    # PLAY pressed at the same moment: one of the two is refused
+            if self._gpu_busy():
+                return {"ok": True}
+            if self._running():
+                return {"ok": False, "error": "Stop the AI first"}
+            if self._upd["state"] in ("downloading", "installing"):
+                return {"ok": False, "error": "Light AI is being updated"}
+            if not self._python_ready():
+                return {"ok": False, "error": "Light AI is not fully installed: run LightAI-Setup.exe again"}
+            cancel = threading.Event()
+            job = {"state": "running", "got": 0, "total": GP.total(), "step": "download", "error": ""}
+            self._gpu, self._gpu_cancel = job, cancel
+        self._log(f"[GPU] Installing the graphics card pack ({GP.total() / 1e9:.1f} GB to download)…", "system")
+
+        def test(root: Path, python: Path, cancel: threading.Event | None = None) -> dict:
+            return GP.check(root, python, L.AGENT_DIR / "gpu_pack.py", _child_env(), cancel)
+
+        def run() -> None:
+            try:
+                card = GP.install(L.SONDE_DIR, L.PYTHON_EXE, lambda got, total, step: job.update(got=got, total=total, step=step),
+                                  cancel, check_card=test)
+                self._gpu_off = False
+                job.update(state="done")
+                self._log(f"[GPU] Graphics card pack installed and tested on {card}. "
+                          "Switch on \"Use the graphics card\" in Setup & settings > AI to use it.", "ok")
+            except GP.Cancelled:
+                job.update(state="cancelled")
+                self._log("[GPU] The card test was stopped. Press Try again to run it." if job["step"] == "check" else
+                          "[GPU] Download of the graphics card pack stopped. It goes on from there next time.", "warn")
+            except GP.CardError as err:
+                job.update(state="error", error=str(err))
+                self._log(f"[GPU] The pack is on the disk but the card test did not pass: {err} ({getattr(err, 'detail', '')})", "err")
+            except GP.PackError as err:
+                job.update(state="error", error=str(err))
+                self._log(f"[GPU] The graphics card pack was not installed: {err}", "err")
+            except Exception as err:
+                _crash_write(f"gpu_install failed:\n{traceback.format_exc()}")
+                job.update(state="error", error=f"unexpected error: {err}")
+                self._log(f"[GPU] The graphics card pack was not installed: unexpected error: {err}", "err")
+        threading.Thread(target=run, daemon=True, name="gpu-pack").start()
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False})
+    def gpu_cancel(self) -> dict:
+        if self._gpu_cancel is not None:
+            self._gpu_cancel.set()
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def gpu_remove(self) -> dict:
+        """Delete the pack, and what an unfinished download left. The AI plays on the processor again."""
+        with self._start_lock:                    # a session that starts now starts after it, without the pack
+            if self._running():
+                return {"ok": False, "error": "Stop the AI first"}
+            if self._gpu_busy():
+                return {"ok": False, "error": "The pack is being installed: cancel it first"}
+            try:
+                GP.remove(L.SONDE_DIR)
+            except GP.PackError as err:
+                self._log(f"[GPU] {err}", "err")
+                return {"ok": False, "error": str(err)}
+            self._gpu = None
+            if self._cfg.get("dev") == "cuda":
+                self._cfg["dev"] = "auto"
+                self._save_prefs()
+        self._log("[GPU] Graphics card pack removed. The AI plays on the processor.", "ok")
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ DirectML pack (optional, see dml_pack.py)
+    def _dml_busy(self) -> bool:
+        return (self._dml or {}).get("state") == "running"
+
+    def _bridge_onnx_card(self, c: dict, info: dict) -> bool:
+        """This session's bridge gets "--onnx-card": the player switched DirectML on, its pack passed its test and the
+        model is an ONNX one. The bridge then lets the card play only when it is faster than the processor (onnx_card.py)."""
+        if not c.get("dml") or info["bridge"] not in ONNX_BRIDGES or not DP.present(L.SONDE_DIR):
+            return False
+        if info["bridge"] == L.BRIDGE_MASTERMIND and os.environ.get("LIGHT_MASTERMIND_ORT") == "0":
+            return False                          # Mastermind without its fast mode is a PyTorch model
+        if self._dml_off:
+            self._log("[GPU] DirectML could not be loaded last time: playing on the processor. Switch it off and on to try it again.", "warn")
+            return False
+        if DP.state(L.SONDE_DIR) != "installed":
+            self._log("[GPU] The DirectML pack is not ready: playing on the processor. See Setup & settings > AI.", "warn")
+            return False
+        tag = L.bridge_meta(info["bridge"])[0]
+        self._log(f"[GPU] DirectML is on for {tag}: the graphics card plays only if it is faster than the processor.", "system")
+        self._gpu_run["dml"] = True
+        return True
+
+    @_safe(lambda: {"state": "none", "found": False})
+    def dml_state(self) -> dict:
+        """What the "Graphics card (AMD, Intel, NVIDIA)" row of the settings shows."""
+        if self._dml_cards is None:
+            self._dml_cards = DP.cards()          # the cards do not change while Light AI is open
+        job, mark = self._dml or {}, DP.read_mark(L.SONDE_DIR) or {}
+        now = DP.state(L.SONDE_DIR)
+        return {"state": "installing" if self._dml_busy() else now, "found": bool(self._dml_cards) or now != "none",
+                "cards": " / ".join(self._dml_cards), "on": bool(self._cfg.get("dml")), "mb": round(DP.total() / 1e6),
+                "partial": DP.leftover(L.SONDE_DIR), "junk": DP.junk(L.SONDE_DIR),
+                "why": str(mark.get("why") or "") if now == "unchecked" else "", "error": job.get("error") or "",
+                "got": job.get("got", 0), "total": job.get("total", 0), "step": job.get("step", "")}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def dml_install(self) -> dict:
+        """Download the DirectML pack, go on with a download that was cut, or test the card again. Never during a session."""
+        with self._start_lock:                    # PLAY pressed at the same moment: one of the two is refused
+            if self._dml_busy():
+                return {"ok": True}
+            if self._running():
+                return {"ok": False, "error": "Stop the AI first"}
+            if self._upd["state"] in ("downloading", "installing"):
+                return {"ok": False, "error": "Light AI is being updated"}
+            if not self._python_ready():
+                return {"ok": False, "error": "Light AI is not fully installed: run LightAI-Setup.exe again"}
+            cancel = threading.Event()
+            job = {"state": "running", "got": 0, "total": DP.total(), "step": "download", "error": ""}
+            self._dml, self._dml_cancel = job, cancel
+        self._log(f"[GPU] Installing the DirectML pack ({DP.total() / 1e6:.0f} MB to download)…", "system")
+
+        def test(root: Path, python: Path, cancel: threading.Event | None = None) -> dict:
+            return DP.check(root, python, L.AGENT_DIR / "dml_pack.py", _child_env(), cancel)
+
+        def run() -> None:
+            try:
+                card = DP.install(L.SONDE_DIR, L.PYTHON_EXE, lambda got, total, step: job.update(got=got, total=total, step=step),
+                                  cancel, check_card=test)
+                self._dml_off = False
+                job.update(state="done")
+                self._log(f"[GPU] DirectML pack installed and tested on {card}. Switch it on in Setup & settings > AI to use it.", "ok")
+            except GP.Cancelled:
+                job.update(state="cancelled")
+                self._log("[GPU] The card test was stopped. Press Try again to run it." if job["step"] == "check" else
+                          "[GPU] Download of the graphics card pack stopped. It goes on from there next time.", "warn")
+            except GP.CardError as err:
+                job.update(state="error", error=str(err))
+                self._log(f"[GPU] The pack is on the disk but the card test did not pass: {err} ({getattr(err, 'detail', '')})", "err")
+            except GP.PackError as err:
+                job.update(state="error", error=str(err))
+                self._log(f"[GPU] The DirectML pack was not installed: {err}", "err")
+            except Exception as err:
+                _crash_write(f"dml_install failed:\n{traceback.format_exc()}")
+                job.update(state="error", error=f"unexpected error: {err}")
+                self._log(f"[GPU] The DirectML pack was not installed: unexpected error: {err}", "err")
+        threading.Thread(target=run, daemon=True, name="dml-pack").start()
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False})
+    def dml_cancel(self) -> dict:
+        if self._dml_cancel is not None:
+            self._dml_cancel.set()
+        return {"ok": True}
+
+    @_safe(lambda: {"ok": False, "error": "internal error, see the log"})
+    def dml_remove(self) -> dict:
+        """Delete the DirectML pack, and what an unfinished download left. The ONNX models play on the processor again."""
+        with self._start_lock:                    # a session that starts now starts after it, without the pack
+            if self._running():
+                return {"ok": False, "error": "Stop the AI first"}
+            if self._dml_busy():
+                return {"ok": False, "error": "The pack is being installed: cancel it first"}
+            try:
+                DP.remove(L.SONDE_DIR)
+            except GP.PackError as err:
+                self._log(f"[GPU] {err}", "err")
+                return {"ok": False, "error": str(err)}
+            self._dml = None
+            if self._cfg.get("dml"):
+                self._cfg["dml"] = False
+                self._save_prefs()
+        self._log("[GPU] DirectML pack removed.", "ok")
+        return {"ok": True}
+
     # ------------------------------------------------------------------ new version of Light AI
     def _update_at_start(self) -> None:
         time.sleep(3.0)
@@ -1542,6 +1829,8 @@ class Api:
             return {"ok": False, "error": "Stop the AI first"}
         if (getattr(self, "_dl", None) or {}).get("state") == "running":
             return {"ok": False, "error": "A model is still downloading"}
+        if self._gpu_busy() or self._dml_busy():
+            return {"ok": False, "error": "The graphics card pack is still being installed"}
         if not FROZEN or not self._upd_asset:      # started from the source files, or a release without a Setup
             os.startfile(UP.PAGE)
             return {"ok": True, "page": True}
@@ -1579,7 +1868,7 @@ class Api:
     # ------------------------------------------------------------------ sharing battles (opt-in)
     def _may_share(self) -> bool:
         """Read again from the file each time: "off" in one window stops the others too."""
-        return bool(self._cfg.get("telemetry")) and telemetry_uploader.still_allowed(L.PREFS_PATH)
+        return bool(self._cfg.get("telemetry")) and telemetry_uploader.still_allowed(L.PREFS_PATH, _telemetry_url())
 
     @_safe(lambda: {"ok": False, "error": "upload failed", "total": 0, "uploaded": [], "failed": []})
     def upload_replays(self) -> dict:
@@ -1991,11 +2280,15 @@ class Api:
         with self._start_lock:                    # PLAY on the PC and on the phone at the same moment: one session, not two
             return self._start_ai()
 
-    def _start_ai(self) -> dict:
+    def _start_ai(self, again: bool = False) -> dict:
+        """again: the session that starts by itself after the graphics card pack ended the bridge. A STOP pressed around
+        that moment is kept: the new session reads it before it starts anything."""
         if self._running():
             return {"ok": False}
         if self._upd["state"] == "installing":
             return self._refuse("Light AI is being updated: press PLAY once it has opened again.")
+        if self._gpu_busy() or self._dml_busy():      # 2 GB to download and unpack would slow the game
+            return self._refuse("The graphics card pack is being installed: press PLAY when it is done, or cancel it in Setup & settings > AI.")
         if self._busy_probe:
             return self._refuse("The probe is being prepared: press PLAY again when it is done.")
         info = self._selected
@@ -2009,9 +2302,9 @@ class Api:
             return self._refuse(f"{info['name']}: {info['problem']}. Pick another model.", "err")
         if not self._python_ready():
             return {"ok": False, "error": "Light AI is not fully installed: run LightAI-Setup.exe again"}
-        self._starting, self._cancel_start = True, False
+        self._starting, self._cancel_start, self._gpu_again = True, again and self._cancel_start, again
         self._stop_after, self._live, self._in_match = False, None, False
-        self._end_reason, self._by_user, self._active_deck_cids = "", False, []
+        self._end_reason, self._by_user, self._active_deck_cids = "", again and self._by_user, []
         self._reset_counters()
         self._run_losses = self._run_games = 0
         self._session_no += 1
@@ -2030,7 +2323,7 @@ class Api:
         self._crowns = [0, 0]
 
     def _run_session(self, info: dict, number: int) -> None:
-        since, code = self._log_id, None
+        since, code, again = self._log_id, None, False
         try:
             c = dict(self._cfg)               # what this session starts with; a change made meanwhile is sent below
             rootless = self._rootless_on()
@@ -2039,9 +2332,12 @@ class Api:
             if self._cancel_start:
                 self._log("Stopped before the AI started.", "system")
                 return
+            dev = self._bridge_device(c, info)
             cmd = [str(L.PYTHON_EXE), "-u", str(L.BRIDGE_SCRIPT), "--serial", str(c["adb"]),
                    "--port", str(c["port"]), "--checkpoint", str(info["path"]),
-                   "--device", c["dev"], "--loop-matches", str(max(1, int(c["matches"])))]
+                   "--device", dev, "--loop-matches", str(max(1, int(c["matches"])))]
+            if self._bridge_onnx_card(c, info):
+                cmd.append(DP.FLAG)
             if c["world"] == "nr":
                 if getattr(self, "_nulls_backend", "") == "reader":
                     # Lecteur externe sans Frida (lecture seule, vue riche legere)
@@ -2126,6 +2422,19 @@ class Api:
                     self._handle_line(line)
             code = proc.wait()
             self._log(f"AI exited (code {code}).", "system" if code == 0 else "warn")
+            # The pack's PyTorch ended the bridge as it loaded (a library that is missing, or that crashes without a word):
+            # once more, without it. Never after the bridge said anything else or looked for a battle, and never twice.
+            run = self._gpu_run
+            again = bool((run.get("pack") or run.get("dml")) and number == self._session_no and not self._by_user and not self._cancel_start
+                         and not run["again"] and not run["played"] and (code == GP.RESTART_ON_CPU or (code != 0 and run["quiet"])))
+            if again:
+                self._gpu_off, self._dml_off = self._gpu_off or bool(run.get("pack")), self._dml_off or bool(run.get("dml"))
+                self._end_reason = "The graphics card could not be used: the AI starts again on the processor"
+                self._log(f"[GPU] {self._end_reason}.", "warn")
+            elif run.get("pack") and number == self._session_no and run["failed"]:
+                self._gpu_off = True              # the next PLAY does not run into it again
+                self._log("[GPU] The graphics card failed in this session: the next ones play on the processor. "
+                          "Switch \"Use the graphics card\" off and on to try it again.", "warn")
         except Exception as err:
             self._log(f"Failed to launch AI: {err}", "err")
         finally:
@@ -2143,8 +2452,20 @@ class Api:
                 self._status_seq = 1
                 if self._cfg.get("telemetry"):         # what the bridge had no time to send
                     threading.Thread(target=self.upload_replays, name="telemetry-session-end", daemon=True).start()
+        if again:
+            with self._start_lock:
+                if number == self._session_no and not self._by_user and not self._cancel_start:      # STOP pressed meanwhile
+                    self._start_ai(again=True)
 
     def _handle_line(self, line: str) -> None:
+        run = self._gpu_run
+        if run.get("pack") or run.get("dml"):     # only for a session that was given one of the two packs
+            if line.startswith(("MATCH ", "AI side = ")):
+                run["played"] = True
+            if line.startswith("[WARN] the graphics card ") or GP.card_error(line):
+                run["failed"] = True              # the bridge went on with the processor, or stopped on it
+            if not line.startswith("[WARN] graphics card pack could not be loaded"):
+                run["quiet"] = False
         if line.startswith("AI side = "):
             self._in_match = True
         if line.startswith("MATCH ") and " interrupted:" in line:
@@ -2303,7 +2624,7 @@ class Api:
         self._log("Check setup: looking at MuMu, the game, the model and the PC (read-only)…", "system")
         items = SC.run(
             world=world, rootless=self._rootless_on(), serial=str(self._cfg["adb"]) or L.DEFAULT_ADB_SERIAL,
-            model=self._selected, cfg=self._cfg, python_exe=Path(L.PYTHON_EXE), connected=L.adb_connected,
+            model=self._selected, cfg=self._cfg, python_exe=Path(L.PYTHON_EXE), connected=L.adb_connected, root=L.SONDE_DIR,
             ask=SC.make_adb(str(L.ADB_EXE)),
             selftest=lambda: self._venv_tool([str(L.AGENT_DIR / "rootless" / "selftest.py"), "--serial",
                                               str(self._cfg["adb"])], 90),

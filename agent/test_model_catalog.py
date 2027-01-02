@@ -185,5 +185,18 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(root, {"golemsmash-v3": True, "golemsmash-v2": False, "golemsmash-v1": False})
 
 
+class DefaultModelTest(unittest.TestCase):
+    def test_a_new_player_gets_a_model_that_plays_any_deck(self):
+        import model_catalog as MC
+        e = MC.entry(MC.DEFAULT_ID)
+        self.assertEqual((e["id"], e["label"], e["deck"], e["bridge_tag"]), ("cryptonite-v0.6", "CRYPtonite v0.6", "Any deck", "CRYPtonite"))
+        self.assertRegex(e["commit"], r"^[0-9a-f]{40}$")             # one exact file of its author's page, never "the latest"
+        self.assertRegex(e["sha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(e["url"].startswith("https://huggingface.co/crip-torium/CRYPtonite/resolve/" + e["commit"] + "/"))
+        credits = (Path(MC.__file__).resolve().parents[1] / "CREDITS.md").read_text("utf-8")
+        self.assertIn("CRYPtonite by crip-torium", credits)
+        self.assertIn("CC BY-NC 4.0", credits)
+
+
 if __name__ == "__main__":
     unittest.main()

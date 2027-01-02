@@ -14,7 +14,7 @@ UI = Path(A.__file__).resolve().parent / "ui"
 HTML = (UI / "index.html").read_text("utf-8")
 # the same in every language: names, addresses, keys, credits
 SAME = re.compile(r"""(?x) Light(\ AI)? | AI | MuMu | Clash(\ Royale)?(\ \(Ctrl\+1\))? | Null's(\ Royale)?(\ \(Ctrl\+2\))? | Rootless(\ \(RAM\))? | ROYALE | RoyaleAPI
-    | Ctrl\+\d.* | F5 | C | N | CUDA | CPU | Auto | auto\ ·\ Hybrid | English | Español | English,\ Español | ADB\ [\d.:]+ | Probe\ port\ \d+
+    | Ctrl\+\d.* | F5 | C | N | CUDA | CPU | Auto | auto\ ·\ Hybrid | English | Español | 中文 | English,\ Español,\ 中文 | ADB\ [\d.:]+ | Probe\ port\ \d+
     | recordings/replays\.db | XXXX-XXXX | Normal | 0m\ 00s | ACT\ .* | Light\ AI\ / | ·\ Credits:.* | IDLE\ ·.* | 0W\ ·\ 0L | \d\ played
     | Best:?\ 0W | model\ saved\ for.* | [\d,.x:]+ | .\ Prepare\ probe.*""")
 
@@ -92,6 +92,46 @@ class LanguageTest(unittest.TestCase):
                 for t in (i["name"], i["fix"]):
                     self.assertTrue(not t or t in lang["text"] or t in ("Root", "PyTorch") or any(r.search(t) for r in rules), t)
 
+    def test_every_language_translates_what_the_first_one_does(self):
+        # the page's own texts are checked above; toasts, questions and the lines of Python are only found this way
+        first = language(A.LANGS[1])
+        for code in A.LANGS[2:]:
+            lang = language(code)
+            self.assertEqual([t for t in first["text"] if t not in lang["text"]], [], code)
+            self.assertEqual(sorted(r for r, _ in lang["rules"]), sorted(r for r, _ in first["rules"]), code)
+
+    def test_chinese_is_written_in_chinese(self):
+        lang = language("zh")
+        for en, zh in [*lang["text"].items(), *lang["rules"]]:
+            if re.search(r"[A-Za-z]", re.sub(r"\{\d\}|\$\d|MuMu|Rootless|AI", "", zh)):      # more than names and found parts
+                self.assertRegex(zh, r"[\u4e00-\u9fff]", en)
+            self.assertNotRegex(zh, r"[áéíóúñ¿¡]", en)
+
+    def test_chinese_sentences_come_out_whole(self):
+        lang = language("zh")
+
+        def shown(s):                   # what tr() of ui/i18n.js does
+            if s in lang["text"]:
+                return lang["text"][s]
+            for rule, to in lang["rules"]:
+                m = re.search(rule, s)
+                if m:
+                    return re.sub(r"\$(\d)|\{(\d)\}", lambda p: m[int(p[1])] or "" if p[1] else shown(m[int(p[2])] or ""), to)
+            return s
+
+        for en, zh in (("3W 2L 1D · 6 games", "3胜 2负 1平 · 6 场"), ("✓ Trained deck: Any deck", "✓ 训练卡组：任意卡组"),
+                       ("Probe CR attested · MuMu open", "CR 探针：已验证 · MuMu 已打开"), ("cuda · Hybrid", "cuda · 混合"),
+                       ("Check setup: 2 problems, 1 warning.", "环境检查：2 个问题，1 个警告。"),
+                       ("Hog 2.6 installed", "Hog 2.6 已安装"), ("Hog 2.6 could not be installed", "无法安装 Hog 2.6"),
+                       ("[GEMS] The bot may spend up to 100 gems on challenge entries this session.", "[宝石] 本次会话中，机器人最多可花费 100 颗宝石用于挑战入场。"),
+                       ("A sentence nobody wrote", "A sentence nobody wrote")):
+            self.assertEqual(shown(en), zh)
+        where = A.telemetry_uploader.host_of(A.DEFAULT_TELEMETRY_URL)        # the sentence names the server the battles really go to
+        en = next(t for t in lang["text"] if t.startswith("Stop at any time in the settings."))
+        self.assertIn(where, en)
+        self.assertIn(where, shown(en))
+        self.assertIn("无法撤回", shown(en))
+
 
 class SettingTest(unittest.TestCase):
     def test_english_is_the_default_and_unknown_languages_are_refused(self):
@@ -102,6 +142,8 @@ class SettingTest(unittest.TestCase):
         api._running = lambda: False
         self.assertEqual(api.set_cfg("lang", "es"), {"ok": True, "value": "es"})
         self.assertEqual(api.set_cfg("lang", "xx"), {"ok": False, "value": "es"})
+        self.assertEqual(api.set_cfg("lang", "zh"), {"ok": True, "value": "zh"})
+        self.assertEqual(api.set_cfg("lang", "zh-CN"), {"ok": False, "value": "zh"})
 
 
 if __name__ == "__main__":

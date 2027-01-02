@@ -6,7 +6,7 @@
 - Rootless now gives the AI the full view (rich ON): hero / champion ability, evolution counter, targets, unit effects, projectiles and spell zones. Game version 172612006 only; other versions keep the basic view.
 - **Check MuMu** tests the reader and the touch control, and says what is wrong.
 - The touch trails can be shown over MuMu.
-- **Models & Bridges** installs and uninstalls models in one click (by ofthevalley, PR #8). Each file is checked before it is installed. With no model at all, Light Probe v7 is downloaded at the first start.
+- **Models & Bridges** installs and uninstalls models in one click. Each file is checked before it is installed. With no model at all, Light Probe v7 is downloaded at the first start.
 - Battles are recorded on your PC for analysis or training (`recordings/replays.db`): the board at each reading, your cards, the opponent's cards once they have landed, and the result. Nothing is sent. `python agent/recordings.py list` shows them.
 - **Auto-play in all battle modes** (friendly, ranked, trophy road, classic, challenges) is faster and more reliable: Play Again / OK / Battle is tapped as soon as it shows (~1.5 s), the tap is checked and repeated up to 3 times if missed, rewards and chests are closed automatically before or after tapping, and friendly battles still leave your friend time to accept without ever tapping the home Battle button.
 - README, credits and licences.

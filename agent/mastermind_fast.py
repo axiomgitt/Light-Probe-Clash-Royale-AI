@@ -249,6 +249,22 @@ def _convert(bot: Any, history: Any, paths: list[Path]) -> None:
         history.reset_seats([0])
 
 
+def _on_card(history: Any, sessions: tuple, paths: list[Path], threads: int) -> tuple:
+    """With the DirectML option (onnx_card.py): each of the two networks goes to the graphics card when the card gives
+    the same numbers and is faster, on inputs of a short made-up match. Without it, or on any error: as they are."""
+    import onnx_card
+    if not onnx_card.WANTED:
+        return sessions
+    try:
+        seen = tuple(onnx_card.Recorder(s) for s in sessions)
+        _same(history, FastHistory(history, *seen), rounds=1)
+        return tuple(onnx_card.faster(f"Mastermind {kind}", s, p, threads, r.feeds)
+                     for kind, s, p, r in zip(("step", "tiles"), sessions, paths, seen))
+    except Exception as err:
+        print(f"[GPU] Mastermind: the graphics card could not be used ({type(err).__name__}: {str(err)[:200]}) -> the processor plays", flush=True)
+        return sessions
+
+
 def build(bot: Any, history: Any, threads: int, cache: Path = CACHE) -> tuple[Any, Any]:
     """The two ONNX Runtime sessions, converted first if needed. Raises when they do not match the author's network."""
     tag = f"{bot.weights_sha256[:16]}-v{VERSION}"
@@ -260,7 +276,7 @@ def build(bot: Any, history: Any, threads: int, cache: Path = CACHE) -> tuple[An
             sessions = tuple(_session(p, threads) for p in paths)
             diff = _same(history, FastHistory(history, *sessions), rounds=1 if ready else 3)
             if diff <= MAX_DIFFERENCE:
-                return sessions
+                return _on_card(history, sessions, paths, threads)
             problem: Exception = RuntimeError(f"the converted network differs from the author's ({diff:.4f})")
         except Exception as err:
             problem = err

@@ -50,6 +50,33 @@ class LogTest(unittest.TestCase):
         self.assertIn(".compact.nolog .xlogs{display:none}", HTML)
 
 
+class RefreshTest(unittest.TestCase):
+    def test_the_page_asks_once_a_second_and_never_while_minimised(self):
+        # 4 times a second cost the PC as much as the AI itself during a battle (measured on a 6-core laptop)
+        self.assertIn("S.timer=setTimeout(loop,1000)}", HTML)
+        self.assertNotRegex(HTML, r"setTimeout\(loop,\s*(S\.running|[1-9]\d{0,2}\))")
+        self.assertIn("if(api&&!document.hidden){const r=await api.poll(S.lastLog)", HTML)
+        self.assertIn('document.addEventListener("visibilitychange",()=>{if(!document.hidden)loop()})', HTML)
+
+
+class ShareNoticeTest(unittest.TestCase):
+    def test_sharing_is_on_unless_the_player_says_no_and_never_before_the_notice(self):
+        # the setting itself starts off: it is the notice of the first start that switches it on, once it was read
+        self.assertEqual((A.DEFAULT_CFG["telemetry"], A.DEFAULT_CFG["telemetry_prompted"]), (False, False))
+        self.assertIn('const ok=await askConfirm(SHARE_Q,shareText(false,true),"OK",false,"Don\'t share",false);', HTML)
+        self.assertIn('if(ok||askConfirm.away)await setCfg("telemetry",true);\n      else await setCfg("telemetry_prompted",true);'.replace("\\n", "\n"),
+                      HTML.replace("\r\n", "\n"))
+        self.assertIn("Light AI shares your battles, old and new, to train better AI for everyone.", HTML)
+        self.assertIn("Say no here, or later in the settings.", HTML)
+        self.assertIn("S.asking=!r.cfg.telemetry_prompted", HTML)           # a player who answered, yes or no, sees nothing
+        # a new server is still a real question: only a yes sends anything there
+        self.assertIn('if(S.shareMoved){', HTML)
+        self.assertIn('const yes=await askConfirm(SHARE_Q,shareText(),"Share my battles",false,"No thanks",true);', HTML)
+        import phone_server as P
+        self.assertNotIn("telemetry", P.PHONE_MAY_SET)                       # never from the phone's page
+        self.assertIs(P.PHONE_CFG["telemetry_prompted"], True)               # and that page shows no notice of its own
+
+
 class CatalogSourceTest(unittest.TestCase):
     def test_source_shown_is_the_site_really_used(self):
         import model_catalog as MC

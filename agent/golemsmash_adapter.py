@@ -383,6 +383,8 @@ def load_golemsmash(path: str | Path=DEFAULT_MODEL, device: str='cpu') -> GolemS
     so.inter_op_num_threads = 1
     so.add_session_config_entry("session.intra_op.allow_spinning", "0")
     sess = ort.InferenceSession(str(p), sess_options=so, providers=['CPUExecutionProvider'])
+    import onnx_card
+    sess = onnx_card.faster(p.name, sess, p, so.intra_op_num_threads)      # the graphics card instead, only when asked for and faster
     meta = sess.get_modelmeta().custom_metadata_map
     md = json.loads(meta['crforge.metadata'])
     sc = md['schema']
