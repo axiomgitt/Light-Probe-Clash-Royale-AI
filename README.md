@@ -74,13 +74,13 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 ## Screenshots
 
 <p align="center">
-  <img width="49%" alt="Light AI playing Clash Royale in MuMu: match panels, neural decision, elixir and enemy hand, with unit names on the board" src="docs/light_ai_mumu.png" />
+  <img width="49%" alt="Light AI playing Clash Royale in MuMu: match summary, neural decision, elixir and session log, with unit names on the board" src="docs/light_ai_mumu.png" />
   <img width="49%" alt="GolemSmash model in Light AI next to MuMu showing the game history screen" src="docs/light_ai_mumu_golemsmash.png" />
 </p>
 
 <p align="center">
-  <img width="24%" alt="Light AI compact mode only: score, timer, neural decision, elixir and enemy hand" src="docs/capture_compact.png" />
-  <img width="22%" alt="Clash Royale in MuMu with unit names and health on the board" src="docs/capture_jeu.png" />
+  <img height="380" alt="Light AI compact mode only: score, timer, neural decision, elixir and enemy hand" src="docs/capture_compact.png" />
+  <img height="380" alt="Clash Royale in MuMu: towers and units with health and elixir" src="docs/capture_jeu.png" />
 </p>
 
 ## Requirements
