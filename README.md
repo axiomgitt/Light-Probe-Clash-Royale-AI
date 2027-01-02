@@ -1,14 +1,40 @@
+<div align="center">
+  <a href="https://github.com/axiomgitt/LightAI/blob/main/LICENSE">
+    <img src="https://img.shields.io/github/license/axiomgitt/LightAI" alt="License">
+  </a>
+  <a href="https://github.com/axiomgitt/LightAI/releases/latest">
+    <img src="https://img.shields.io/github/downloads/axiomgitt/LightAI/total" alt="Downloads">
+  </a>
+  <a href="https://github.com/axiomgitt/LightAI/graphs/contributors">
+    <img src="https://img.shields.io/github/contributors/axiomgitt/LightAI.svg" alt="GitHub Contributors">
+  </a>
+  <a href="https://github.com/axiomgitt/LightAI">
+    <img src="https://img.shields.io/badge/Visit-axiomgitt%2FLightAI-orange" alt="Visit axiomgitt/LightAI">
+  </a>
+</div>
+
+<div>
+  <p align="center">
+    <a href="https://discord.gg/ZP8ZmDzBfM">
+      <img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join our Discord" />
+    </a>
+    <a href="https://huggingface.co/axiomgitt/clash-royale-graveyard-ai">
+      <img src="https://img.shields.io/badge/Free%20weights-Hugging%20Face-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="Free weights on Hugging Face" />
+    </a>
+  </p>
+</div>
+
 # Light AI
 
 Light AI plays **Clash Royale** and **Null's Royale** for you on the **MuMu Player 12** emulator on Windows.
 It reads the battle live from memory, picks the moves with an AI model, and plays them with simulated touches.
 
 **[⬇️ Download Light AI for Windows](https://github.com/axiomgitt/LightAI/releases/latest)** ·
-[Discord](https://discord.gg/cQN77Ngv7) ·
+[Join our Discord](https://discord.gg/ZP8ZmDzBfM) ·
 [Free weights](https://huggingface.co/axiomgitt/clash-royale-graveyard-ai)
 
 <p align="center">
-  <img width="80%" alt="Light AI and MuMu with unit names overlay" src="https://github.com/user-attachments/assets/c3cb1e16-4fce-4937-8ddb-50f92beb4f44" />
+  <img width="80%" alt="Light AI compact mode next to Clash Royale in MuMu, with unit names on the board" src="docs/light_ai_compact_showcase.png" />
 </p>
 
 > **Educational and research use only.** Do not use it on Ladder or in online matchmaking. Use it in Training Camp,
@@ -18,6 +44,7 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 ## Contents
 
 - [What it does](#what-it-does)
+- [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Models](#models)
@@ -29,6 +56,7 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 - [Problems](#problems)
 - [Project layout](#project-layout)
 - [Tests](#tests)
+- [Contributors](#contributors)
 - [Licence and credits](#licence-and-credits)
 
 ## What it does
@@ -42,6 +70,18 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 - **Two languages:** English and Spanish.
 - **Updates:** Light AI tells you when a new version is out, and one click installs it.
 - **Local recordings:** every battle is saved on your PC. Sharing them is optional and off by default.
+
+## Screenshots
+
+<p align="center">
+  <img width="49%" alt="Light AI playing Clash Royale in MuMu: match panels, neural decision, elixir and enemy hand, with unit names on the board" src="docs/light_ai_mumu.png" />
+  <img width="49%" alt="GolemSmash model in Light AI next to MuMu showing the game history screen" src="docs/light_ai_mumu_golemsmash.png" />
+</p>
+
+<p align="center">
+  <img width="24%" alt="Light AI compact mode only: score, timer, neural decision, elixir and enemy hand" src="docs/capture_compact.png" />
+  <img width="22%" alt="Clash Royale in MuMu with unit names and health on the board" src="docs/capture_jeu.png" />
+</p>
 
 ## Requirements
 
@@ -233,6 +273,12 @@ Run this from the project root, after `install.bat`:
 cd agent
 ..\.venv\Scripts\python.exe -m unittest test_light_addons test_online_count test_light_bridge test_live_view test_rootless test_stop_and_recovery test_audit_fixes test_rematch test_v4_view test_v150_addons test_golemsmash_rules test_planc test_model_catalog test_mastermind test_cryptonite test_ui_window test_replay_telemetry test_updater test_local_side test_gem_limit test_i18n test_phone
 ```
+
+## Contributors
+
+<a href="https://github.com/axiomgitt/LightAI/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=axiomgitt/LightAI" alt="Contributors" />
+</a>
 
 ## Licence and credits
 
