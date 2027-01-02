@@ -62,6 +62,7 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 - [Tests](#tests)
 - [Contributors](#contributors)
 - [Licence and credits](#licence-and-credits)
+- [Research purpose and disclaimer](#research-purpose-and-disclaimer)
 
 ## What it does
 
@@ -310,3 +311,15 @@ Mr-Badass2 · Hog 2.6 Specialist by riccont · CRYPtonite by crip-torium (CC BY-
 
 Clash Royale, its card names and its artwork belong to Supercell. Light AI is not affiliated with or endorsed by
 Supercell.
+
+## Research purpose and disclaimer
+
+Light AI is an independent research project. It tests neural networks, computer vision, machine learning and
+game-state analysis. It shows what AI gameplay research can do. It is not meant to give you a competitive advantage
+in public matchmaking.
+
+Light AI is not affiliated with, endorsed by or sponsored by Supercell. Clash Royale and all its trademarks and
+property belong to their owners. Light AI has no permission from Supercell. You must make sure that your use
+follows the terms, policies and laws that apply to you.
+
+Light AI is for learning and research only.
