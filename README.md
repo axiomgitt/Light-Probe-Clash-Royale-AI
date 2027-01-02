@@ -2,7 +2,7 @@
 
 An AI that plays Clash Royale and Null's Royale on the MuMu Player emulator (Windows).
 
-## ⬇️ [Download Light AI for Windows](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest)
+## ⬇️ [Download Light AI for Windows](https://github.com/axiomgitt/LightAI/releases/latest)
 
 The Setup is in the **Releases**, not in the files of this page: open the link, go down to **Assets** and take
 **`LightAI-Setup-….exe`**. It installs everything. After that, Light AI tells you when there is an update.
@@ -19,7 +19,7 @@ The Setup is in the **Releases**, not in the files of this page: open the link, 
 
 ## Install
 
-1. Download **LightAI-Setup** from the [latest release](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/releases/latest) and run it.
+1. Download **LightAI-Setup** from the [latest release](https://github.com/axiomgitt/LightAI/releases/latest) and run it.
    It brings everything Light AI needs, Python included, and can copy your models, battles and settings from an older Light AI folder.
    Windows may say *unknown publisher*, because the Setup is not signed: **More info**, then **Run anyway**.
 2. Install **MuMu Player 12** and open Clash Royale in it. Set the screen to **900x2000**, **1080x2400** or **720x1600**.
@@ -169,5 +169,5 @@ cd agent
 
 ## Licence and credits
 
-MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/Light-Probe-Clash-Royale-AI/blob/main/CREDITS.md): other parts keep their own licences.
+MIT for Light AI's own code. See [CREDITS.md](https://github.com/axiomgitt/LightAI/blob/main/CREDITS.md): other parts keep their own licences.
 Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by Mr-Badass2 · Hog 2.6 Specialist by riccont · CRYPtonite by crip-torium (CC BY-NC 4.0) · CRForge · TowerBench ·

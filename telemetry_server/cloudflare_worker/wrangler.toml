@@ -69,4 +69,4 @@ MAX_DAY_UPLOADS = "8000"
 # Public model lists read every 15 minutes, on top of the list in worker.js. They can only add models; SF-Net stays out.
 # TowerBench first, then its copy on GitHub. Light AI's own catalog is read too, so either side can add a model.
 PUBLIC_MODELS_URL = "https://ofthevalley.cc/towerbench/data/public_models.json,https://raw.githubusercontent.com/ofthevalley/towerbench/main/data/public_models.json"
-MODEL_CATALOG_URL = "https://raw.githubusercontent.com/axiomgitt/Light-Probe-Clash-Royale-AI/main/agent/model_catalog.py"
+MODEL_CATALOG_URL = "https://raw.githubusercontent.com/axiomgitt/LightAI/main/agent/model_catalog.py"

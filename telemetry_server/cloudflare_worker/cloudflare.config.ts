@@ -30,7 +30,7 @@ export default defineConfig({
 			MAX_DAY_UPLOADS: bindings.text("8000"),
 			// Public model lists (see wrangler.toml).
 			PUBLIC_MODELS_URL: bindings.text("https://ofthevalley.cc/towerbench/data/public_models.json,https://raw.githubusercontent.com/ofthevalley/towerbench/main/data/public_models.json"),
-			MODEL_CATALOG_URL: bindings.text("https://raw.githubusercontent.com/axiomgitt/Light-Probe-Clash-Royale-AI/main/agent/model_catalog.py"),
+			MODEL_CATALOG_URL: bindings.text("https://raw.githubusercontent.com/axiomgitt/LightAI/main/agent/model_catalog.py"),
 			READ_TOKEN: bindings.secret(),
 		},
 	},

@@ -19,7 +19,7 @@ from typing import Callable
 
 import model_catalog as MC
 
-REPO = "axiomgitt/Light-Probe-Clash-Royale-AI"
+REPO = "axiomgitt/LightAI"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOADS = f"https://github.com/{REPO}/releases/download/"
 PAGE = f"https://github.com/{REPO}/releases/latest"
