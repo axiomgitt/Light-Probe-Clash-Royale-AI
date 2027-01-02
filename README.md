@@ -34,7 +34,10 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 [Free weights](https://huggingface.co/axiomgitt/clash-royale-graveyard-ai)
 
 <p align="center">
-  <img width="80%" alt="Light AI playing Clash Royale" src="docs/light_ai_compact_showcase.png" />
+  <img width="80%" alt="Light AI next to Clash Royale in MuMu" src="docs/light_ai_mumu.png" />
+  <br>
+  <em>Light AI on the left, MuMu with Clash Royale on the right. The window shows the match, the cards the model
+  may play next, your elixir, the session log and the settings. The board shows the name and health of each unit.</em>
 </p>
 
 > **For learning and research only.** Do not use it on Ladder or in online matchmaking. Use it in Training Camp,
@@ -45,7 +48,6 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 ## Contents
 
 - [What it does](#what-it-does)
-- [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Models](#models)
@@ -72,16 +74,11 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 - **Updates:** Light AI tells you when a new version is out, and one click installs it.
 - **Local recordings:** every battle is saved on your PC. Sharing them is optional and off by default.
 
-## Screenshots
-
 <p align="center">
-  <img width="49%" alt="Light AI playing Clash Royale in MuMu: match summary, neural decision, elixir and session log, with unit names on the board" src="docs/light_ai_mumu.png" />
-  <img width="49%" alt="GolemSmash model in Light AI next to MuMu showing the game history screen" src="docs/light_ai_mumu_golemsmash.png" />
-</p>
-
-<p align="center">
-  <img height="380" alt="Light AI compact mode only: score, timer, neural decision, elixir and enemy hand" src="docs/capture_compact.png" />
-  <img height="380" alt="Clash Royale in MuMu: towers and units with health and elixir" src="docs/capture_jeu.png" />
+  <img width="32%" alt="Light AI compact mode panel" src="docs/capture_compact.png" />
+  <br>
+  <em>Compact mode. It shows the score and time, the cards the model may play next, your elixir, the estimated
+  enemy elixir and hand, the next cards, and the STOP button.</em>
 </p>
 
 ## Requirements
@@ -140,6 +137,13 @@ ADB + root; Rootless works too, the choice is yours. Your settings for the other
 
 A model marked *old format* was made for another version of the network and cannot be loaded.
 
+<p align="center">
+  <img width="75%" alt="GolemSmash model in Light AI next to MuMu" src="docs/light_ai_mumu_golemsmash.png" />
+  <br>
+  <em>The GolemSmash model playing its own Golem deck. The window shows the model file, the trained deck and the
+  match record. MuMu on the right shows the battle history of the game.</em>
+</p>
+
 ## The two games
 
 | | Clash Royale | Null's Royale |
@@ -152,6 +156,13 @@ A model marked *old format* was made for another version of the network and cann
 Settings has two touch options, *Humanized touches* (on by default) and *Mixed curved drags*.
 Turn them off for plain, exact taps.
 
+<p align="center">
+  <img width="28%" alt="Clash Royale board in MuMu with health bars and unit levels" src="docs/capture_jeu.png" />
+  <br>
+  <em>The board view from MuMu: towers and units with health bars and level badges, and the hand and elixir bar
+  at the bottom.</em>
+</p>
+
 ## Using Light AI
 
 - **Models & Bridges:** install, import or remove models, and see which model plays which deck.
@@ -162,6 +173,13 @@ Turn them off for plain, exact taps.
 - **Setup & settings:** connection to MuMu, AI settings, gems, emotes, trophies and medals stop rules, touches,
   battle replays, updates, language and phone.
 - **PLAY / STOP:** starts and stops a session on the chosen world (Clash Royale or Null's Royale).
+
+<p align="center">
+  <img width="75%" alt="Light AI compact mode next to Clash Royale" src="docs/light_ai_compact_showcase.png" />
+  <br>
+  <em>Compact mode next to the game. On the left: the score, the timer, the next card choices, both elixir counts
+  and the enemy hand. On the right: the name and health of each unit on the board, and the hand.</em>
+</p>
 
 ## Language
 
