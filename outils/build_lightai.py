@@ -1,9 +1,9 @@
 """Build the Light AI window app (agent/light_app.py) into one .exe with PyInstaller.
 
-    python outils/build_lightai.py            -> Light_probev1/LightAI-dev.exe (the shipped LightAI.exe is untouched)
-    python outils/build_lightai.py --name LightAI   -> replaces Light_probev1/LightAI.exe
+    python outils/build_lightai.py            -> LightAI-dev.exe (the shipped LightAI.exe is untouched)
+    python outils/build_lightai.py --name LightAI   -> replaces LightAI.exe
 
-The .exe must sit in Light_probev1/ (or a folder above agent/): at start it looks for
+The .exe must sit in the project root (or a folder above agent/): at start it looks for
 agent/light_bridge.py next to itself and runs everything from there. Only the window code
 and agent/ui/ are inside the .exe; models, the bridge and the probe stay as files.
 """
@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]  # Light_probev1
+ROOT = Path(__file__).resolve().parents[1]  # project root
 AGENT = ROOT / "agent"
 # heavy packages the window never imports; keep them out even if installed
 EXCLUDE = ["torch", "torchvision", "onnxruntime", "scipy", "pandas", "matplotlib", "sympy", "pyarrow", "wandb",

@@ -22,7 +22,7 @@ from build_runtime import file_list, list_path, runtime_id
 
 ROOT = Path(__file__).resolve().parents[2]
 # From the start of the path: third_party/sfnet/tools is needed by SF-Net. outils/light_tools holds old test programs.
-SKIP = re.compile(r"^(docs|telemetry_server|outils/setup|outils/light_tools|tools|native_runner/tools)/|agent/test_|CHANGELOG_|install\.bat$|requirements-train|\.gitignore$"
+SKIP = re.compile(r"^(docs|reports|telemetry_server|outils/setup|outils/light_tools|tools|native_runner/tools)/|agent/test_|CHANGELOG_|install\.bat$|requirements-train|\.gitignore$"
                   r"|outils/(build_lightai|ui_dev_server)\.py$")
 # runtime-gpu: the graphics card pack (agent/gpu_pack.py), several GB that each player downloads for their own card
 NEVER = re.compile(r"\.(pt|onnx|db|sqlite|log|keystore|tmp|zip)$|launcher_prefs|local_account|(^|/)(recordings|runs|\.venv|runtime-gpu[^/]*)/", re.I)
