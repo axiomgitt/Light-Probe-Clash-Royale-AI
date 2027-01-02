@@ -309,12 +309,11 @@ MIT for Light AI's own code. See [CREDITS.md](CREDITS.md) for the other parts, w
 Buttercup by B) · GolemSmash by willyy5 · cr-rl-public · Plan C by Superbaaaaber · FirstLight CR · Mastermind v1 by
 Mr-Badass2 · Hog 2.6 Specialist by riccont · CRYPtonite by crip-torium (CC BY-NC 4.0) · CRForge · TowerBench.
 
-Clash Royale, its card names and its artwork belong to Supercell. Light AI is not affiliated with or endorsed by
-Supercell.
+Clash Royale, its card names and its artwork belong to Supercell.
 
 ## Research purpose and disclaimer
 
-Light AI is an independent research project. It tests neural networks, computer vision, machine learning and
+Light AI is an independent experimental research project. It tests neural networks, computer vision, machine learning and
 game-state analysis. It shows what AI gameplay research can do. It is not meant to give you a competitive advantage
 in public matchmaking.
 
