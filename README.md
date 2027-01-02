@@ -37,7 +37,8 @@ It reads the battle live from memory, picks the moves with an AI model, and play
   <img width="80%" alt="Light AI next to Clash Royale in MuMu" src="docs/light_ai_mumu.png" />
   <br>
   <em>Light AI on the left, MuMu with Clash Royale on the right. The window shows the match, the cards the model
-  may play next, your elixir, the session log and the settings. The board shows the name and health of each unit.</em>
+  may play next, your elixir, the session log and the configuration panel. The board shows the name and health of each
+  unit.</em>
 </p>
 
 > **For learning and research only.** Do not use it on Ladder or in online matchmaking. Use it in Training Camp,
