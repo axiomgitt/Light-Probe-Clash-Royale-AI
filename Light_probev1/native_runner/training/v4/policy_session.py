@@ -114,15 +114,36 @@ def _fixed_cuda_graph_batch_v4(
 
 
 class _DeterministicCudaGraphV4:
-    """One reusable batch-1 deterministic graph owned by a loaded model."""
+    """One reusable batch-1 graph of a whole decision, owned by a loaded model.
 
-    def __init__(self, device: torch.device) -> None:
+    ``sample=False`` records ``model.act`` (the best move). ``sample=True`` records
+    ``model.sample_for_ppo_rollout`` with the model's temperatures as they are at that moment: the draws use the
+    card's random generator, which PyTorch advances at every replay.
+    """
+
+    def __init__(self, device: torch.device, *, sample: bool = False) -> None:
         self.device = device
+        self.sample = bool(sample)
+        self.broken = False  # the recording failed once on this card: not tried again
+        self.viz: dict[str, torch.Tensor] = {}  # what the overlay shows, kept on the card by the recording
         self.graph: torch.cuda.CUDAGraph | None = None
         self.batch: UniversalSemanticBatchV4 | None = None
         self.state: RecurrentPolicyStateV4 | None = None
         self.episode_start: torch.Tensor | None = None
         self.output: PolicyOutputV4 | None = None
+
+    def _decide(self, model: UniversalCardPolicyV4) -> PolicyOutputV4:
+        choose = model.sample_for_ppo_rollout if self.sample else model.act
+        return choose(self.batch, self.state, episode_start=self.episode_start, validate=False)
+
+    def _show(self, model: UniversalCardPolicyV4) -> None:
+        """The two lists the overlay shows. Nothing may be copied to the processor while the graph is recorded,
+        so the recording keeps them on the card and they are read here, after each replay."""
+        gate, candidates = self.viz.get("gate"), self.viz.get("cand")
+        if gate is not None:
+            model._last_viz_gate_probs = gate.tolist()
+        if candidates is not None:
+            model._last_viz_cand_probs = candidates.tolist()
 
     def _capture(
         self,
@@ -143,19 +164,26 @@ class _DeterministicCudaGraphV4:
         warmup_stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.stream(warmup_stream):
             for _ in range(3):
-                model.act(self.batch, self.state, episode_start=self.episode_start, validate=False)
+                self._decide(model)
         torch.cuda.current_stream(self.device).wait_stream(warmup_stream)
         torch.cuda.synchronize(self.device)
 
-        self.graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(self.graph):
-            self.output = model.act(self.batch, self.state, episode_start=self.episode_start, validate=False)
+        graph = torch.cuda.CUDAGraph()
+        kept: dict[str, torch.Tensor] = {}
+        model._viz_recorded = kept  # the model keeps its two overlay lists on the card instead of copying them
+        try:
+            with torch.cuda.graph(graph):
+                self.output = self._decide(model)
+        finally:
+            model._viz_recorded = None
         if self.output is None:
             raise RuntimeError("V4 CUDA Graph capture produced no output")
         # Replay once before exposing the static output tensors. Capture builds
         # the executable graph and reserves its pool; only replay is treated as
         # the authoritative inference execution across CUDA/PyTorch versions.
-        self.graph.replay()
+        graph.replay()
+        self.graph, self.viz = graph, kept  # only a recording that replays is kept
+        self._show(model)
         return self.output
 
     def run(
@@ -173,6 +201,7 @@ class _DeterministicCudaGraphV4:
         _copy_tensor_record_(self.state, state)
         self.episode_start.copy_(episode_start)
         self.graph.replay()
+        self._show(model)
         return self.output
 
 
@@ -257,16 +286,23 @@ class PolicySessionV4:
         self.state = None
         self._episode_started = False
         self._first_decision = True
+        self.graph_error = ""  # why the fast card path could not be used, when it could not
         self._cuda_graph: _DeterministicCudaGraphV4 | None = None
-        if self.device.type == "cuda" and not self.sample and not self.validate_tensors:
+        if self.device.type == "cuda" and not self.validate_tensors:
             by_device = _POLICY_CUDA_GRAPHS_V4.setdefault(model, {})
-            # A captured graph bakes the delay policy in.
+            # A captured graph bakes the delay policy in, and what a sampling decision draws with.
             device_key = f"{self.device}|delay_policy={model.delay_policy}"
+            if self.sample:
+                device_key += (
+                    f"|sample={model.ppo_rollout_sampling}|{model.ppo_gate_temperature!r}"
+                    f"|{model.ppo_action_temperature!r}|{model.ppo_continue_temperature!r}"
+                )
             cached = by_device.get(device_key)
             if cached is None:
-                cached = _DeterministicCudaGraphV4(self.device)
+                cached = _DeterministicCudaGraphV4(self.device, sample=self.sample)
                 by_device[device_key] = cached
-            self._cuda_graph = cached
+            if not cached.broken:
+                self._cuda_graph = cached
 
     @property
     def actor_owner(self) -> int:
@@ -305,9 +341,20 @@ class PolicySessionV4:
                 ))
         episode_start = torch.tensor([self._first_decision], dtype=torch.bool, device=self.device)
         started_ns = time.perf_counter_ns()
+        output = None
         if self._cuda_graph is not None and not force_act:
-            output = self._cuda_graph.run(self.model, host_batch, self.state, episode_start)
-        else:
+            recorded = self._cuda_graph.graph is not None
+            try:
+                output = self._cuda_graph.run(self.model, host_batch, self.state, episode_start)
+            except Exception as error:
+                if recorded:
+                    raise  # a replay that fails is the card failing: the caller decides what to do
+                # The recording itself failed (a PyTorch or a card that cannot record this model): the same
+                # decision is computed the ordinary way on the card, slower, and the recording is not tried again.
+                self._cuda_graph.broken = True
+                self._cuda_graph = None
+                self.graph_error = f"{type(error).__name__}: {str(error)[:200]}"
+        if output is None:
             model_batch = host_batch.to_model_input(self.device)
             if force_act:
                 context = self.model.forward(model_batch, self.state, episode_start=episode_start, validate=self.validate_tensors)

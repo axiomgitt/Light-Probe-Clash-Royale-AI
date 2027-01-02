@@ -23,7 +23,7 @@ from typing import Callable
 
 HF = "https://huggingface.co"
 
-# label: the model's name on TowerBench (ofthevalley.cc/towerbench); cr-rl BC and Light Probe v3 are not listed there.
+# label: the model's name on TowerBench; cr-rl BC and Light Probe v3 are not listed there.
 # bridge_tag is the short tag of L.bridge_meta() for the file once it is installed.
 CATALOG: list[dict] = [
     {"id": "light-v7", "file": "v7_upd_300.pt", "bridge_tag": "Light V4", "deck": "Graveyard",
@@ -88,7 +88,9 @@ for _e in CATALOG:
         _e["url"] = f"{HF}/{_e['repo']}/resolve/{_e.get('commit', 'main')}/{_e['file']}"
         _e["page"] = f"{HF}/{_e['repo']}"
 
-DEFAULT_ID = "light-v7"  # installed by itself on first start, when modele/ has no model
+# Installed by itself on first start, when modele/ has no model. It plays any deck, so it works for a new player
+# whatever deck the game gives them. It comes from its author's own page, like every model (CC BY-NC 4.0, see CREDITS.md).
+DEFAULT_ID = "cryptonite-v0.6"
 CHUNK = 1 << 20
 TIMEOUT_S = 30
 

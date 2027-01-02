@@ -44,6 +44,24 @@ def make_adb(adb_exe: str) -> Ask:
 
 
 # ------------------------------------------------------------------------------------- PC
+def card_items(root: Path, python_exe: Path, cfg: dict) -> list[dict]:
+    """The graphics card pack (gpu_pack.py), for the players who downloaded it. No item at all for the others."""
+    import gpu_pack
+    now = gpu_pack.state(root, python_exe)
+    mark = gpu_pack.read_mark(root) or {}
+    name = "Graphics card pack"
+    if now == "installed":
+        use = "used by the PyTorch models" if cfg.get("dev") == "cuda" else "switched off, the AI plays on the processor"
+        return [item("PC", name, True, f"{mark.get('card') or 'NVIDIA card'} · {use}")]
+    if now == "unchecked":
+        return [item("PC", name, None, str(mark.get("why") or "the card test has not passed"),
+                     "Open Setup & settings > AI and press Try again, or remove the pack.")]
+    if now == "stale":
+        return [item("PC", name, None, "made for an older Light AI: not used",
+                     "Download it again in Setup & settings > AI, or remove it there.")]
+    return []
+
+
 def mumu_running() -> bool:
     try:
         r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
@@ -264,7 +282,7 @@ def report(items: list[dict], world: str, version: str, rootless: bool) -> str:
 
 def run(*, world: str, rootless: bool, serial: str, model: dict | None, cfg: dict, python_exe: Path,
         connected: Callable[[str], bool], ask: Ask, selftest: Callable[[], dict | None],
-        ocr_check: Callable[[], tuple[bool, str]]) -> list[dict]:
+        ocr_check: Callable[[], tuple[bool, str]], root: Path | None = None) -> list[dict]:
     up = mumu_running()
     items = [item("MuMu", "MuMu Player running", up, "found" if up else "not running",
                   f"Start MuMu Player 12 (free, {MUMU_PAGE}) and its Android device.")]
@@ -274,6 +292,8 @@ def run(*, world: str, rootless: bool, serial: str, model: dict | None, cfg: dic
         items += adb_items(serial, world, connected(serial), ask)
     items += model_items(model)
     items += python_items(python_exe, model)
+    if root is not None:
+        items += card_items(root, python_exe, cfg)
     items += session_items(cfg, ocr_check)
     return items
 

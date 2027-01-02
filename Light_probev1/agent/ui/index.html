@@ -17,6 +17,7 @@ button,select,input{font:inherit;color:inherit}
 button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .mono{font-family:"JetBrains Mono",Consolas,monospace}
+:lang(zh) .mono,:lang(zh) .log ol,:lang(zh) .cw .xmono{font-family:"JetBrains Mono",Consolas,"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",monospace}   /* Chinese: else the old SimSun */
 .heavy,h1,.nm,.kpi .v,.brand b,.play{font-family:"Lilita One","Segoe UI Black","Arial Black",sans-serif;font-weight:400}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2a313f;border-radius:6px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-track{background:transparent}
 .app{height:100vh;display:flex;background:radial-gradient(900px 420px at 60% -120px,color-mix(in srgb,var(--acc) 14%,transparent),transparent 70%),var(--bg)}
@@ -114,7 +115,7 @@ label.f{display:block;font-size:11.5px;color:var(--mut);margin-bottom:8px}
 select,input[type=number],input[type=text]{width:100%;margin-top:3px;padding:6px 9px;background:#0f1319;border:1px solid var(--line2);border-radius:7px;font-size:12.5px;outline:none}
 select:focus,input:focus{border-color:var(--acc)}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.tg{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px;font-weight:700}
+.tg{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px;font-weight:700}.tg[hidden]{display:none}
 .tg small{display:block;font-weight:400;color:var(--sub);font-size:11px}
 .sw{width:40px;height:22px;border-radius:11px;border:0;background:#2a313f;position:relative;flex:none;transition:background .2s}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#c2cad8;transition:left .2s}
@@ -447,7 +448,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
             <button class="scat" role="tab" id="st-touch" data-cat="touch" aria-controls="sp-touch" aria-selected="false" tabindex="-1">Touches &amp; emotes<small>Finger style, emotes</small></button>
             <button class="scat" role="tab" id="st-replays" data-cat="replays" aria-controls="sp-replays" aria-selected="false" tabindex="-1">Battle replays<small>Record, share</small></button>
             <button class="scat" role="tab" id="st-phone" data-cat="phone" aria-controls="sp-phone" aria-selected="false" tabindex="-1">Phone<small>Watch and control</small></button>
-            <button class="scat" role="tab" id="st-lang" data-cat="lang" aria-controls="sp-lang" aria-selected="false" tabindex="-1">Language<small>English, Español</small></button>
+            <button class="scat" role="tab" id="st-lang" data-cat="lang" aria-controls="sp-lang" aria-selected="false" tabindex="-1">Language<small>English, Español, 中文</small></button>
             <button class="scat" role="tab" id="st-app" data-cat="app" aria-controls="sp-app" aria-selected="false" tabindex="-1">App &amp; updates<small>Updates, window, sound</small></button>
             <button class="scat" role="tab" id="st-check" data-cat="check" aria-controls="sp-check" aria-selected="false" tabindex="-1">Check setup<small>Find what is wrong</small></button>
           </div>
@@ -497,7 +498,10 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
               <div class="tg"><span>Sampling mode<small id="mode-off" style="color:var(--warn)" hidden>The selected model has its own way of choosing: this changes nothing for it</small><small>How the AI picks its moves. Hybrid is the usual choice. Deterministic always takes the best move, Stochastic leaves more to chance</small></span><div class="seg" role="group" aria-label="Sampling mode" data-segk="mode"><button data-v="Hybrid">Hybrid</button><button data-v="Deterministic">Deterministic</button><button data-v="Stochastic">Stochastic</button></div></div>
             </div>
             <div class="box"><h3>Advanced</h3>
-              <div class="tg"><span>Run the AI on<small>The processor (CPU) is fast enough to play. CUDA (NVIDIA card) needs a CUDA version of torch</small></span><div class="seg" role="group" aria-label="Run the AI on" data-segk="dev"><button data-v="auto">Auto</button><button data-v="cuda">CUDA</button><button data-v="cpu">CPU</button></div></div>
+              <!-- not shown in 1.6.5: the pack (2.3 GB) was never run with its own files, and only Light Probe gains from it.
+                   Take "hidden" away to bring the row back: everything behind it is still there (gpu_pack.py). -->
+              <div class="tg pconly" id="gpu-row" hidden><span>Graphics card (NVIDIA)<small id="gpu-desc">Looking for an NVIDIA card…</small><small>For the PyTorch models: Light Probe, Buttercup, cr-rl and Plan C. <button type="button" id="gpu-rm" class="lnk" hidden>Remove</button></small></span><button class="btn" id="gpu-btn" hidden>Download (2.3 GB)</button><button class="sw" role="switch" id="gpu-sw" aria-checked="false" aria-label="Use the graphics card" hidden></button></div>
+              <div class="tg pconly" id="dml-row"><span>Graphics card (AMD, Intel, NVIDIA)<small id="dml-desc">Looking for a graphics card…</small><small>For GolemSmash, CRYPtonite, Mastermind and Hog 2.6, with DirectML. Light AI times the card against the processor in the battle and keeps the faster one. <button type="button" id="dml-rm" class="lnk" hidden>Remove</button></small></span><button class="btn" id="dml-btn" hidden>Download (25 MB)</button><button class="sw" role="switch" id="dml-sw" aria-checked="false" aria-label="Use the graphics card with DirectML" hidden></button></div>
               <div class="tg"><span>Rich observation (v3)<small>Gives the AI more detail: exact positions and elixir</small></span><button class="sw" role="switch" data-sw="rich" aria-checked="false" aria-label="Rich observation (v3)"></button></div>
             </div>
             </div>
@@ -515,7 +519,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
             <div class="spanel" role="tabpanel" id="sp-replays" aria-labelledby="st-replays" hidden>
             <div class="box"><h3>Battle replays <span class="note" id="tel-note">local only</span></h3>
               <div class="tg"><span>Record my battles<small>Saves each battle in <button type="button" id="tel-open" class="lnk mono" title="Open the folder">recordings/replays.db</button>, on this PC. No battle is sent unless you turn on sharing</small></span><button class="sw" role="switch" data-sw="record_replays" aria-checked="false" aria-label="Record my battles"></button></div>
-              <div class="tg"><span>Share my battles<small>Optional. Sends all recorded battles, old ones too, to help train better AI. <button type="button" id="tel-what" class="lnk">What is sent?</button></small></span><button class="sw" role="switch" data-sw="telemetry" aria-checked="false" aria-label="Share my battles"></button></div>
+              <div class="tg"><span>Share my battles<small>On unless you switch it off. Sends all recorded battles, old ones too, to help train better AI. <button type="button" id="tel-what" class="lnk">What is sent?</button></small></span><button class="sw" role="switch" data-sw="telemetry" aria-checked="false" aria-label="Share my battles"></button></div>
             </div>
             </div>
             <div class="spanel" role="tabpanel" id="sp-phone" aria-labelledby="st-phone" hidden>
@@ -535,7 +539,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
             </div>
             <div class="spanel" role="tabpanel" id="sp-lang" aria-labelledby="st-lang" hidden>
             <div class="box"><h3>Language</h3>
-              <div class="tg"><span>Language of the window<small>The session activity is copied in English, so that anyone can help you</small></span><div class="seg" role="group" aria-label="Language of the window" data-segk="lang"><button data-v="en">English</button><button data-v="es">Español</button></div></div>
+              <div class="tg"><span>Language of the window<small>The session activity is copied in English, so that anyone can help you</small></span><div class="seg" role="group" aria-label="Language of the window" data-segk="lang"><button data-v="en">English</button><button data-v="es">Español</button><button data-v="zh">中文</button></div></div>
             </div>
             </div>
             <div class="spanel" role="tabpanel" id="sp-app" aria-labelledby="st-app" hidden>
@@ -606,6 +610,7 @@ input:disabled,select:disabled,.seg button:disabled{opacity:.45;cursor:not-allow
 
 <script src="i18n.js"></script>
 <script src="lang/es.js"></script>
+<script src="lang/zh.js"></script>
 <script>
 (()=>{
 const W={cr:{name:"Clash Royale",probe:"Probe CR",sub:"Reads the game, plays with screen taps",logo:"assets/world_cr.png"},
@@ -693,21 +698,23 @@ function applyWorld(flash){const w=W[S.world];root.dataset.world=S.world;
 function showPage(p){S.page=p;document.querySelectorAll(".page").forEach(e=>e.classList.toggle("on",e.id==="pg-"+p));
   document.querySelectorAll(".nav").forEach(b=>b.dataset.p===p?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
   setText("cp",{play:"Play",models:"Models & Bridges",history:"Match history",decks:"Deck copy",settings:"Setup & settings"}[p]);if(p==="decks")loadDecks();
-  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play")logEnd();if(p==="settings")loadPhone()}
+  if(p==="models"){renderModels();refreshModelsPage()}if(p==="history")loadHistory();if(p==="play")logEnd();if(p==="settings"){loadPhone();if(S.scat==="ai"){loadGpu();loadDml()}}}
 
 /* one settings category at a time; the last one chosen stays while the app is open */
-function showCat(k){S.scat=k;document.querySelectorAll(".scat").forEach(b=>{const on=b.dataset.cat===k;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;$("sp-"+b.dataset.cat).hidden=!on});$("pg-settings").scrollTop=0;loadPhone()}
+function showCat(k){S.scat=k;document.querySelectorAll(".scat").forEach(b=>{const on=b.dataset.cat===k;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;$("sp-"+b.dataset.cat).hidden=!on});$("pg-settings").scrollTop=0;loadPhone();if(k==="ai")loadGpu();if(k==="ai")loadDml()}
 
 /* ---------- confirm dialog (in the app, not a Windows dialog) ---------- */
 /* careful: "no" has the focus, so Enter or Space pressed by habit never accepts. ok "": nothing to accept, only the "no" button. The text is always shown from its start */
-function askConfirm(title,html,ok,danger,cancel,careful){return new Promise(res=>{const d=$("dlg"),okb=$("dlg-ok"),no=$("dlg-no");
+function askConfirm(title,html,ok,danger,cancel,careful){return new Promise(res=>{const d=$("dlg"),okb=$("dlg-ok"),no=$("dlg-no");askConfirm.away=false;
   $("dlg-t").textContent=title;$("dlg-b").innerHTML=html;okb.textContent=ok;okb.hidden=!ok;no.textContent=cancel||"Cancel";okb.className="btn "+(danger?"dng":"acc");d.hidden=false;(careful?no:okb).focus({preventScroll:true});d.firstElementChild.scrollTop=0;
   const done=v=>{d.hidden=true;okb.onclick=no.onclick=d.onclick=null;document.removeEventListener("keydown",key,true);res(v)};
-  const key=e=>{if(document.activeElement&&document.activeElement.tagName==="SUMMARY"&&e.key==="Enter"){e.stopPropagation();return}if(e.key==="Escape"){e.preventDefault();e.stopPropagation();done(false)}else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();done(careful?document.activeElement===okb:true)}else if(e.key!=="Tab"){e.stopPropagation();if(e.key==="F5")e.preventDefault()}};
-  okb.onclick=()=>done(true);no.onclick=()=>done(false);d.onclick=e=>{if(e.target===d)done(false)};document.addEventListener("keydown",key,true)})}
+  const key=e=>{if(document.activeElement&&document.activeElement.tagName==="SUMMARY"&&e.key==="Enter"){e.stopPropagation();return}if(e.key==="Escape"){e.preventDefault();e.stopPropagation();askConfirm.away=true;done(false)}else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();done(careful?document.activeElement===okb:true)}else if(e.key!=="Tab"){e.stopPropagation();if(e.key==="F5")e.preventDefault()}};
+  okb.onclick=()=>done(true);no.onclick=()=>done(false);d.onclick=e=>{if(e.target===d){askConfirm.away=true;done(false)}};document.addEventListener("keydown",key,true)})}
 /* short on purpose; the full list is one click away, and already open behind "What is sent?" */
 const SHARE_Q="Help Light AI get stronger";
-const shareText=open=>"<p>Share your battles, old and new. <b>Each one helps train better AI for everyone.</b></p>"+
+/* note: the text of the first start since 1.6.5, when sharing is on unless the player says no */
+const shareText=(open,note)=>(S.shareMoved&&!open?"<p>Light AI has a new server. Nothing is sent to it until you say yes again.</p>":"")+
+  (note?"<p>Light AI shares your battles, old and new, to train better AI for everyone. <b>Say no here, or later in the settings.</b></p>":"<p>Share your battles, old and new. <b>Each one helps train better AI for everyone.</b></p>")+
   `<details${open?" open":""}><summary>No names, no accounts. See what is sent</summary><p><b>Sent:</b> the board, both players' decks and trophies or medals, result, mode, arena, day, AI model, versions, a few technical numbers. Battles you play yourself while it records too.</p>`+
   "<p><b>Never sent:</b> names, clans, account numbers, private-model battles. Your IP address is not stored.</p>"+
   "<p>Stop at any time in the settings. Sent battles cannot be taken back. They go to telemetry.ofthevalley.cc, run by the Light AI team.</p></details>";
@@ -729,6 +736,59 @@ function confirmInstall(e){return askConfirm(`Install ${e.label}?`,
 function confirmUninstall(e){
   return askConfirm(`Uninstall ${e.label}?`,
   `<p><b>${esc(e.installed)}</b> (${Math.round(e.mb)} MB) goes to the Recycle Bin. If it is too big for the Recycle Bin, Windows deletes it for good.</p>`,"Uninstall",true)}
+
+/* ---------- DirectML pack: the ONNX models on a graphics card of any brand, asked for on the PC only (dml_pack.py) ---------- */
+function renderDml(g){const st=g.state,busy=st==="installing",pc=g.total?Math.floor(100*g.got/g.total):0,b=$("dml-btn"),card=g.cards||"DirectML";
+  setText("dml-desc",!g.found?"No graphics card found on this PC":busy?(g.step==="check"?"Testing the card…":g.step==="unpack"?`Unpacking… ${pc}%`:`Downloading… ${pc}%`):
+    st==="installed"?(g.on?`On for ${card}. The card plays when it is faster than the processor`:`Ready for ${card}. Off: the AI plays on the processor`):
+    st==="unchecked"?(g.why||"The card test has not passed yet"):st==="stale"?"Made for an older Light AI: download it again":
+    g.error?"Failed: "+g.error:g.partial?"The download is not finished":g.junk?"Files of a removed pack are still on the disk":
+    g.on?"On, but the pack is not downloaded":"Optional. The processor is fast enough to play");
+  $("dml-desc").style.color=!busy&&g.found&&(st==="unchecked"||st==="stale"||g.error)?"var(--warn)":st==="installed"&&g.on?"var(--ok)":"";
+  setText("dml-btn",busy?"Cancel":st==="unchecked"?"Try again":st==="none"&&g.partial?"Continue the download":`Download (${g.mb} MB)`);
+  b.hidden=!g.found||st==="installed";b.disabled=false;
+  $("dml-sw").hidden=st!=="installed"&&!g.on;$("dml-sw").setAttribute("aria-checked",!!g.on);$("dml-rm").hidden=busy||(st==="none"&&!g.partial&&!g.junk);
+  if(S.dml&&S.dml.state==="installing"&&!busy)toast(st==="installed"?"DirectML pack ready: switch it on to use it":g.error||g.why?"Failed: "+(g.error||g.why):st==="unchecked"?"The card test has not passed yet":"Download stopped: it goes on from there next time",6000);
+  S.dml=g}
+async function loadDml(){clearTimeout(S.dmlT);if(root.classList.contains("phone"))return;const g=await call("dml_state");if(!g||!("found" in g))return;renderDml(g);
+  if(g.state==="installing")S.dmlT=setTimeout(loadDml,500)}
+async function dmlClick(t){const g=S.dml||{};
+  if(t.id==="dml-sw"){await setCfg("dml",!S.cfg.dml);return loadDml()}
+  if(t.id==="dml-rm"){if(!(await askConfirm("Remove the DirectML pack?","<p>Its files are deleted from the disk and the AI plays on the processor again. You can download the pack again later.</p>","Remove",true)))return;
+    const r=await call("dml_remove");toast(r&&r.ok?"DirectML pack removed":(r&&r.error)||"The pack could not be removed, see the log",4000);loop();return loadDml()}
+  if(g.state==="installing"){t.disabled=true;await call("dml_cancel");return loadDml()}
+  /* a download that goes on, or the card test alone, was already agreed to */
+  if((g.state==="stale"||(g.state==="none"&&!g.partial))&&!(await askConfirm("Download the DirectML pack?",
+    `<p>This downloads ${g.mb} MB from PyPI: Microsoft's DirectML build of ONNX Runtime, so that GolemSmash, CRYPtonite, Mastermind and Hog 2.6 can think on a graphics card of any brand.</p>`+
+    "<p>Light AI compares the card with the processor during the battle and keeps the faster one. On many PCs that is the processor. You can remove the pack here at any time.</p>","Download")))return;
+  t.disabled=true;const r=await call("dml_install");if(!r||!r.ok)toast((r&&r.error)||"The DirectML pack could not be installed, see the log",5000);return loadDml()}
+/* ---------- graphics card pack: optional, asked for on the PC only (gpu_pack.py) ---------- */
+function renderGpu(g){const st=g.state,busy=st==="installing",pc=g.total?Math.floor(100*g.got/g.total):0,b=$("gpu-btn"),card=g.card||"NVIDIA";
+  setText("gpu-desc",!g.nvidia?"No NVIDIA card found on this PC":busy?(g.step==="check"?"Testing the card…":g.step==="unpack"?`Unpacking… ${pc}%`:`Downloading… ${pc}%`):
+    st==="installed"?(g.on?`On: the PyTorch models use ${card}`:`Ready for ${card}. Off: the AI plays on the processor`):
+    st==="unchecked"?(g.why||"The card test has not passed yet"):st==="stale"?"Made for an older Light AI: download it again":
+    g.error?"Failed: "+g.error:g.partial?"The download is not finished":g.junk?"Files of a removed pack are still on the disk":
+    g.on?"On, but the pack is not downloaded":"Optional. The processor is fast enough to play");
+  $("gpu-desc").style.color=!busy&&g.nvidia&&(st==="unchecked"||st==="stale"||g.error)?"var(--warn)":st==="installed"&&g.on?"var(--ok)":"";
+  setText("gpu-btn",busy?"Cancel":st==="unchecked"?"Try again":st==="none"&&g.partial?"Continue the download":`Download (${g.gb} GB)`);
+  b.hidden=!g.nvidia||st==="installed";b.disabled=false;
+  /* the switch also shows for a "cuda" saved by an older Light AI, so that it can be switched off without any pack */
+  $("gpu-sw").hidden=st!=="installed"&&!g.on;$("gpu-sw").setAttribute("aria-checked",!!g.on);$("gpu-rm").hidden=busy||(st==="none"&&!g.partial&&!g.junk);
+  /* the install has just ended: say how, whatever page is open */
+  if(S.gpu&&S.gpu.state==="installing"&&!busy)toast(st==="installed"?"Graphics card pack ready: switch it on to use it":g.error||g.why?"Failed: "+(g.error||g.why):st==="unchecked"?"The card test has not passed yet":"Download stopped: it goes on from there next time",6000);
+  S.gpu=g}
+async function loadGpu(){clearTimeout(S.gpuT);if($("gpu-row").hidden)return;if(root.classList.contains("phone"))return;const g=await call("gpu_state");if(!g||!("nvidia" in g))return;renderGpu(g);
+  if(g.state==="installing")S.gpuT=setTimeout(loadGpu,500)}
+async function gpuClick(t){const g=S.gpu||{};
+  if(t.id==="gpu-sw"){await setCfg("dev",S.cfg.dev==="cuda"?"auto":"cuda");return loadGpu()}
+  if(t.id==="gpu-rm"){if(!(await askConfirm("Remove the graphics card pack?","<p>Its files are deleted from the disk and the AI plays on the processor again. You can download the pack again later.</p>","Remove",true)))return;
+    const r=await call("gpu_remove");toast(r&&r.ok?"Graphics card pack removed":(r&&r.error)||"The pack could not be removed, see the log",4000);loop();return loadGpu()}
+  if(g.state==="installing"){t.disabled=true;await call("gpu_cancel");return loadGpu()}
+  /* a download that goes on, or the card test alone, was already agreed to */
+  if((g.state==="stale"||(g.state==="none"&&!g.partial))&&!(await askConfirm("Download the graphics card pack?",
+    `<p>This downloads ${g.gb} GB of PyTorch and NVIDIA files, so that the PyTorch models can think on your NVIDIA card. You need ${g.free_gb} GB free on the disk.</p>`+
+    "<p>It needs a GTX 16 series, an RTX 20 series or a newer card, with an up-to-date driver. You can remove the pack here at any time.</p>","Download")))return;
+  t.disabled=true;const r=await call("gpu_install");if(!r||!r.ok)toast((r&&r.error)||"The graphics card pack could not be installed, see the log",5000);return loadGpu()}
 
 /* ---------- model download ---------- */
 /* the folder can change outside Light AI (files deleted, copied in): rescan each time the page opens */
@@ -960,7 +1020,9 @@ async function loop(){clearTimeout(S.timer);
   try{if(api&&!document.hidden){const r=await api.poll(S.lastLog);if(r&&r.status)applyPoll(r)}}catch(e){uiError("poll: "+(e&&e.stack||e))}
   S.polling=false;
   if(S.again){S.again=false;return loop()}
-  S.timer=setTimeout(loop,S.running?250:900)}
+  /* once a second, in a session too: 4 times a second cost the PC as much as the AI itself during a battle.
+     Nothing at all while the window is minimised (document.hidden above) */
+  S.timer=setTimeout(loop,1000)}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)loop()});
 
 /* ---------- actions ---------- */
@@ -1015,6 +1077,8 @@ async function onClick(e){const hx=e.target.closest("[data-hdeck]");
     if(r.already){toast("Already installed: "+r.already);const m=await call("models");if(Array.isArray(m))S.models=m;await loop();renderModels();return loadCatalog()}
     return pollDownload()}
   if(t.id==="dl-cancel"){t.disabled=true;return call("cancel_download")}
+  if(t.id==="gpu-btn"||t.id==="gpu-sw"||t.id==="gpu-rm")return gpuClick(t);
+  if(t.id==="dml-btn"||t.id==="dml-sw"||t.id==="dml-rm")return dmlClick(t);
   if(t.dataset.unin){const ce=(S.catalog||[]).find(x=>x.id===t.dataset.unin);if(ce&&!(await confirmUninstall(ce)))return;
     t.disabled=true;const r=await call("uninstall_model",t.dataset.unin);
     if(!r||!r.ok){t.disabled=false;toast((r&&r.error)||"Uninstall failed, see the log");return}
@@ -1052,14 +1116,25 @@ document.addEventListener("contextmenu",e=>{if(!e.target.closest("input,ol"))e.p
 async function boot(){if(api)return;api=window.pywebview.api;let r=null;
   for(let i=0;i<5&&!(r&&r.cfg);i++){r=await call("init");if(!(r&&r.cfg))await new Promise(z=>setTimeout(z,600))}
   if(!(r&&r.cfg)){toast("Backend not responding — restart Light AI");return}
-  S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.modeOff=!!r.mode_off;S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; S.asking=!r.cfg.telemetry_prompted;S.version=r.version||"";setText("ver","v"+S.version);
+  S.gsRoot=!!r.gs_root;S.gsTaps=!!r.gs_taps;S.modeOff=!!r.mode_off;S.cfg=r.cfg;S.models=r.models||[];S.world=r.world; S.asking=!r.cfg.telemetry_prompted;S.shareMoved=!!r.share_moved;S.version=r.version||"";setText("ver","v"+S.version);
   fillSelect($("sel-bridge"),r.bridges,r.cfg.bridge);fillSelect($("sel-deck"),r.decks,r.cfg.deck);
   applyCompact(r.cfg.compact);applyCfg();applyWorld(false);applyPoll(r);showPage("play");loop();pollDownload();
   if(S.asking){setTimeout(async()=>{
-    const yes=await askConfirm(SHARE_Q,shareText(),"Share my battles",false,"No thanks",true);
-    await setCfg("telemetry_prompted",true);
-    if(yes)await setCfg("telemetry",true);
-    S.asking=false;
+    if(S.shareMoved){
+      /* another server than the one the player said yes for: a real question, and only a yes sends anything there.
+         One call for a yes: the answer and the switch are written together. Only closing it (Escape, a click beside
+         it) asks again next time */
+      const yes=await askConfirm(SHARE_Q,shareText(),"Share my battles",false,"No thanks",true);
+      if(yes)await setCfg("telemetry",true);
+      else if(!askConfirm.away)await setCfg("telemetry_prompted",true);
+    }else{
+      /* since 1.6.5: sharing is on unless the player says no. This notice comes first: nothing is sent before it was
+         read, and the switch only goes on here (OK, Enter, Escape, a click beside it). "Don't share" keeps it off for good */
+      const ok=await askConfirm(SHARE_Q,shareText(false,true),"OK",false,"Don't share",false);
+      if(ok||askConfirm.away)await setCfg("telemetry",true);
+      else await setCfg("telemetry_prompted",true);
+    }
+    S.asking=S.shareMoved=false;
   },400)}}
 slotsInit();segs("c-exb0");segs("c-exb1");showPage("play");
 if(window.pywebview&&window.pywebview.api)boot();else window.addEventListener("pywebviewready",boot);

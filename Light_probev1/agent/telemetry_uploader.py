@@ -466,8 +466,27 @@ def off_mark(prefs_path: str | Path) -> Path:
     return Path(prefs_path).with_name("telemetry_off.flag")
 
 
-def still_allowed(prefs_path: str | Path) -> bool:
-    """False once sharing is off in the app (the bridge keeps the options it was started with)."""
+def host_of(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+# Where every Light AI up to 1.6.4 sent the battles. Those versions wrote down a "yes" without the name of a server:
+# such a yes was given for this one, and for no other.
+FIRST_HOST = "telemetry.ofthevalley.cc"
+
+
+def yes_host(app: object) -> str:
+    """The server a saved "yes" to sharing was given for."""
+    host = app.get("telemetry_host") if isinstance(app, dict) else None
+    return host if isinstance(host, str) and host else FIRST_HOST
+
+
+def still_allowed(prefs_path: str | Path, url: str = "") -> bool:
+    """False once sharing is off in the app (the bridge keeps the options it was started with).
+    With `url`: also False when the player said yes for another server than this one."""
     path = Path(prefs_path)
     if off_mark(path).exists():
         return False
@@ -475,7 +494,8 @@ def still_allowed(prefs_path: str | Path) -> bool:
         return True                         # bridge used without the app, with --telemetry-url given by hand
     try:
         app = json.loads(path.read_text("utf-8")).get("app")
-        return isinstance(app, dict) and app.get("telemetry") is True
+        return (isinstance(app, dict) and app.get("telemetry") is True
+                and (not url or (host_of(url) != "" and yes_host(app) == host_of(url))))
     except Exception:
         return False
 

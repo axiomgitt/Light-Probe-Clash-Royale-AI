@@ -1,9 +1,0 @@
-{
-  "name": "light-replay-telemetry",
-  "private": true,
-  "type": "module",
-  "devDependencies": {
-    "cf": "^1.1.0",
-    "wrangler": "^4.0.0"
-  }
-}

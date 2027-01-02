@@ -529,7 +529,7 @@ class TestUploaderSafety(unittest.TestCase):
         self.assertEqual(self.pending(self.serve([]))["skipped"], [1, 2])
 
     def test_infers_public_checkpoint_for_legacy_ai_match(self) -> None:
-        """Lily's case: an old battle without a hash gets it from the catalog, a private model stays here."""
+        """An old battle without a hash gets it from the catalog, a private model stays here."""
         self.battle("ai:v7_upd_300.pt")
         self.battle("ai:private_model.pt")
         self.battle("ai:V7_UPD_300.PT")                         # not the catalog's name: no guess
@@ -586,12 +586,10 @@ class TestUploaderSafety(unittest.TestCase):
             clock[0] += 3601
             self.assertEqual((known(), len(answers)), (True, left))
 
-    def test_the_catalog_and_the_server_have_the_same_built_in_models(self) -> None:
-        text = (ROOT_DIR / "telemetry_server/cloudflare_worker/worker.js").read_text("utf-8")
-        block = text.split("const DEFAULT_PUBLIC_MODELS = new Map([", 1)[1].split("]);", 1)[0]
-        self.assertEqual(dict(re.findall(r'\["([0-9a-f]{64})", "([^"]+)"\]', block)), telemetry_uploader.catalog_models())
-        private = text.split("const PRIVATE_MODELS = new Set([", 1)[1].split("]", 1)[0]
-        self.assertEqual(set(re.findall(r"[0-9a-f]{64}", private)), telemetry_uploader.PRIVATE_HASHES)
+    def test_the_code_of_a_server_is_not_in_the_repository(self) -> None:
+        # 1.6.5 sends to the server of 1.6.4, whose code is not Light AI's to publish
+        self.assertFalse((ROOT_DIR / "telemetry_server" / "cloudflare_worker").exists())
+        self.assertTrue(telemetry_uploader.catalog_models() and telemetry_uploader.PRIVATE_HASHES)
 
     def test_switched_off_at_the_last_moment(self) -> None:
         self.battle("human")
@@ -648,6 +646,12 @@ class TestUploaderSafety(unittest.TestCase):
                            ('{"app": {}}', False)):
             prefs.write_text(text, "utf-8")
             self.assertIs(telemetry_uploader.still_allowed(prefs), want)
+        prefs.write_text('{"app": {"telemetry": true, "telemetry_host": "a.example"}}', "utf-8")      # a yes for one server only
+        self.assertTrue(telemetry_uploader.still_allowed(prefs, "https://a.example/v1/replays"))
+        self.assertFalse(telemetry_uploader.still_allowed(prefs, "https://b.example/v1/replays"))
+        prefs.write_text('{"app": {"telemetry": true}}', "utf-8")                                   # a yes of before 1.6.5
+        self.assertFalse(telemetry_uploader.still_allowed(prefs, "https://a.example/v1/replays"))
+        self.assertTrue(telemetry_uploader.still_allowed(prefs, f"https://{telemetry_uploader.FIRST_HOST}/v1/replays"))      # given for that one
         self.assertNotIn("LIGHT_TELEMETRY_URL", (AGENT_DIR / "light_bridge.py").read_text("utf-8"))
 
     def test_only_the_server_can_say_sent(self) -> None:

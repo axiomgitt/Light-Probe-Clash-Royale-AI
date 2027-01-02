@@ -13,15 +13,24 @@ import os
 import re
 import subprocess
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
 
 import model_catalog as MC
 
-REPO = "axiomgitt/Light-Probe-Clash-Royale-AI"
+REPO = "axiomgitt/LightAI"
+# The names the repository had before (renamed on 2027-01-02, and it may carry the old name again for a while). GitHub
+# sends a former name on to the current one; if it ever does not, check() asks under these names itself.
+FORMER = ("axiomgitt/Light-Probe-Clash-Royale-AI",)
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOADS = f"https://github.com/{REPO}/releases/download/"
+# Where a Setup may come from: the releases of a repository of the same owner. Not of this one name only: GitHub gives
+# the files under the repository's name of the day, and after the rename a Light AI that took its own name alone could
+# no longer install anything by itself. The release is still read from this repository, over HTTPS, and the file still
+# has to have the size and the SHA-256 that GitHub gives for it.
+_DOWNLOAD = re.compile(rf"https://github\.com/{re.escape(REPO.split('/')[0])}/[A-Za-z0-9][A-Za-z0-9._-]*/releases/download/[^/?#\\]+/[^/?#\\]+")
 PAGE = f"https://github.com/{REPO}/releases/latest"
 MAX_ANSWER = 1 << 20
 MAX_SETUP = 2 * 10**9
@@ -77,7 +86,7 @@ def pick(release: object, current: str, runtime: str) -> dict | None:
         m, sha = _NAME.fullmatch(name), re.fullmatch(r"sha256:([0-9a-f]{64})", str(a.get("digest") or "").lower())
         if not m or m[2] != version or not sha or not isinstance(size, int) or not 0 < size <= MAX_SETUP:
             continue
-        if not url.startswith(DOWNLOADS) or not url.endswith("/" + name) or "/../" in url:
+        if not _DOWNLOAD.fullmatch(url) or not url.endswith("/" + name) or "/../" in url:
             continue
         if m[1] == "Update" and (not runtime or m[3] != runtime):
             continue                                  # made for a PC with another Python: the full Setup is needed
@@ -87,13 +96,22 @@ def pick(release: object, current: str, runtime: str) -> dict | None:
 
 
 def check(current: str, root: Path, opener: Callable[..., object] = MC._open) -> dict | None:
-    """Ask GitHub for the latest release. Raises when it cannot be reached."""
-    req = urllib.request.Request(LATEST, headers={"User-Agent": "LightAI-update-check", "Accept": "application/vnd.github+json"})
-    with opener(req, timeout=15) as resp:
-        if getattr(resp, "status", 200) != 200:
-            raise OSError(f"HTTP {resp.status}")
-        raw = resp.read(MAX_ANSWER)
-    return pick(json.loads(raw.decode("utf-8")), current, runtime_id(root))
+    """Ask GitHub for the latest release. Raises when it cannot be reached.
+    A repository GitHub does not know under its name (404) is asked for again under the names it had before."""
+    names = (REPO, *FORMER)
+    for i, repo in enumerate(names):
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
+                                     headers={"User-Agent": "LightAI-update-check", "Accept": "application/vnd.github+json"})
+        try:
+            with opener(req, timeout=15) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    raise OSError(f"HTTP {resp.status}")
+                raw = resp.read(MAX_ANSWER)
+        except urllib.error.HTTPError as err:
+            if err.code != 404 or i == len(names) - 1:
+                raise
+            continue
+        return pick(json.loads(raw.decode("utf-8")), current, runtime_id(root))
 
 
 def download(asset: dict, folder: Path, progress: Callable[[int, int], None] | None = None,

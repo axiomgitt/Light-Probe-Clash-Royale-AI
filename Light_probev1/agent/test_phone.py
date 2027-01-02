@@ -158,6 +158,7 @@ class AccessTest(PhoneCase):
                     self.assertEqual(self.ask("GET", path, inside=inside)[0], 404, path)
         self.assertEqual(self.ask("GET", "/i18n.js", inside=False)[0], 200)
         self.assertEqual(self.ask("GET", "/lang/es.js", inside=False)[0], 200)
+        self.assertEqual(self.ask("GET", "/lang/zh.js", inside=False)[0], 200)
         self.assertFalse([p for p in self.srv._static if p.endswith(".html")])
 
     def test_the_phone_is_told_what_it_may_set(self):
@@ -438,7 +439,8 @@ class ReviewTest(PhoneCase):
     def test_scripts_keep_their_type_whatever_windows_says(self):
         with mock.patch.object(P.mimetypes, "guess_type", lambda name: ("text/plain", None)):      # some PCs: ".js" is plain text
             for path, kind in (("/i18n.js", "text/javascript"), ("/phone.js", "text/javascript"), ("/phone.css", "text/css"),
-                               ("/lang/es.js", "text/javascript"), ("/assets/light_logo.jpg", "image/jpeg")):
+                               ("/lang/es.js", "text/javascript"), ("/lang/zh.js", "text/javascript"),
+                               ("/assets/light_logo.jpg", "image/jpeg")):
                 code, _, r = self.ask("GET", path, inside=False)
                 self.assertEqual((code, r.getheader("Content-Type"), r.getheader("X-Content-Type-Options")), (200, kind, "nosniff"), path)
 
@@ -456,6 +458,17 @@ class ReviewTest(PhoneCase):
         page = self.ask("GET", "/", inside=False)[1]
         self.assertIn(b'data-lang="en"', page)
         self.assertNotIn(b"alert(1)", page)
+
+    def test_the_page_where_the_key_is_typed_comes_in_the_language_of_the_pc(self):
+        for code in ("es", "zh"):
+            self.api._cfg["lang"] = code
+            page = self.ask("GET", "/", inside=False)[1].decode("utf-8")
+            self.assertIn(f'data-lang="{code}"', page)
+            self.assertIn(f'<script src="lang/{code}.js"></script>', page)
+            words = self.ask("GET", f"/lang/{code}.js", inside=False)[1].decode("utf-8")
+            self.assertIn(f"LIGHT_LANGS || {{}}).{code} = {{", words)
+            for text in ("Enter", "Wrong key", "Type the key shown on the computer: Setup & settings › Phone"):
+                self.assertIn(f'"{text}": "', words, code)
 
     def test_a_missing_screen_program_is_said_not_a_dropped_connection(self):
         self.srv.screen._command = lambda: (["no-such-program-of-light"], {})
