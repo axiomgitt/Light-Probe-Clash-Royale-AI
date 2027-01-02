@@ -33,6 +33,13 @@ It reads the battle live from memory, picks the moves with an AI model, and play
 [Join our Discord](https://discord.gg/ZP8ZmDzBfM) ·
 [Free weights](https://huggingface.co/axiomgitt/clash-royale-graveyard-ai)
 
+https://github.com/user-attachments/assets/713ac6e5-97d5-4ff8-b46c-deefc5f345d6
+
+<p align="center">
+  <em>Light AI showcase (15 seconds): the app during a match next to the game, Models & Bridges, and Setup &
+  settings.</em>
+</p>
+
 <p align="center">
   <img width="80%" alt="Light AI next to Clash Royale in MuMu" src="docs/light_ai_mumu.png" />
   <br>
